@@ -89,6 +89,11 @@ export class MainScene extends Scene3D {
     this.currentBank = 0;
     this.currentFov = 55;
     this.isBoosting = false;
+    this.isRespawning = false;
+    this.respawnTimer = 0;
+    this.respawnDuration = 2.8;
+    this.respawnCause = '';
+    this.shockwaves = [];
 
     // Player stats
     this.hp = GAME_CONSTANTS.PLAYER_MAX_HP;
@@ -143,6 +148,10 @@ export class MainScene extends Scene3D {
 
     this._enemyBoltGeo = new THREE.SphereGeometry(0.32, 8, 8);
     this._enemyBoltMat = new THREE.MeshBasicMaterial({ color: 0xff3b5c });
+
+    this._baseBoltGeo = new THREE.CylinderGeometry(0.11, 0.11, 2.8, 6);
+    this._baseBoltGeo.rotateX(Math.PI / 2);
+    this._baseBoltMat = new THREE.MeshBasicMaterial({ color: 0xc084fc });
 
     this._particleGeo = new THREE.SphereGeometry(0.22, 5, 5);
   }
@@ -213,6 +222,10 @@ export class MainScene extends Scene3D {
       damageFlashAt: this.damageFlashAt,
       hitMarkerAt: this.hitMarkerAt,
       invulnerable: Date.now() < this.invulnUntil,
+      isRespawning: this.isRespawning,
+      respawnTimer: Math.max(0, Number(this.respawnTimer.toFixed(1))),
+      respawnDuration: this.respawnDuration,
+      respawnCause: this.respawnCause,
     });
   }
 
@@ -673,43 +686,171 @@ export class MainScene extends Scene3D {
     const base = this.nostrPubKey ? this.profiles[this.nostrPubKey] : null;
     const jitter = () => Math.random() * 14 - 7;
 
+    let spawnX = GAME_CONSTANTS.INITIAL_SPAWN_X + jitter();
+    let spawnY = GAME_CONSTANTS.INITIAL_SPAWN_Y + jitter();
+    let spawnZ = GAME_CONSTANTS.INITIAL_SPAWN_Z + jitter();
+
     if (base) {
-      this.player.position.set(
-        base.position.x + jitter(),
-        base.position.y + 8,
-        base.position.z + jitter()
+      // Only respawn at the player's base if it isn't dangerously close to a black hole
+      const baseSafe = !this.hazards.some(
+        (h) =>
+          h.type === 'blackhole' &&
+          h.mesh.position.distanceTo(base.position) < h.radius * 2.5
       );
-    } else {
-      this.player.position.set(
-        GAME_CONSTANTS.INITIAL_SPAWN_X + jitter(),
-        GAME_CONSTANTS.INITIAL_SPAWN_Y + jitter(),
-        GAME_CONSTANTS.INITIAL_SPAWN_Z + jitter()
-      );
+      if (baseSafe) {
+        spawnX = base.position.x + jitter();
+        spawnY = base.position.y + 8;
+        spawnZ = base.position.z + jitter();
+      }
     }
 
+    // Properly teleport an Ammo.js dynamic physics body so it doesn't snap back!
     if (this.player.body) {
-      this.player.body.needUpdate = true;
-      this.player.body.setVelocity(0, 0, 0);
-      this.player.body.setAngularVelocity(0, 0, 0);
+      const body = this.player.body;
+      body.setVelocity(0, 0, 0);
+      body.setAngularVelocity(0, 0, 0);
+      if (typeof body.setCollisionFlags === 'function') {
+        body.setCollisionFlags(2); // Temporarily kinematic so Ammo accepts the teleport
+      }
+      this.player.position.set(spawnX, spawnY, spawnZ);
+      body.needUpdate = true;
+
+      // Directly sync Ammo's btTransform & motionState immediately
+      if (body.ammo && typeof body.ammo.getWorldTransform === 'function') {
+        const tm = body.ammo.getWorldTransform();
+        tm.getOrigin().setValue(spawnX, spawnY, spawnZ);
+        body.ammo.setWorldTransform(tm);
+        const ms = body.ammo.getMotionState && body.ammo.getMotionState();
+        if (ms && typeof ms.setWorldTransform === 'function') {
+          ms.setWorldTransform(tm);
+        }
+        if (typeof body.ammo.clearForces === 'function') {
+          body.ammo.clearForces();
+        }
+        if (typeof body.ammo.activate === 'function') {
+          body.ammo.activate(true);
+        }
+      }
+
+      if (typeof body.setCollisionFlags === 'function') {
+        body.setCollisionFlags(0); // Restore dynamic body
+      }
+    } else {
+      this.player.position.set(spawnX, spawnY, spawnZ);
     }
 
     if (resetHp) {
       this.hp = this.maxHp;
       this.boostEnergy = 100;
       this.invulnUntil = Date.now() + GAME_CONSTANTS.PLAYER_RESPAWN_INVULN_MS;
+      this.isRespawning = false;
+      this.respawnTimer = 0;
+      this.respawnCause = '';
+      if (this.shipPivot) this.shipPivot.visible = true;
+      if (this.playerNameSprite) this.playerNameSprite.visible = true;
+      if (this.playerAvatarCircle) this.playerAvatarCircle.visible = true;
+      if (this.controls) {
+        this.controls.targetRadius = 6.2;
+      }
+      this.spawnExplosion(this.player.position, 0x38f9d7, 10);
     }
     this.pushHudState(true);
   }
 
-  damagePlayer(amount, sourceLabel = 'Enemy fire') {
-    if (Date.now() < this.invulnUntil) return;
+  spawnShipDestructionEffect(position, isBlackHole = false) {
+    // Multi-layered fiery/plasma burst
+    this.spawnExplosion(position, isBlackHole ? 0xc084fc : 0xff5e78, 24);
+    this.spawnExplosion(position, isBlackHole ? 0x7c3aed : 0xffb703, 18);
+    this.spawnExplosion(position, 0xffffff, 10);
+
+    // Expanding shockwave ring
+    const ringGeo = new THREE.TorusGeometry(0.9, 0.16, 10, 48);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: isBlackHole ? 0xd8b4fe : 0xff9f1c,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.position.copy(position);
+    ring.lookAt(this.third.camera.position);
+    this.third.scene.add(ring);
+    this.shockwaves.push({
+      mesh: ring,
+      mat: ringMat,
+      life: 0.95,
+      maxLife: 0.95,
+      maxScale: 14,
+    });
+
+    // Tumbling metallic hull debris shards
+    const shardGeo = new THREE.TetrahedronGeometry(0.35, 0);
+    const shardMat = new THREE.MeshBasicMaterial({
+      color: 0x94a3b8,
+      transparent: true,
+      opacity: 1,
+    });
+    for (let i = 0; i < 12; i += 1) {
+      const shard = new THREE.Mesh(shardGeo, shardMat);
+      shard.position.copy(position);
+      const scale = 0.6 + Math.random() * 1.1;
+      shard.scale.setScalar(scale);
+      this.third.scene.add(shard);
+      const dir = new THREE.Vector3(
+        Math.random() - 0.5,
+        Math.random() - 0.5,
+        Math.random() - 0.5
+      )
+        .normalize()
+        .multiplyScalar(7 + Math.random() * 18);
+      this.particles.push({
+        mesh: shard,
+        mat: shardMat,
+        velocity: dir,
+        spin: new THREE.Vector3(
+          (Math.random() - 0.5) * 8,
+          (Math.random() - 0.5) * 8,
+          (Math.random() - 0.5) * 8
+        ),
+        life: 1.4 + Math.random() * 0.9,
+        maxLife: 2.3,
+      });
+    }
+  }
+
+  triggerPlayerDeath(sourceLabel = 'Enemy fire') {
+    if (this.isRespawning || !this.player) return;
+    this.isRespawning = true;
+    this.respawnTimer = this.respawnDuration;
+    this.respawnCause = sourceLabel;
+    this.hp = 0;
+    this.isBoosting = false;
+
+    const isBlackHole = sourceLabel.toLowerCase().includes('black hole');
+    this.spawnShipDestructionEffect(this.player.position, isBlackHole);
+
+    // Hide intact ship while debris drifts outward
+    if (this.shipPivot) this.shipPivot.visible = false;
+    if (this.playerNameSprite) this.playerNameSprite.visible = false;
+    if (this.playerAvatarCircle) this.playerAvatarCircle.visible = false;
+
+    if (this.player.body) {
+      this.player.body.setVelocity(0, 0, 0);
+      this.player.body.setAngularVelocity(0, 0, 0);
+    }
+
+    this.pushHudState(true);
+  }
+
+  damagePlayer(amount, sourceLabel = 'Enemy fire', bypassInvuln = false) {
+    if (this.isRespawning) return;
+    if (!bypassInvuln && Date.now() < this.invulnUntil) return;
     this.hp = Math.max(0, this.hp - amount);
     this.damageFlashAt = Date.now();
 
     if (this.hp <= 0) {
-      this.spawnExplosion(this.player.position, 0xff5e78, 22);
-      this.emitToast(`Hull breached by ${sourceLabel}! Respawning…`, 'error');
-      this.respawn(true);
+      this.triggerPlayerDeath(sourceLabel);
     }
     this.pushHudState(true);
   }
@@ -984,14 +1125,22 @@ export class MainScene extends Scene3D {
     }
   }
 
-  spawnProjectile({ owner, origin, direction, speed, damage, lifetimeMs }) {
+  spawnProjectile({ owner, origin, direction, speed, damage, lifetimeMs, sourceName = null }) {
     const isPlayer = owner === 'player';
-    const mesh = new THREE.Mesh(
-      isPlayer ? this._playerBoltGeo : this._enemyBoltGeo,
-      isPlayer ? this._playerBoltMat : this._enemyBoltMat
-    );
+    const isBase = owner === 'base';
+    const geo = isPlayer
+      ? this._playerBoltGeo
+      : isBase
+      ? this._baseBoltGeo
+      : this._enemyBoltGeo;
+    const mat = isPlayer
+      ? this._playerBoltMat
+      : isBase
+      ? this._baseBoltMat
+      : this._enemyBoltMat;
+    const mesh = new THREE.Mesh(geo, mat);
     mesh.position.copy(origin);
-    if (isPlayer) {
+    if (isPlayer || isBase) {
       this._tmpVecC.copy(origin).add(direction);
       mesh.lookAt(this._tmpVecC);
     }
@@ -1000,6 +1149,7 @@ export class MainScene extends Scene3D {
     const velocity = direction.clone().multiplyScalar(speed);
     this.projectiles.push({
       owner,
+      sourceName,
       mesh,
       velocity,
       damage,
@@ -1115,11 +1265,20 @@ export class MainScene extends Scene3D {
     );
     const ring = new THREE.Mesh(
       new THREE.TorusGeometry(18, 1.4, 12, 48),
-      new THREE.MeshBasicMaterial({ color: 0x9b5de5, transparent: true, opacity: 0.75 })
+      new THREE.MeshBasicMaterial({ color: 0x9b5de5, transparent: true, opacity: 0.78 })
     );
     ring.rotation.x = Math.PI / 2.2;
+
+    // Faint outer gravity-well halo marking the start of the orbital pull zone
+    const halo = new THREE.Mesh(
+      new THREE.TorusGeometry(32, 0.35, 8, 64),
+      new THREE.MeshBasicMaterial({ color: 0x7c3aed, transparent: true, opacity: 0.22 })
+    );
+    halo.rotation.x = Math.PI / 2;
+
     group.add(core);
     group.add(ring);
+    group.add(halo);
     group.position.copy(pos);
     this.third.scene.add(group);
     this.spinningObjects.push(ring);
@@ -1127,9 +1286,11 @@ export class MainScene extends Scene3D {
     this.hazards.push({
       type: 'blackhole',
       mesh: group,
-      radius: 13,
+      radius: GAME_CONSTANTS.BLACKHOLE_EVENT_HORIZON,
+      gravityRange: GAME_CONSTANTS.BLACKHOLE_GRAVITY_RANGE,
       velocity: new THREE.Vector3(),
       expiresAt: Infinity,
+      lastWarnAt: 0,
     });
   }
 
@@ -1376,6 +1537,21 @@ export class MainScene extends Scene3D {
     } else {
       const clonedStation = this.station.scene.clone();
       body.add(clonedStation);
+
+      // Orbital defense ring showing active turret zone
+      const defenseRingGeo = new THREE.TorusGeometry(6.2, 0.14, 8, 40);
+      const defenseRingMat = new THREE.MeshBasicMaterial({
+        color: 0xa78bfa,
+        transparent: true,
+        opacity: 0.42,
+      });
+      const defenseRing = new THREE.Mesh(defenseRingGeo, defenseRingMat);
+      defenseRing.rotation.x = Math.PI / 2;
+      body.add(defenseRing);
+
+      body.userData.defenseRingMat = defenseRingMat;
+      body.userData.fireCooldown = 0.6 + Math.random() * 0.8;
+      body.userData.lastShotAt = 0;
     }
 
     if (image) {
@@ -1616,6 +1792,83 @@ export class MainScene extends Scene3D {
     this.nearestEnemyDist = nearest;
   }
 
+  updateBases(dt, now) {
+    if (this.enemies.size === 0) {
+      // Gently return defense rings to idle state when no enemies are present
+      for (const pubkey of Object.keys(this.profiles)) {
+        const base = this.profiles[pubkey];
+        const ringMat = base?.userData?.defenseRingMat;
+        if (ringMat) {
+          ringMat.color.setHex(0xa78bfa);
+          ringMat.opacity = 0.35;
+        }
+      }
+      return;
+    }
+
+    const rangeSq = GAME_CONSTANTS.BASE_DEFENSE_RANGE * GAME_CONSTANTS.BASE_DEFENSE_RANGE;
+
+    for (const pubkey of Object.keys(this.profiles)) {
+      const base = this.profiles[pubkey];
+      if (!base) continue;
+
+      const data = base.userData || {};
+      const ringMat = data.defenseRingMat;
+
+      // Find nearest enemy inside this base's defense perimeter
+      let target = null;
+      let nearestSq = rangeSq;
+      for (const enemy of this.enemies.values()) {
+        const dSq = base.position.distanceToSquared(enemy.mesh.position);
+        if (dSq < nearestSq) {
+          nearestSq = dSq;
+          target = enemy;
+        }
+      }
+
+      if (!target) {
+        if (ringMat) {
+          ringMat.color.setHex(0xa78bfa);
+          ringMat.opacity = 0.35;
+        }
+        continue;
+      }
+
+      // Highlight defense ring while tracking an enemy
+      if (ringMat) {
+        const justFired = now - (data.lastShotAt || 0) < 220;
+        ringMat.color.setHex(justFired ? 0xf0abfc : 0xc084fc);
+        ringMat.opacity = justFired ? 0.98 : 0.72;
+      }
+
+      data.fireCooldown = (data.fireCooldown ?? 0.5) - dt;
+      if (data.fireCooldown <= 0) {
+        data.fireCooldown = GAME_CONSTANTS.BASE_FIRE_COOLDOWN_MS / 1000;
+        data.lastShotAt = now;
+
+        const muzzlePos = new THREE.Vector3(
+          base.position.x,
+          base.position.y + 1.8,
+          base.position.z
+        );
+        const shotDir = this._tmpVecA
+          .copy(target.mesh.position)
+          .sub(muzzlePos)
+          .normalize();
+
+        this.spawnProjectile({
+          owner: 'base',
+          sourceName: data.name || 'Base',
+          origin: muzzlePos.addScaledVector(shotDir, 2.2),
+          direction: shotDir,
+          speed: GAME_CONSTANTS.BASE_BULLET_SPEED,
+          damage: GAME_CONSTANTS.BASE_BULLET_DAMAGE,
+          lifetimeMs: 2200,
+        });
+      }
+    }
+  }
+
   updateProjectiles(dt, now) {
     for (let i = this.projectiles.length - 1; i >= 0; i -= 1) {
       const p = this.projectiles[i];
@@ -1627,19 +1880,32 @@ export class MainScene extends Scene3D {
 
       p.mesh.position.addScaledVector(p.velocity, dt);
 
-      if (p.owner === 'player') {
+      if (p.owner === 'player' || p.owner === 'base') {
         let hit = false;
+        const fromBase = p.owner === 'base';
         for (const [id, enemy] of this.enemies.entries()) {
           if (p.mesh.position.distanceToSquared(enemy.mesh.position) <= enemy.radius * enemy.radius) {
             hit = true;
             enemy.hp -= p.damage;
             enemy.hitFlashUntil = now + 110;
-            this.hitMarkerAt = Date.now();
-            this.spawnExplosion(p.mesh.position, 0x38f9d7, 6);
+            if (!fromBase) {
+              this.hitMarkerAt = Date.now();
+            }
+            this.spawnExplosion(p.mesh.position, fromBase ? 0xc084fc : 0x38f9d7, 6);
 
             if (enemy.hp <= 0) {
-              this.destroyEnemy(id, true);
-            } else {
+              if (fromBase) {
+                this.spawnExplosion(enemy.mesh.position, 0xc084fc, 16);
+                this.score += 50;
+                this.kills += 1;
+                this.emitToast(`${p.sourceName}'s base destroyed a hostile! +50 pts`, 'success');
+                this.third.scene.remove(enemy.mesh);
+                this.enemies.delete(id);
+                this.pushHudState(true);
+              } else {
+                this.destroyEnemy(id, true);
+              }
+            } else if (!fromBase) {
               this.score += 15;
               this.pushHudState(true);
             }
@@ -1672,15 +1938,38 @@ export class MainScene extends Scene3D {
         continue;
       }
       pt.mesh.position.addScaledVector(pt.velocity, dt);
-      pt.velocity.multiplyScalar(0.95);
+      pt.velocity.multiplyScalar(0.96);
+      if (pt.spin) {
+        pt.mesh.rotation.x += pt.spin.x * dt;
+        pt.mesh.rotation.y += pt.spin.y * dt;
+        pt.mesh.rotation.z += pt.spin.z * dt;
+      }
       const ratio = Math.max(0, pt.life / pt.maxLife);
-      pt.mesh.scale.setScalar(ratio * 1.4);
+      pt.mesh.scale.setScalar(pt.spin ? 0.5 + ratio * 0.9 : ratio * 1.4);
       pt.mat.opacity = ratio;
+    }
+
+    // Expanding shockwave rings from ship destruction
+    for (let i = this.shockwaves.length - 1; i >= 0; i -= 1) {
+      const sw = this.shockwaves[i];
+      sw.life -= dt;
+      if (sw.life <= 0) {
+        this.third.scene.remove(sw.mesh);
+        this.shockwaves.splice(i, 1);
+        continue;
+      }
+      const progress = 1 - sw.life / sw.maxLife;
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const scale = 1 + eased * sw.maxScale;
+      sw.mesh.scale.setScalar(scale);
+      sw.mat.opacity = (1 - progress) * 0.95;
     }
   }
 
   updateHazards(dt, now) {
     if (!this.player) return;
+
+    const blackHoles = [];
     for (let i = this.hazards.length - 1; i >= 0; i -= 1) {
       const h = this.hazards[i];
       if (now > h.expiresAt) {
@@ -1688,17 +1977,159 @@ export class MainScene extends Scene3D {
         this.hazards.splice(i, 1);
         continue;
       }
+
+      if (h.type === 'blackhole') {
+        blackHoles.push(h);
+        continue;
+      }
+
       h.mesh.position.addScaledVector(h.velocity, dt);
       const dist = h.mesh.position.distanceTo(this.player.position);
       if (dist < h.radius + 1.1) {
-        this.damagePlayer(
-          h.type === 'blackhole' ? 100 : 35,
-          h.type === 'blackhole' ? 'a Black Hole' : 'Antimatter'
-        );
-        if (h.type === 'antimatter') {
-          this.spawnExplosion(h.mesh.position, 0xff1e56, 14);
-          this.third.scene.remove(h.mesh);
-          this.hazards.splice(i, 1);
+        this.damagePlayer(35, 'Antimatter');
+        this.spawnExplosion(h.mesh.position, 0xff1e56, 14);
+        this.third.scene.remove(h.mesh);
+        this.hazards.splice(i, 1);
+      }
+    }
+
+    if (blackHoles.length === 0) return;
+
+    const pullStrength = GAME_CONSTANTS.BLACKHOLE_PULL_STRENGTH;
+    const orbitSwirl = GAME_CONSTANTS.BLACKHOLE_ORBIT_SWIRL;
+
+    for (const bh of blackHoles) {
+      const bhPos = bh.mesh.position;
+      const horizon = bh.radius;
+      const range = bh.gravityRange || GAME_CONSTANTS.BLACKHOLE_GRAVITY_RANGE;
+      const rangeSq = range * range;
+
+      // 1) Pull player into orbital swirl; touching the black sphere destroys player immediately
+      if (!this.isRespawning && this.player.body) {
+        const toBh = this._tmpVecA.copy(bhPos).sub(this.player.position);
+        const distSq = toBh.lengthSq();
+        const playerHitR = horizon + 1.1;
+        if (distSq <= playerHitR * playerHitR) {
+          this.damagePlayer(this.maxHp, 'a Black Hole Event Horizon', true);
+        } else if (distSq < rangeSq && distSq > 0.01) {
+          const dist = Math.sqrt(distSq);
+          const falloff = Math.pow(1 - dist / range, 1.35);
+          toBh.divideScalar(dist);
+
+          // Tangential orbit direction around vertical axis
+          const tangent = this._tmpVecB.crossVectors(toBh, this._tmpUp);
+          if (tangent.lengthSq() < 0.0001) tangent.set(1, 0, 0);
+          tangent.normalize();
+
+          const ammoVel = this.player.body.ammo.getLinearVelocity();
+          this._tmpVel.set(ammoVel.x(), ammoVel.y(), ammoVel.z());
+          this._tmpVel.addScaledVector(toBh, pullStrength * falloff * dt);
+          this._tmpVel.addScaledVector(tangent, orbitSwirl * falloff * dt);
+          this.player.body.setVelocity(this._tmpVel.x, this._tmpVel.y, this._tmpVel.z);
+
+          if (dist < horizon * 2.6 && now - (bh.lastWarnAt || 0) > 3500) {
+            bh.lastWarnAt = now;
+            this.emitToast('Warning: Black Hole gravity well! Boost [Shift] to escape!', 'warning');
+          }
+        }
+      }
+
+      // 2) Pull nearby enemy ships into orbit & destroy them on touching the black sphere
+      for (const [id, enemy] of this.enemies.entries()) {
+        const toBh = this._tmpVecA.copy(bhPos).sub(enemy.mesh.position);
+        const distSq = toBh.lengthSq();
+        const enemyHitR = horizon + enemy.radius;
+        if (distSq <= enemyHitR * enemyHitR) {
+          this.spawnExplosion(enemy.mesh.position, 0x9b5de5, 18);
+          this.score += 75;
+          this.kills += 1;
+          this.emitToast('Hostile crossed Event Horizon! +75 pts', 'success');
+          this.third.scene.remove(enemy.mesh);
+          this.enemies.delete(id);
+          this.pushHudState(true);
+        } else if (distSq < rangeSq && distSq > 0.01) {
+          const dist = Math.sqrt(distSq);
+          const falloff = Math.pow(1 - dist / range, 1.25);
+          toBh.divideScalar(dist);
+          const tangent = this._tmpVecB.crossVectors(toBh, this._tmpUp);
+          if (tangent.lengthSq() < 0.0001) tangent.set(1, 0, 0);
+          tangent.normalize();
+          enemy.mesh.position.addScaledVector(toBh, pullStrength * 1.15 * falloff * dt);
+          enemy.mesh.position.addScaledVector(tangent, orbitSwirl * 1.25 * falloff * dt);
+        }
+      }
+
+      // 3) Gravitational lensing on projectiles & destroy on touching the black sphere
+      const projHitR = horizon + 0.4;
+      for (let j = this.projectiles.length - 1; j >= 0; j -= 1) {
+        const p = this.projectiles[j];
+        const toBh = this._tmpVecA.copy(bhPos).sub(p.mesh.position);
+        const distSq = toBh.lengthSq();
+        if (distSq <= projHitR * projHitR) {
+          this.spawnExplosion(p.mesh.position, 0xa855f7, 4);
+          this.third.scene.remove(p.mesh);
+          this.projectiles.splice(j, 1);
+        } else if (distSq < rangeSq && distSq > 0.01) {
+          const dist = Math.sqrt(distSq);
+          const falloff = Math.pow(1 - dist / range, 1.4);
+          toBh.divideScalar(dist);
+          const tangent = this._tmpVecB.crossVectors(toBh, this._tmpUp);
+          if (tangent.lengthSq() < 0.0001) tangent.set(1, 0, 0);
+          tangent.normalize();
+          p.velocity.addScaledVector(toBh, pullStrength * 1.8 * falloff * dt);
+          p.velocity.addScaledVector(tangent, orbitSwirl * 0.9 * falloff * dt);
+        }
+      }
+
+      // 4) Pull antimatter orbs into orbit & destroy them on touching the black sphere
+      for (let k = this.hazards.length - 1; k >= 0; k -= 1) {
+        const orb = this.hazards[k];
+        if (orb.type !== 'antimatter') continue;
+        const toBh = this._tmpVecA.copy(bhPos).sub(orb.mesh.position);
+        const distSq = toBh.lengthSq();
+        const orbHitR = horizon + orb.radius;
+        if (distSq <= orbHitR * orbHitR) {
+          this.spawnExplosion(orb.mesh.position, 0xff1e56, 12);
+          this.third.scene.remove(orb.mesh);
+          this.hazards.splice(k, 1);
+        } else if (distSq < rangeSq && distSq > 0.01) {
+          const dist = Math.sqrt(distSq);
+          const falloff = Math.pow(1 - dist / range, 1.3);
+          toBh.divideScalar(dist);
+          const tangent = this._tmpVecB.crossVectors(toBh, this._tmpUp);
+          if (tangent.lengthSq() < 0.0001) tangent.set(1, 0, 0);
+          tangent.normalize();
+          orb.velocity.addScaledVector(toBh, pullStrength * 1.4 * falloff * dt);
+          orb.velocity.addScaledVector(tangent, orbitSwirl * 1.2 * falloff * dt);
+        }
+      }
+
+      // 5) Pull nearby bases into slow orbit & destroy them on touching the black sphere
+      const baseHitR = horizon + 3.0;
+      for (const pubkey of Object.keys(this.profiles)) {
+        const base = this.profiles[pubkey];
+        if (!base) continue;
+        const toBh = this._tmpVecA.copy(bhPos).sub(base.position);
+        const distSq = toBh.lengthSq();
+        if (distSq <= baseHitR * baseHitR) {
+          const baseName = base.userData?.name || shortNpub(pubkey);
+          this.spawnExplosion(base.position, 0xc084fc, 24);
+          this.emitToast(`${baseName}'s base was swallowed by a Black Hole!`, 'warning');
+          this.third.scene.remove(base);
+          delete this.profiles[pubkey];
+          if (this.nearestBase?.pubkey === pubkey) {
+            this.nearestBase = null;
+          }
+          this.pushHudState(true);
+        } else if (distSq < rangeSq && distSq > 0.01) {
+          const dist = Math.sqrt(distSq);
+          const falloff = Math.pow(1 - dist / range, 1.4);
+          toBh.divideScalar(dist);
+          const tangent = this._tmpVecB.crossVectors(toBh, this._tmpUp);
+          if (tangent.lengthSq() < 0.0001) tangent.set(1, 0, 0);
+          tangent.normalize();
+          base.position.addScaledVector(toBh, pullStrength * 0.45 * falloff * dt);
+          base.position.addScaledVector(tangent, orbitSwirl * 0.65 * falloff * dt);
         }
       }
     }
@@ -1795,6 +2226,31 @@ export class MainScene extends Scene3D {
     const now = performance.now();
 
     if (this.player && this.player.body && this.controls && this.keys) {
+      // Dramatic death sequence & delayed respawn countdown
+      if (this.isRespawning) {
+        this.respawnTimer -= dt;
+        // Gently orbit & pull camera back so player sees the ship destruction
+        this.controls.targetRadius = THREE.MathUtils.lerp(
+          this.controls.targetRadius,
+          12.5,
+          Math.min(1, dt * 2.5)
+        );
+        this.controls.update(dt * 12, 0);
+        this.player.body.setVelocity(0, 0, 0);
+        this.player.body.setAngularVelocity(0, 0, 0);
+        if (this.respawnTimer <= 0) {
+          this.respawn(true);
+        }
+        this.updateEnemies(dt, now);
+        this.updateBases(dt, now);
+        this.updateProjectiles(dt, now);
+        this.updateParticles(dt);
+        this.updateHazards(dt, now);
+        this.pushHudState(false);
+        this.spinGltfModels();
+        return;
+      }
+
       const turnInput = this.moveRight;
       // Camera controls
       this.controls.update(this.moveRight * 1.9, -this.moveTop * 1.9);
@@ -1998,6 +2454,7 @@ export class MainScene extends Scene3D {
 
       // Combat updates
       this.updateEnemies(dt, now);
+      this.updateBases(dt, now);
       this.updateProjectiles(dt, now);
       this.updateParticles(dt);
       this.updateHazards(dt, now);

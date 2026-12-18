@@ -27,6 +27,10 @@ const initialHud = {
   damageFlashAt: 0,
   hitMarkerAt: 0,
   invulnerable: false,
+  isRespawning: false,
+  respawnTimer: 0,
+  respawnDuration: 2.8,
+  respawnCause: '',
 };
 
 export const GameHUD = ({
@@ -91,7 +95,7 @@ export const GameHUD = ({
       />
 
       {/* Center Reticle / Crosshair */}
-      {!showInstructions && (
+      {!showInstructions && !hud.isRespawning && (
         <div className="pointer-events-none fixed inset-0 flex items-center justify-center">
           <div className="relative h-8 w-8">
             <div className="absolute left-1/2 top-0 h-2 w-[2px] -translate-x-1/2 bg-cyan-300/80" />
@@ -105,6 +109,36 @@ export const GameHUD = ({
                 <span className="h-6 w-[2px] -rotate-45 bg-amber-300 shadow-[0_0_8px_#fcd34d]" />
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Ship Destroyed / Respawn Countdown Overlay */}
+      {hud.isRespawning && (
+        <div className="pointer-events-none fixed inset-0 flex items-center justify-center bg-rose-950/20 backdrop-blur-[2px]">
+          <div className="w-80 rounded-2xl border border-rose-500/50 bg-slate-950/85 p-5 text-center shadow-[0_0_50px_rgba(244,63,94,0.3)] backdrop-blur-md">
+            <div className="text-xs font-bold uppercase tracking-[0.22em] text-rose-400">
+              {hud.respawnCause.toLowerCase().includes('black hole')
+                ? 'Event Horizon Breached'
+                : 'Ship Destroyed'}
+            </div>
+            <div className="mt-1 text-sm text-slate-300">
+              Destroyed by <span className="font-semibold text-white">{hud.respawnCause}</span>
+            </div>
+            <div className="mt-4 font-mono text-2xl font-extrabold text-cyan-300">
+              Respawning in {Math.ceil(hud.respawnTimer)}…
+            </div>
+            <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full bg-gradient-to-r from-rose-500 to-cyan-400 transition-all duration-100"
+                style={{
+                  width: `${Math.max(
+                    0,
+                    Math.min(100, (hud.respawnTimer / (hud.respawnDuration || 2.8)) * 100)
+                  )}%`,
+                }}
+              />
+            </div>
           </div>
         </div>
       )}

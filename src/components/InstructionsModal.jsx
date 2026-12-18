@@ -106,7 +106,7 @@ export const InstructionsModal = ({
               <div className="rounded-xl border border-violet-500/25 bg-violet-950/25 p-3">
                 <div className="font-semibold text-violet-300">Kind 0 &amp; 30078 — Bases</div>
                 <p className="mt-1 text-xs text-slate-300">
-                  Profiles generate space stations. Press O to claim your current coordinates on Nostr.
+                  Profiles generate orbital defense stations that shoot nearby enemies. Press O to claim your coordinates.
                 </p>
               </div>
               <div className="rounded-xl border border-amber-500/25 bg-amber-950/25 p-3">
