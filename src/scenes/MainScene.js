@@ -1,9 +1,7 @@
-
 import LNC from '@lightninglabs/lnc-web';
-import {Buffer} from 'buffer';
-
+import { Buffer } from 'buffer';
+import Phaser from 'phaser';
 import {
-  enable3d,
   Scene3D,
   ExtendedObject3D,
   THREE,
@@ -12,190 +10,393 @@ import {
   ThirdPersonControls,
   PointerLock,
   PointerDrag,
-  Canvas,
 } from '@enable3d/phaser-extension';
-
 import makeBlockie from 'ethereum-blockies-base64';
+import { SimplePool, nip19 } from 'nostr-tools';
+import { finalizeEvent } from 'nostr-tools/pure';
+import { stringToBytes } from 'convert-string';
 
 import {
   connectNostrWallet as connectWallet,
   generateEphemeralKeys as generateKeys,
 } from '../utils';
+import { GAME_CONSTANTS, NOSTR_CONSTANTS, TEXTURE_PATHS } from '../game/constants';
 
-import {
-  SimplePool,
-  nip19,
-} from 'nostr-tools';
-import {
-  finalizeEvent // Import finalizeEvent for the new nostr-tools API
-} from 'nostr-tools/pure';
+const relays = NOSTR_CONSTANTS.RELAYS;
+const isTouchDevice = typeof window !== 'undefined' && 'ontouchstart' in window;
+const delay = (ms) => new Promise((res) => setTimeout(res, ms));
+const pool = new SimplePool({ enablePing: true, enableReconnect: true });
+const NOSTR_ASSETS_PUBKEY = NOSTR_CONSTANTS.NOSTR_ASSETS_PUBKEY;
 
-
-
-import {stringToBytes} from 'convert-string';
-
-import { NOSTR_CONSTANTS } from '../game/constants';
-
-const relays = NOSTR_CONSTANTS.RELAYS
-/**
- * Is touch device?
- */
-const isTouchDevice = 'ontouchstart' in window;
-
-function getRandomInt(max) {
-  return Math.floor(Math.random() * max);
+function shortNpub(pubkey) {
+  try {
+    const npub = nip19.npubEncode(pubkey);
+    return `${npub.slice(0, 9)}...${npub.slice(-4)}`;
+  } catch {
+    return pubkey ? `${pubkey.slice(0, 8)}...` : 'Pilot';
+  }
 }
 
-const delay = ms => new Promise(res => setTimeout(res, ms));
-
-const pool = new SimplePool({ enablePing: true, enableReconnect: true }) // Global SimplePool instance
-const NOSTR_ASSETS_PUBKEY = '6c0fde2a3b2e481e21bdf09b377e0c3e5391bf0353db06ab37c88945a8a77402';
-let imgUri;
-
+function truncateText(text, max = 56) {
+  if (!text) return '';
+  const clean = String(text).replace(/\s+/g, ' ').trim();
+  return clean.length > max ? `${clean.slice(0, max)}…` : clean;
+}
 
 export class MainScene extends Scene3D {
-  constructor(data) {
+  constructor(data = {}) {
     super({ key: 'MainScene' });
-    this.peerInstance = data.peerJsInstance;
-    this.peerId = data.peerId;
+    this.peerInstance = data.peerJsInstance || null;
+    this.peerId = data.peerId || null;
+    this.serverId = data.serverId || data.peerId || null;
+    this.onHudUpdate = typeof data.onHudUpdate === 'function' ? data.onHudUpdate : null;
   }
 
   init() {
-    this.accessThirdDimension({ maxSubSteps: 10, fixedTimeStep: 1 / 120 })
-    this.third.renderer.outputEncoding = THREE.LinearEncoding
-    this.canJump = true
-    this.move = false
-    this.moveTop = 0
+    this.accessThirdDimension({ maxSubSteps: 10, fixedTimeStep: 1 / 120 });
+    if (this.third.renderer) {
+      this.third.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    }
+
+    this.move = false;
+    this.moveTop = 0;
     this.moveRight = 0;
     this.nostrPubKey = null;
-    this.profiles = [];
-    this.players = [];
-    this.publickeys = [];
-    this.profileData = [];
-    this.textures = [];
-    this.images = [];
-    this.enemies = [];
-    this.maxProfiles = 100;
-    this.canShoot = true;
+    this.playerProfile = null;
+    this.playerName = 'Guest Pilot';
+    this.isEphemeral = false;
+    this.connected = false;
+    this.connecting = false;
+
+    this.profiles = Object.create(null);
+    this.players = Object.create(null);
+    this.publickeys = new Set();
+    this.profileData = Object.create(null);
+    this.images = Object.create(null);
+
+    // Combat & world collections
+    this.enemies = new Map();
+    this.seenKind1Ids = new Set();
+    this.projectiles = [];
+    this.particles = [];
+    this.hazards = []; // antimatter / blackholes
     this.spinningObjects = [];
-    this.speed = 0.8;
+    this.subscriptions = [];
+    this.shipPivot = null;
+    this.thrusterPlumes = [];
+    this.lastTrailTime = 0;
+    this.currentPitch = 0;
+    this.currentBank = 0;
+    this.currentFov = 55;
+    this.isBoosting = false;
+
+    // Player stats
+    this.hp = GAME_CONSTANTS.PLAYER_MAX_HP;
+    this.maxHp = GAME_CONSTANTS.PLAYER_MAX_HP;
+    this.boostEnergy = 100;
+    this.score = 0;
+    this.kills = 0;
+    this.invulnUntil = 0;
+    this.lastFireTime = 0;
+    this.lastMoveSyncTime = 0;
+    this.lastHudPush = 0;
+    this.pointerLocked = false;
+    this.isDragging = false;
+    this.lastPointer = { x: 0, y: 0 };
+    this.ready = false;
+
+    // UI feedback
+    this.recentNotes = [];
+    this.toast = null;
+    this.toastCounter = 0;
+    this.damageFlashAt = 0;
+    this.hitMarkerAt = 0;
+    this.nearestEnemyDist = null;
+    this.nearestBase = null;
+    this.playerSpeedDisplay = 0;
+    this.speedMultiplier = 1;
+
+    // PeerJS
     this.connections = [];
+    this.conn = null;
+    this.peerEventsBound = false;
+
+    // Reusable vectors to avoid GC pressure in update loop
+    this._tmpVecA = new THREE.Vector3();
+    this._tmpVecB = new THREE.Vector3();
+    this._tmpVecC = new THREE.Vector3();
+    this._tmpForward = new THREE.Vector3();
+    this._tmpRight = new THREE.Vector3();
+    this._tmpUp = new THREE.Vector3(0, 1, 0);
+    this._tmpDesired = new THREE.Vector3();
+    this._tmpVel = new THREE.Vector3();
+    this._tmpMatrix = new THREE.Matrix4();
+    this._tmpQuat = new THREE.Quaternion();
+    this._bankQuat = new THREE.Quaternion();
+    this._parentQuat = new THREE.Quaternion();
+    this._zAxis = new THREE.Vector3(0, 0, 1);
+
+    // Shared projectile & particle geometries
+    this._playerBoltGeo = new THREE.CylinderGeometry(0.08, 0.08, 2.2, 6);
+    this._playerBoltGeo.rotateX(Math.PI / 2);
+    this._playerBoltMat = new THREE.MeshBasicMaterial({ color: 0x38f9d7 });
+
+    this._enemyBoltGeo = new THREE.SphereGeometry(0.32, 8, 8);
+    this._enemyBoltMat = new THREE.MeshBasicMaterial({ color: 0xff3b5c });
+
+    this._particleGeo = new THREE.SphereGeometry(0.22, 5, 5);
   }
-  async sendEnteredGameMsg(){
-    let event = {
-      kind: 42,
-      pubkey: this.nostrPubKey,
-      created_at: Math.floor(Date.now() / 1000),
-      tags: [
-        ['e','6afddc25a8ed486b0c1e6e556077a9eef3e0d7236014b891495ae20d557a2346','wss://relay2.nostrchat.io','root'],
-        ['t', 'nostr-space'],
-        ['peerJsId',this.serverId]
-      ],
-      content: this.serverId === this.peerId ? `Just entered the space as the server!` : `Just entered the space at server ${this.serverId}!`
+
+  emitToast(message, type = 'info') {
+    this.toastCounter += 1;
+    this.toast = {
+      id: this.toastCounter,
+      message,
+      type,
+      at: Date.now(),
+    };
+    this.pushHudState(true);
+  }
+
+  pushHudState(force = false) {
+    if (!this.onHudUpdate) return;
+    const now = performance.now();
+    if (!force && now - this.lastHudPush < 80) return;
+    this.lastHudPush = now;
+
+    const pos = this.player
+      ? {
+          x: Math.round(this.player.position.x),
+          y: Math.round(this.player.position.y),
+          z: Math.round(this.player.position.z),
+        }
+      : { x: 0, y: 0, z: 0 };
+
+    const peerCount = this.conn
+      ? (this.conn.open ? 1 : 0)
+      : this.connections.filter((c) => c && c.open).length;
+
+    let npub = null;
+    if (this.nostrPubKey) {
+      try {
+        npub = nip19.npubEncode(this.nostrPubKey);
+      } catch {
+        npub = null;
+      }
     }
-    // Updated: Use this.signEvent which now handles finalizeEvent internally or calls window.nostr/nwc
-    event = await this.signEvent(event);
-    let pubs = pool.publish(relays, event) // Use the global pool for publishing
-    pubs.on('ok', (res) => {
-      console.log(res);
+
+    this.onHudUpdate({
+      ready: this.ready,
+      connected: this.connected,
+      connecting: this.connecting,
+      playerName: this.playerName,
+      pubkey: this.nostrPubKey,
+      npub,
+      isEphemeral: this.isEphemeral,
+      hp: Math.max(0, Math.round(this.hp)),
+      maxHp: this.maxHp,
+      boostEnergy: Math.round(this.boostEnergy),
+      isBoosting: this.isBoosting,
+      score: this.score,
+      kills: this.kills,
+      enemyCount: this.enemies.size,
+      speed: Math.round(this.playerSpeedDisplay),
+      position: pos,
+      nearestEnemyDist:
+        this.nearestEnemyDist !== null ? Math.round(this.nearestEnemyDist) : null,
+      nearestBaseName: this.nearestBase ? this.nearestBase.name : null,
+      peerCount,
+      isServer: this.serverId === this.peerId,
+      pointerLocked: this.pointerLocked,
+      recentNotes: this.recentNotes.slice(0, 4),
+      toast: this.toast,
+      damageFlashAt: this.damageFlashAt,
+      hitMarkerAt: this.hitMarkerAt,
+      invulnerable: Date.now() < this.invulnUntil,
     });
   }
+
+  lockPointer() {
+    if (isTouchDevice || !this.game?.canvas) return;
+    try {
+      if (document.pointerLockElement !== this.game.canvas && this.game.canvas.requestPointerLock) {
+        this.game.canvas.requestPointerLock();
+      }
+    } catch {
+      // Ignore pointer lock rejection errors
+    }
+  }
+
+  unlockPointer() {
+    try {
+      if (document.pointerLockElement && document.exitPointerLock) {
+        document.exitPointerLock();
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  async publishToPool(signedEvent) {
+    const results = pool.publish(relays, signedEvent);
+    if (Array.isArray(results)) {
+      return Promise.any(results);
+    }
+    // Fallback if publish returned a single promise or emitter
+    return results;
+  }
+
+  async sendEnteredGameMsg() {
+    if (!this.nostrPubKey) return;
+    try {
+      const event = {
+        kind: NOSTR_CONSTANTS.KIND_ENTERED_GAME,
+        pubkey: this.nostrPubKey,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [
+          [
+            'e',
+            NOSTR_CONSTANTS.NOSTR_SPACE_ROOT_EVENT_ID,
+            relays[0],
+            'root',
+          ],
+          ['t', NOSTR_CONSTANTS.NOSTR_SPACE_TAG],
+          ['peerJsId', this.serverId || this.peerId || ''],
+        ],
+        content:
+          this.serverId === this.peerId
+            ? 'Just entered NostrSpace as the server!'
+            : `Just entered NostrSpace at server ${this.serverId}!`,
+      };
+      const signed = await this.signEvent(event);
+      await this.publishToPool(signed);
+    } catch (err) {
+      console.warn('Could not publish entered-game message:', err);
+    }
+  }
+
   async connect() {
-    let newNostrPubKey;
-    let keys;
-    if(window.nostr){
-      keys = await connectWallet();
-    } else {
-      try{
+    if (this.connecting || this.connected) return;
+    this.connecting = true;
+    this.pushHudState(true);
+
+    try {
+      let keys = null;
+      this.isEphemeral = false;
+
+      if (window.nostr) {
         keys = await connectWallet();
-        this.nwc = keys.nwc;
-      } catch(err){
-        alert(err.message)
+      }
+
+      if (!keys || !keys.pk) {
         keys = await generateKeys();
         this.sk = keys.sk;
+        this.isEphemeral = true;
       }
+
+      const newNostrPubKey = keys.pk;
+      let newProfile = null;
+      try {
+        newProfile = await pool.get(relays, {
+          authors: [newNostrPubKey],
+          kinds: [0],
+        });
+      } catch (err) {
+        console.warn('Profile fetch failed, using fallback:', err);
+      }
+
+      if (!newProfile) {
+        newProfile = { pubkey: newNostrPubKey };
+      }
+
+      this.playerProfile = newProfile;
+      this.nostrPubKey = newNostrPubKey;
+      this.connected = true;
+      this.connecting = false;
+
+      // Update player visuals without destroying physics body or camera target
+      await this.refreshPlayerIdentity();
+
+      this.emitToast(
+        this.isEphemeral
+          ? `Connected with ephemeral key (${this.playerName})`
+          : `Connected as ${this.playerName}`,
+        'success'
+      );
+
+      this.time.addEvent({
+        delay: 1500,
+        callback: () => this.sendEnteredGameMsg(),
+      });
+    } catch (err) {
+      console.error('Nostr connect failed:', err);
+      this.connecting = false;
+      this.emitToast('Nostr connection failed. Try again.', 'error');
+    } finally {
+      this.pushHudState(true);
     }
-    newNostrPubKey = keys.pk
-    let newProfile = await pool.get(relays, { // Use the global pool for fetching
-      authors: [
-        newNostrPubKey
-      ],
-      kinds: [0]
-    });
-    if(!newProfile){
-      newProfile = {
-        pubkey: newNostrPubKey
-      }
-    }
-    this.playerProfile = newProfile;
-    this.connecting = false;
-    this.connected = true;
-    this.nostrPubKey = newNostrPubKey;
-    this.third.destroy(this.player);
-    this.time.addEvent({
-      delay: 2000,
-      callback: () => {
-        this.sendEnteredGameMsg();
-      }
-    });
-    await this.generatePlayer()
-    // add red dot
-    this.redDot = this.add.circle(this.cameras.main.width / 2 , this.cameras.main.height / 2 - 120, 2, 0xff0000)
-    this.redDot.depth = 1
   }
 
-
-  async connectLNC(){
-    try{
+  async connectLNC() {
+    try {
       this.fetchingAssets = true;
-      const pairingPhrase = window.prompt("Enter readonly testnet LNC Pairing Phrase");
-      const pwd = window.prompt("Define a password");
-      const lnc = new LNC({
-          pairingPhrase: pairingPhrase,
-          password: pwd
-      });
-      console.log(`LNC ready: ${lnc.isReady}`);
-      console.log(lnc)
+      const pairingPhrase = window.prompt('Enter readonly testnet LNC Pairing Phrase');
+      if (!pairingPhrase) {
+        this.fetchingAssets = false;
+        return;
+      }
+      const pwd = window.prompt('Define a password');
+      if (!pwd) {
+        this.fetchingAssets = false;
+        return;
+      }
+      const lnc = new LNC({ pairingPhrase, password: pwd });
       await lnc.preload();
       await lnc.run();
       await lnc.connect();
-      console.log(`LNC connected: ${lnc.isConnected}`);
       this.lnc = lnc;
-      await delay(2500);
+      this.emitToast('LNC connected. Loading Taproot assets...', 'success');
+      await delay(1500);
       this.fetchingAssets = false;
-      this.fetchAssetsLNC();
-      return;
-    } catch(err){
+      await this.fetchAssetsLNC();
+    } catch (err) {
+      console.error('LNC error:', err);
       this.fetchingAssets = false;
+      this.emitToast('LNC connection failed.', 'error');
     }
   }
-  async fetchAssetsLNC(){
-    try{
+
+  async fetchAssetsLNC() {
+    try {
       this.fetchingAssets = true;
-      const { taprootAssets, mint, universe, assetWallet } = this.lnc?.tapd;
-      if(!taprootAssets){
+      const taprootAssets = this.lnc?.tapd?.taprootAssets;
+      if (!taprootAssets) {
+        this.fetchingAssets = false;
         return;
       }
       const data = await taprootAssets.listAssets();
-      let assetsArr = [];
-      console.log(data);
-      for(let asset of data.assets){
-        if(asset.assetType === "COLLECTIBLE"){
-          const meta = await taprootAssets.fetchAssetMeta({asset_id: asset.assetGenesis.assetId.replace(/\+/g, '-').replace(/\//g, '_')});
+      const assetsArr = [];
+      for (const asset of data.assets || []) {
+        if (asset.assetType === 'COLLECTIBLE') {
+          const meta = await taprootAssets.fetchAssetMeta({
+            asset_id: asset.assetGenesis.assetId.replace(/\+/g, '-').replace(/\//g, '_'),
+          });
           assetsArr.push({
             ...asset,
-            decodedMeta: Buffer.from(meta.data,'base64').toString('utf8')
+            decodedMeta: Buffer.from(meta.data, 'base64').toString('utf8'),
           });
-          console.log(assetsArr)
         } else {
           const name = asset.assetGenesis.name;
           const amount = asset.amount;
           const genesisPoint = asset.assetGenesis.genesisPoint;
-          alert(`${name} - ${amount} - ${asset.assetType}`);
-          if(genesisPoint === "d093a015ac32b4e29e9da1b2fab45acf27b21b8f34fe949a86a691802cd21765:1" && !this.tapVelCheck){
+          if (
+            genesisPoint ===
+              'd093a015ac32b4e29e9da1b2fab45acf27b21b8f34fe949a86a691802cd21765:1' &&
+            !this.tapVelCheck
+          ) {
             this.tapVelCheck = true;
-            this.speed = 1 + Number(amount)/100
-            alert(`New speed: ${this.speed} - Asset: ${name} - Amount: ${amount}` );
+            this.speedMultiplier = 1 + Math.min(Number(amount) / 100, 2);
+            this.emitToast(`Speed boost unlocked from ${name} (${amount})!`, 'success');
           }
           assetsArr.push(asset);
         }
@@ -203,88 +404,221 @@ export class MainScene extends Scene3D {
       this.tapVelCheck = false;
       this.fetchingAssets = false;
       this.assetsArr = assetsArr;
-    } catch(err){
+    } catch (err) {
+      console.error('Taproot asset fetch error:', err);
       this.fetchingAssets = false;
     }
   }
 
   async create() {
-
-    const { lights } = await this.third.warpSpeed('-ground', '-orbitControls','-sky')
-    const { hemisphereLight, ambientLight, directionalLight } = lights
-    const intensity = 0.65
-    hemisphereLight.intensity = intensity
-    ambientLight.intensity = intensity
-    directionalLight.intensity = intensity
-    //this.third.physics.setGravity({x: 0, y: 0, z: 0})
-    this.third.physics.setGravity(0,0,0)
-
-
-    this.renderer = new THREE.WebGLRenderer();
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
-    // Load Assets //
-    this.shipObj = await this.third.load.gltf('/assets/gltf/ship/scene.gltf');
-    this.station = await this.third.load.gltf("/assets/gltf/station/scene.gltf");
-    this.shipEnemyObj = await this.third.load.gltf('/assets/gltf/ship_notes/scene.gltf');
-
-    //await this.generateScenario();
-
-
-
-    //this.third.physics.debug.enable()
-    let event = await pool.get(relays, { // Use the global pool for fetching
-      kinds: [42],
-      '#t':['nostr-space']
-    })
-    if(event && event.pubkey !== this.nostrPubKey){ // Added check for event being null
-      const tagPeerId = event.tags.filter(tag => tag[0] === 'peerJsId')
-      console.log(event)
-      console.log(tagPeerId)
-      this.serverId = tagPeerId[0][1]
-    } else if (!event) { // If no event, this instance becomes the server
-        this.serverId = this.peerId;
+    const { lights } = await this.third.warpSpeed('-ground', '-orbitControls', '-sky');
+    if (lights) {
+      lights.hemisphereLight.intensity = 0.85;
+      lights.ambientLight.intensity = 0.65;
+      lights.directionalLight.intensity = 1.25;
+      lights.directionalLight.position.set(120, 200, 100);
     }
+
+    // Subtle rim light so spaceships pop against dark space
+    const rimLight = new THREE.DirectionalLight(0x4cc9f0, 0.7);
+    rimLight.position.set(-100, -40, -120);
+    this.third.scene.add(rimLight);
+
+    this.third.physics.setGravity(0, 0, 0);
+
+    // Load 3D assets
+    const [shipObj, station, shipEnemyObj] = await Promise.all([
+      this.third.load.gltf(TEXTURE_PATHS.SHIP),
+      this.third.load.gltf(TEXTURE_PATHS.STATION),
+      this.third.load.gltf(TEXTURE_PATHS.ENEMY_SHIP),
+    ]);
+    this.shipObj = shipObj;
+    this.station = station;
+    this.shipEnemyObj = shipEnemyObj;
+
+    // Discover existing PeerJS server hub via Nostr
+    try {
+      const event = await pool.get(relays, {
+        kinds: [42],
+        '#t': [NOSTR_CONSTANTS.NOSTR_SPACE_TAG],
+      });
+      if (event && event.pubkey !== this.nostrPubKey) {
+        const tagPeerId = event.tags.filter((tag) => tag[0] === 'peerJsId' && tag[1]);
+        if (tagPeerId.length > 0) {
+          this.serverId = tagPeerId[0][1];
+        }
+      } else if (!event) {
+        this.serverId = this.peerId;
+      }
+    } catch (err) {
+      console.warn('Peer discovery lookup failed, acting as hub:', err);
+      this.serverId = this.peerId;
+    }
+
     this.handlePeerEvents();
     await this.generatePlayer();
-
     this.setControls();
-    this.loadSkybox();
+    await this.loadSkybox();
+    this.createStarfield();
     this.subscribeNostrEvents();
 
+    this.ready = true;
+    this.pushHudState(true);
+
+    // Cleanup listeners & subscriptions on shutdown
+    this.events.once('shutdown', () => this.cleanup());
+    this.events.once('destroy', () => this.cleanup());
   }
 
-  async loadSkybox(){
-    const loader = new THREE.TextureLoader();
-
-    loader.setCrossOrigin('anonymous')
-    const texture = await loader.load('/img/space.png');
-    const material = new THREE.MeshPhongMaterial({ map: texture,side: THREE.BackSide});
-    //const materialArray = [material,material,material,material,material,material];
-    const skyboxGeo = new THREE.SphereGeometry(1000,200,1000);
-    const skybox = new THREE.Mesh(skyboxGeo,material);
-    skybox.position.set(this.player.position.x,this.player.position.y,this.player.position.z)
-    this.third.add.existing(skybox);
-    this.skybox = skybox;
-  }
-  setControls(){
-    // set initial view to 90 deg theta
-    this.controls.theta = 90;
-    /**
-     * Add Pointer Lock and Pointer Drag
-     */
-    if (!isTouchDevice) {
-      let pl = new PointerLock(this.game.canvas)
-      let pd = new PointerDrag(this.game.canvas)
-      pd.onMove(delta => {
-        if (pl.isLocked()) {
-          this.moveTop = -delta.y
-          this.moveRight = delta.x
-        }
-      })
+  cleanup() {
+    for (const sub of this.subscriptions) {
+      try {
+        sub?.close?.();
+      } catch {
+        // ignore
+      }
     }
-    /**
-     * Add Keys
-     */
+    this.subscriptions = [];
+    if (this._onPointerLockChange) {
+      document.removeEventListener('pointerlockchange', this._onPointerLockChange);
+    }
+    if (this._onMouseDown) {
+      this.game?.canvas?.removeEventListener('mousedown', this._onMouseDown);
+    }
+    if (this._onMouseUp) {
+      window.removeEventListener('mouseup', this._onMouseUp);
+    }
+    if (this._onMouseMove) {
+      window.removeEventListener('mousemove', this._onMouseMove);
+    }
+  }
+
+  async loadSkybox() {
+    try {
+      const loader = new THREE.TextureLoader();
+      loader.setCrossOrigin('anonymous');
+      const texture = await loader.loadAsync(TEXTURE_PATHS.SPACE_SKYBOX);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      const material = new THREE.MeshBasicMaterial({
+        map: texture,
+        side: THREE.BackSide,
+        depthWrite: false,
+      });
+      const skyboxGeo = new THREE.SphereGeometry(GAME_CONSTANTS.SKYBOX_RADIUS, 48, 32);
+      const skybox = new THREE.Mesh(skyboxGeo, material);
+      skybox.position.copy(this.player.position);
+      this.third.scene.add(skybox);
+      this.skybox = skybox;
+    } catch (err) {
+      console.warn('Skybox texture failed to load, using dark space background:', err);
+      this.third.scene.background = new THREE.Color(0x030611);
+    }
+  }
+
+  createStarfield() {
+    const count = 1400;
+    const spread = 520;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    const color = new THREE.Color();
+
+    for (let i = 0; i < count; i += 1) {
+      positions[i * 3] = (Math.random() - 0.5) * spread;
+      positions[i * 3 + 1] = (Math.random() - 0.5) * spread;
+      positions[i * 3 + 2] = (Math.random() - 0.5) * spread;
+
+      const tint = Math.random();
+      if (tint < 0.7) {
+        color.setRGB(0.85, 0.9, 1.0);
+      } else if (tint < 0.88) {
+        color.setRGB(0.45, 0.85, 1.0);
+      } else {
+        color.setRGB(1.0, 0.78, 0.55);
+      }
+      colors[i * 3] = color.r;
+      colors[i * 3 + 1] = color.g;
+      colors[i * 3 + 2] = color.b;
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    const mat = new THREE.PointsMaterial({
+      size: 1.15,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.85,
+      sizeAttenuation: true,
+    });
+
+    this.starfield = new THREE.Points(geo, mat);
+    this.starfieldSpread = spread;
+    this.starfield.position.copy(this.player.position);
+    this.third.scene.add(this.starfield);
+  }
+
+  updateStarfield() {
+    if (!this.starfield || !this.player) return;
+    const half = this.starfieldSpread / 2;
+    const dx = this.player.position.x - this.starfield.position.x;
+    const dy = this.player.position.y - this.starfield.position.y;
+    const dz = this.player.position.z - this.starfield.position.z;
+
+    if (Math.abs(dx) > half || Math.abs(dy) > half || Math.abs(dz) > half) {
+      this.starfield.position.copy(this.player.position);
+    }
+  }
+
+  setControls() {
+    if (this.controls) {
+      this.controls.theta = 90;
+    }
+
+    if (!isTouchDevice && this.game?.canvas) {
+      const pl = new PointerLock(this.game.canvas);
+      const pd = new PointerDrag(this.game.canvas);
+
+      pd.onMove((delta) => {
+        if (pl.isLocked()) {
+          this.moveTop = -delta.y;
+          this.moveRight = delta.x;
+        }
+      });
+
+      this._onPointerLockChange = () => {
+        this.pointerLocked = document.pointerLockElement === this.game.canvas;
+        this.pushHudState(true);
+      };
+      document.addEventListener('pointerlockchange', this._onPointerLockChange);
+
+      // Drag fallback when pointer isn't locked & left-click shoot when locked
+      this._onMouseDown = (e) => {
+        if (e.button !== 0) return;
+        if (document.pointerLockElement === this.game.canvas) {
+          this.shoot();
+        } else {
+          this.isDragging = true;
+          this.lastPointer = { x: e.clientX, y: e.clientY };
+        }
+      };
+      this._onMouseMove = (e) => {
+        if (!this.isDragging || document.pointerLockElement === this.game.canvas) return;
+        const dx = e.clientX - this.lastPointer.x;
+        const dy = e.clientY - this.lastPointer.y;
+        this.lastPointer = { x: e.clientX, y: e.clientY };
+        this.moveRight += dx * 0.65;
+        this.moveTop += -dy * 0.65;
+      };
+      this._onMouseUp = () => {
+        this.isDragging = false;
+      };
+
+      this.game.canvas.addEventListener('mousedown', this._onMouseDown);
+      window.addEventListener('mousemove', this._onMouseMove);
+      window.addEventListener('mouseup', this._onMouseUp);
+    }
+
     this.keys = {
       a: this.input.keyboard.addKey('a'),
       w: this.input.keyboard.addKey('w'),
@@ -295,1068 +629,1388 @@ export class MainScene extends Scene3D {
       c: this.input.keyboard.addKey('c'),
       t: this.input.keyboard.addKey('t'),
       k: this.input.keyboard.addKey('k'),
-      i: this.input.keyboard.addKey('i'),
       o: this.input.keyboard.addKey('o'),
-      l: this.input.keyboard.addKey('l'),
-      space: this.input.keyboard.addKey(32)
-    }
+      x: this.input.keyboard.addKey('x'),
+      space: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE),
+      shift: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SHIFT),
+      up: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.UP),
+      down: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.DOWN),
+      left: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.LEFT),
+      right: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.RIGHT),
+    };
 
-    /**
-     * Add joystick
-     */
     if (isTouchDevice) {
-      const joystick = new JoyStick()
+      const joystick = new JoyStick();
       const axis = joystick.add.axis({
-        styles: { left: 35, bottom: 35, size: 100 }
-      })
-      axis.onMove(event => {
-        /**
-         * Update Camera
-         */
-        const { top, right } = event
-        this.moveTop = top * 3
-        this.moveRight = right * 3
-      })
+        styles: { left: 35, bottom: 35, size: 100 },
+      });
+      axis.onMove((event) => {
+        const { top, right } = event;
+        this.moveTop = top * 2.6;
+        this.moveRight = right * 2.6;
+      });
       const buttonF = joystick.add.button({
         letter: 'F',
-        styles: { right: 35, bottom: 110, size: 80 }
-      })
-      buttonF.onClick(() => {
-        this.canShoot = false;
-        this.shoot();
-        this.time.addEvent({
-          delay: 2500,
-          callback: () => {
-            this.canShoot = true;
-          }
-        })
-      })
+        styles: { right: 35, bottom: 110, size: 80 },
+      });
+      buttonF.onClick(() => this.shoot());
+
       const buttonB = joystick.add.button({
-        letter: 'B',
-        styles: { right: 110, bottom: 35, size: 80 }
-      })
-      buttonB.onClick(() => (this.move = true))
-      buttonB.onRelease(() => (this.move = false))
+        letter: 'W',
+        styles: { right: 120, bottom: 35, size: 80 },
+      });
+      buttonB.onClick(() => {
+        this.move = true;
+      });
+      buttonB.onRelease(() => {
+        this.move = false;
+      });
     }
   }
-  respawn(){
-    ///this.player.body.setCollisionFlags(2);
-    //this.player.needUpdate = true;
-    const base = this.profiles[this.nostrPubKey]
-    if(base){
-      this.player.position.set(base.position.x, base.position.y, base.position.z)
+
+  respawn(resetHp = true) {
+    if (!this.player) return;
+    const base = this.nostrPubKey ? this.profiles[this.nostrPubKey] : null;
+    const jitter = () => Math.random() * 14 - 7;
+
+    if (base) {
+      this.player.position.set(
+        base.position.x + jitter(),
+        base.position.y + 8,
+        base.position.z + jitter()
+      );
     } else {
       this.player.position.set(
-        700 + (getRandomInt(10) - getRandomInt(10)),
-        400 + (getRandomInt(10) - getRandomInt(10)),
-        400 + (getRandomInt(10) - getRandomInt(10))
+        GAME_CONSTANTS.INITIAL_SPAWN_X + jitter(),
+        GAME_CONSTANTS.INITIAL_SPAWN_Y + jitter(),
+        GAME_CONSTANTS.INITIAL_SPAWN_Z + jitter()
       );
     }
 
+    if (this.player.body) {
+      this.player.body.needUpdate = true;
+      this.player.body.setVelocity(0, 0, 0);
+      this.player.body.setAngularVelocity(0, 0, 0);
+    }
+
+    if (resetHp) {
+      this.hp = this.maxHp;
+      this.boostEnergy = 100;
+      this.invulnUntil = Date.now() + GAME_CONSTANTS.PLAYER_RESPAWN_INVULN_MS;
+    }
+    this.pushHudState(true);
   }
-  async subscribeNostrEvents(){
-    // Consolidated subscriptions using the global SimplePool
+
+  damagePlayer(amount, sourceLabel = 'Enemy fire') {
+    if (Date.now() < this.invulnUntil) return;
+    this.hp = Math.max(0, this.hp - amount);
+    this.damageFlashAt = Date.now();
+
+    if (this.hp <= 0) {
+      this.spawnExplosion(this.player.position, 0xff5e78, 22);
+      this.emitToast(`Hull breached by ${sourceLabel}! Respawning…`, 'error');
+      this.respawn(true);
+    }
+    this.pushHudState(true);
+  }
+
+  subscribeNostrEvents() {
+    const nowSec = Math.floor(Date.now() / 1000);
     const filters = [
       {
-        '#t': ['nostr-space'],
-        kinds: [30078]
+        '#t': [NOSTR_CONSTANTS.NOSTR_SPACE_TAG],
+        kinds: [NOSTR_CONSTANTS.KIND_CUSTOM_APP_DATA],
+        limit: 40,
       },
       {
-        kinds: [1],
-        limit: 1, // Limiting this to 1 might make it miss events if you expect continuous ones
-        since: Math.floor(Date.now() / 1000) - 60, // Fetch events from the last minute for initialization
+        kinds: [NOSTR_CONSTANTS.KIND_SHORT_TEXT_NOTE],
+        since: nowSec - 20,
+        limit: 6,
       },
       {
-        kinds: [0],
-        limit: 50,
+        kinds: [NOSTR_CONSTANTS.KIND_METADATA_PROFILE],
+        limit: 30,
       },
       {
-        kinds: [40,42],
-        limit: 10,
+        kinds: [40, 42],
+        limit: 6,
       },
       {
-        kinds: [7],
-        since: Math.floor(Date.now() / 1000) - 60,
-        limit: 1 // Limiting this to 1 might make it miss events if you expect continuous ones
-      }
+        kinds: [NOSTR_CONSTANTS.KIND_REACTION],
+        since: nowSec - 30,
+        limit: 4,
+      },
     ];
 
-    for(const filter of filters){
-      pool.subscribe(relays,filter,{
-          onevent: (event) => {
-            this.handleEventsEmited(event)
-          }
-        }
-      );
+    for (const filter of filters) {
+      const sub = pool.subscribe(relays, filter, {
+        onevent: (event) => {
+          this.handleEventsEmited(event);
+        },
+      });
+      this.subscriptions.push(sub);
     }
-
-    // If 'this.relay' is specifically used for `occupy` (publishing to a single relay)
-    // you might still want an explicit connection for that, or just use `pool.publish(relays, event)`
-    // For now, let's ensure it's a valid relay from the pool
-    this.relay = pool.ensureRelay(process.env.REACT_APP_RELAY_1 || 'wss://relay2.nostrchat.io');
   }
-  async handleEventsEmited(data){
-    // Kind 1: Short Text Notes
-    if(data.kind === 1){
-      this.addEnemy(data.id);
+
+  async handleEventsEmited(data) {
+    if (!data || !this.ready) return;
+
+    // Kind 1: Short Text Notes -> Spawn pursuing enemy spaceship that shoots at player!
+    if (data.kind === NOSTR_CONSTANTS.KIND_SHORT_TEXT_NOTE) {
+      this.addEnemy(data);
       return;
     }
 
-    let subProfileData;
-    // Kind 0: Metadata profile
-
-    if(data.kind === 0){
+    let subProfileData = this.profileData[data.pubkey];
+    if (data.kind === NOSTR_CONSTANTS.KIND_METADATA_PROFILE) {
       subProfileData = data;
       this.profileData[data.pubkey] = subProfileData;
-      // Kind 30078 Arbitrary custom app data and Kind 29211 Ephemeral (Movements and Shoots)
-      // Getting profile to show it after if needed
-    } else if(this.profileData[data.pubkey] !== undefined){
-      subProfileData = this.profileData[data.pubkey];
-    } else if((data.kind === 30078 || data.kind === 29211)){
-      // Get profile from multiple relays: cant be sure if the connected relay has the profile
-      subProfileData = await pool.get(relays, { // Use the global pool for fetching
-       authors: [
-         data.pubkey
-       ],
-       kinds: [0]
-     });
-     this.profileData[data.pubkey] = subProfileData;
-    }
-    if(subProfileData === undefined || !subProfileData){
-      subProfileData = {
-        pubkey: data.pubkey
+    } else if (!subProfileData && data.kind === NOSTR_CONSTANTS.KIND_CUSTOM_APP_DATA) {
+      try {
+        subProfileData = await pool.get(relays, {
+          authors: [data.pubkey],
+          kinds: [0],
+        });
+      } catch {
+        subProfileData = null;
       }
+      if (!subProfileData) {
+        subProfileData = { pubkey: data.pubkey };
+      }
+      this.profileData[data.pubkey] = subProfileData;
+    } else if (!subProfileData) {
+      subProfileData = { pubkey: data.pubkey };
       this.profileData[data.pubkey] = subProfileData;
     }
 
-
-    const bytesEvent = stringToBytes(data.id);
-
-    if(data.kind === 30078){
-      this.handleBasePosition(data,subProfileData);
+    if (data.kind === NOSTR_CONSTANTS.KIND_CUSTOM_APP_DATA) {
+      this.handleBasePosition(data, subProfileData);
       return;
     }
 
-    if(data.kind === 0 && subProfileData.content){
+    if (data.kind === NOSTR_CONSTANTS.KIND_METADATA_PROFILE && subProfileData.content) {
+      if (this.publickeys.size >= GAME_CONSTANTS.MAX_PROFILES) return;
       const bytes = stringToBytes(subProfileData.pubkey);
-
-      let info = {
-        x: bytes[0]*7,
-        y: bytes[3]*7,
-        z: bytes[5]*7,
-        profile: subProfileData
-      }
-      this.addProfile(info,false);
+      const info = {
+        x: GAME_CONSTANTS.INITIAL_SPAWN_X + (bytes[0] - 128) * 3.5,
+        y: GAME_CONSTANTS.INITIAL_SPAWN_Y + (bytes[3] - 128) * 2.5,
+        z: GAME_CONSTANTS.INITIAL_SPAWN_Z + (bytes[5] - 128) * 3.5,
+        profile: subProfileData,
+      };
+      this.addProfile(info, false);
       return;
     }
 
+    const bytesEvent = stringToBytes(data.id || data.pubkey || '00000000');
 
-
-    if(data.kind === 7){
+    if (data.kind === NOSTR_CONSTANTS.KIND_REACTION) {
       this.spawnAntimatter(bytesEvent);
       return;
     }
 
-
-    if(data.kind === 40 || data.kind === 42){
-     this.spawnBlackHole(bytesEvent);
-     return;
-
+    if (data.kind === 40 || data.kind === 42) {
+      this.spawnBlackHole(bytesEvent);
     }
   }
-  handleBasePosition(data,subProfileData){
-    let body = this.profiles[subProfileData.pubkey];
-    if(!body){
-      body = this.players[subProfileData.pubkey]
-    }
-    const tagPos = data.tags.filter(tag => tag[0] === 'nostr-space-position')
-    if(tagPos !== undefined || tagPos?.length > 0){
-      if(body){
-        const pos = JSON.parse(tagPos[0][1]);
-        body.body.needUpdate = true
-        body.position.set(pos.x,pos.y,pos.z);
-        this.profiles[subProfileData.pubkey] = body
-      } else {
-        let info = {
-          x: JSON.parse(data.tags[2][1]).x,
-          y: JSON.parse(data.tags[2][1]).y,
-          z: JSON.parse(data.tags[2][1]).z,
-          profile: subProfileData
-        }
-        this.addProfile(info,false);
-      }
-    }
-  }
-  handleEphemeralEvents(data,subProfileData){
 
+  handleBasePosition(data, subProfileData) {
+    const tagPos = (data.tags || []).filter(
+      (tag) => tag[0] === NOSTR_CONSTANTS.NOSTR_SPACE_POSITION_TAG && tag[1]
+    );
+    if (tagPos.length === 0) return;
 
-    let body = this.players[subProfileData.pubkey];
-    const tagMovement = data.tags.filter(tag => tag[0] === 'nostr-space-movement')
-    const tagShoot = data.tags.filter(tag => tag[0] === 'nostr-space-shoot')
-    if(tagMovement.length > 0){
-      if(body && subProfileData.pubkey !== this.nostrPubKey){
-        body.body.needUpdate = true
-        const obj = JSON.parse(tagMovement[0][1]);
-        body.position.set(obj.position.x,obj.position.y,obj.position.z);
-        body.body.setCollisionFlags(1)
-        body.body.setVelocity(obj.velocity.x,obj.velocity.y,obj.velocity.z);
-        //this.third.add.existing(body);
-        body.body.setCollisionFlags(2)
-        this.players[subProfileData.pubkey] = body
-      } else if(subProfileData.pubkey !== this.nostrPubKey){
-        let info = {
-          x: JSON.parse(data.tags[1][1]).x,
-          y: JSON.parse(data.tags[1][1]).y,
-          z: JSON.parse(data.tags[1][1]).z,
-          profile: subProfileData
-        }
-        this.addProfile(info,true);
-      }
+    let pos;
+    try {
+      pos = JSON.parse(tagPos[0][1]);
+    } catch {
+      return;
     }
-    if(tagShoot.length > 0){
-      console.log("Shoooot");
-      const pos = new THREE.Vector3();
-      const obj = JSON.parse(tagShoot[0][1]);
-      pos.copy(obj.direction)
-      pos.add(obj.origin)
+    if (
+      typeof pos?.x !== 'number' ||
+      typeof pos?.y !== 'number' ||
+      typeof pos?.z !== 'number'
+    ) {
+      return;
+    }
 
-      const sphere = this.third.physics.add.sphere(
-        { radius: 0.050, x: pos.x, y: pos.y, z: pos.z, mass: 10, bufferGeometry: true },
-        { phong: { color: 0x202020 } }
+    const body = this.profiles[subProfileData.pubkey];
+    if (body) {
+      if (body.body) body.body.needUpdate = true;
+      body.position.set(pos.x, pos.y, pos.z);
+    } else {
+      this.addProfile(
+        {
+          x: pos.x,
+          y: pos.y,
+          z: pos.z,
+          profile: subProfileData,
+        },
+        false
       );
-
-      const force = 8;
-      pos.copy(obj.direction)
-      pos.multiplyScalar(48);
-      if(obj.velocity){
-        sphere.body.setVelocity(obj.velocity.x,obj.velocity.y,obj.velocity.z);
-      }
-      sphere.body.applyForce(pos.x*force, pos.y*force, pos.z*force);
-
-
-      sphere.body.on.collision((otherObject, event) => {
-
-        try{
-          if(otherObject.name === this.player.name){
-            this.third.physics.destroy(this.player)
-            this.respawn();
-            this.third.physics.add.existing(this.player)
-          }
-          this.third.destroy(sphere);
-        } catch(err){
-          console.log(err);
-        }
-
-
-      })
     }
   }
-  handlePeerEvents(){
-    // Create a room
-    if(!this.serverId || this.serverId === this.peerId){ // If no serverId or this is the server
+
+  handlePeerEvents() {
+    if (!this.peerInstance || this.peerEventsBound) return;
+    this.peerEventsBound = true;
+
+    if (!this.serverId || this.serverId === this.peerId) {
       this.handleHubConn();
     } else {
-      this.handlePeerConn()
+      this.handlePeerConn();
     }
   }
+
   handleHubConn() {
-      this.peerInstance.on('connection', (conn) => {
-          this.connections.push(conn);
-          console.log("Peer connected: " + conn.peer);
-          conn.on('open', () => {
-
-              conn.send({
-                  type: "newConnection",
-                  data: conn.peer
-              });
-              this.connections.forEach(c => {
-                  if (c !== conn) {
-                      c.send({
-                          type: "newConnection",
-                          data: conn.peer
-                      });
-                  }
-              });
-          });
-
-          conn.on('data', (data) => {
-              console.log('Received data:', data);
-              // React to data
-              this.reactToData(data);
-              this.connections.forEach(c => {
-                  if (c !== conn) {
-                      c.send(data);
-                  }
-              });
-          });
-          conn.on('close', () => {
-              console.log("Connection closed with: " + conn.peer);
-              this.connections = this.connections.filter(c => c !== conn);
-          });
-          conn.on('error', (err) => {
-              console.error("Connection error with: " + conn.peer, err);
-          });
-
-      });
-      this.peerInstance.on('error', (err) => {
-          console.error('PeerJS error:', err);
-      });
-  }
-  handlePeerConn() {
-      // Peer
-      console.log(this.peerInstance)
-      const conn = this.peerInstance.connect(this.serverId, {
-          reliable: true
-      });
-
+    this.peerInstance.on('connection', (conn) => {
+      this.connections.push(conn);
       conn.on('open', () => {
-          console.log("Connected to: " + conn.peer);
-          this.conn = conn;
-          // Extract data from friendlyUnits to send
-          conn.send({
-              type: "newConnection",
-              data: conn.peer
-          });
+        conn.send({ type: 'newConnection', data: conn.peer });
+        this.connections.forEach((c) => {
+          if (c !== conn && c.open) {
+            c.send({ type: 'newConnection', data: conn.peer });
+          }
+        });
+        this.pushHudState(true);
       });
 
       conn.on('data', (data) => {
-          console.log('Received data:', data);
-          this.reactToData(data);
+        this.reactToData(data);
+        this.connections.forEach((c) => {
+          if (c !== conn && c.open) {
+            c.send(data);
+          }
+        });
       });
 
       conn.on('close', () => {
-          console.log("Connection closed");
+        this.connections = this.connections.filter((c) => c !== conn);
+        this.pushHudState(true);
       });
+
       conn.on('error', (err) => {
-          console.error("Connection error with: " + conn.peer, err);
+        console.error('Peer connection error:', err);
       });
-      this.peerInstance.on('error', (err) => {
-          console.error('PeerJS error:', err);
-          this.serverId = this.peerId;
-          if(conn){
-            conn.close();
-          }
-          this.handleHubConn();
-      });
+    });
+
+    this.peerInstance.on('error', (err) => {
+      console.error('PeerJS error:', err);
+    });
   }
-  reactToData(msg) {
-    // Handle data received from PeerJS in Phaser
-    console.log('Reacting to msg:', msg);
-    // Assuming data is an array of enemy unit positions
-    if(typeof(msg) === "object"){
-      const data = msg.data;
-      if(msg.type === "newConnection"){
-        console.log(data);
-      }
-      if(msg.type === "movement"){
-        console.log(data)
-        let body = this.profiles[data.pubkey];
-        if(!body){
-          body = this.players[data.pubkey]
+
+  handlePeerConn() {
+    const conn = this.peerInstance.connect(this.serverId, { reliable: true });
+
+    conn.on('open', () => {
+      this.conn = conn;
+      conn.send({ type: 'newConnection', data: conn.peer });
+      this.pushHudState(true);
+    });
+
+    conn.on('data', (data) => {
+      this.reactToData(data);
+    });
+
+    conn.on('close', () => {
+      this.conn = null;
+      this.pushHudState(true);
+    });
+
+    conn.on('error', (err) => {
+      console.error('Peer connection error:', err);
+    });
+
+    this.peerInstance.on('error', (err) => {
+      console.error('PeerJS error, falling back to hub:', err);
+      this.serverId = this.peerId;
+      if (conn) {
+        try {
+          conn.close();
+        } catch {
+          // ignore
         }
-        const subProfileData = this.profileData[data.pubkey];
-        console.log(subProfileData)
-        if(body && data.pubkey !== this.nostrPubKey){
-          body.body.needUpdate = true
-          body.position.set(data.position.x,data.position.y,data.position.z);
-          body.body.setCollisionFlags(1)
-          body.body.setVelocity(data.velocity.x,data.velocity.y,data.velocity.z);
-          //this.third.add.existing(body);
-          body.body.setCollisionFlags(2)
-          this.players[data.pubkey] = body
-        } else if(data.pubkey !== this.nostrPubKey){
-          let info = {
+      }
+      this.handleHubConn();
+    });
+  }
+
+  broadcastPeerMessage(payload) {
+    if (this.conn && this.conn.open) {
+      this.conn.send(payload);
+      return;
+    }
+    this.connections.forEach((c) => {
+      if (c && c.open) {
+        c.send(payload);
+      }
+    });
+  }
+
+  reactToData(msg) {
+    if (!msg || typeof msg !== 'object') return;
+    const data = msg.data;
+
+    if (msg.type === 'movement' && data && data.pubkey !== this.nostrPubKey) {
+      const existing = this.players[data.pubkey];
+      if (existing) {
+        if (existing.body) existing.body.needUpdate = true;
+        existing.position.set(data.position.x, data.position.y, data.position.z);
+        if (existing.body && data.velocity) {
+          existing.body.setVelocity(data.velocity.x, data.velocity.y, data.velocity.z);
+        }
+      } else {
+        const subProfileData = this.profileData[data.pubkey] || { pubkey: data.pubkey };
+        this.addProfile(
+          {
             x: data.position.x,
             y: data.position.y,
             z: data.position.z,
-            profile: subProfileData !== undefined ? subProfileData : {
-              pubkey: data.pubkey
-            }
-          }
-          this.addProfile(info,true);
-        }
-      }
-      if(msg.type === "shoot"){
-        this.handleShoot(data);
+            profile: subProfileData,
+          },
+          true
+        );
       }
     }
 
-  }
-  handleShoot(data){
-    const pos = new THREE.Vector3();
-    pos.copy(data.direction)
-    pos.add(data.origin)
-    const sphere = this.third.physics.add.sphere(
-      { radius: 0.050, x: pos.x, y: pos.y, z: pos.z, mass: 10, bufferGeometry: true },
-      { phong: { color: 0x202020 } }
-    );
-    const force = 8;
-    pos.copy(data.direction)
-    pos.multiplyScalar(48);
-    if(data.velocity){
-      sphere.body.setVelocity(data.velocity.x,data.velocity.y,data.velocity.z);
+    if (msg.type === 'shoot' && data && msg.from !== this.nostrPubKey) {
+      this.spawnProjectile({
+        owner: 'peer',
+        origin: new THREE.Vector3(data.origin.x, data.origin.y, data.origin.z),
+        direction: new THREE.Vector3(data.direction.x, data.direction.y, data.direction.z).normalize(),
+        speed: GAME_CONSTANTS.BULLET_SPEED,
+        damage: GAME_CONSTANTS.ENEMY_BULLET_DAMAGE,
+        lifetimeMs: GAME_CONSTANTS.BULLET_LIFETIME_MS,
+      });
     }
-    sphere.body.applyForce(pos.x*force, pos.y*force, pos.z*force);
-    sphere.body.on.collision((otherObject, event) => {
-      try{
-        if(otherObject.name === this.player.name){
-          this.third.physics.destroy(this.player)
-          this.respawn();
-          this.third.physics.add.existing(this.player)
-        }
-        this.third.destroy(sphere);
-      } catch(err){
-        console.log(err);
-      }
+  }
+
+  spawnProjectile({ owner, origin, direction, speed, damage, lifetimeMs }) {
+    const isPlayer = owner === 'player';
+    const mesh = new THREE.Mesh(
+      isPlayer ? this._playerBoltGeo : this._enemyBoltGeo,
+      isPlayer ? this._playerBoltMat : this._enemyBoltMat
+    );
+    mesh.position.copy(origin);
+    if (isPlayer) {
+      this._tmpVecC.copy(origin).add(direction);
+      mesh.lookAt(this._tmpVecC);
+    }
+    this.third.scene.add(mesh);
+
+    const velocity = direction.clone().multiplyScalar(speed);
+    this.projectiles.push({
+      owner,
+      mesh,
+      velocity,
+      damage,
+      expiresAt: performance.now() + lifetimeMs,
     });
   }
-  spawnAntimatter(bytesEvent){
 
-    const pos = new THREE.Vector3();
-    const obj = {
-      direction: {
-        x: bytesEvent[0]*2,
-        y: bytesEvent[1]*2,
-        z: bytesEvent[2]*2,
-      },
-      origin: {
-        x: bytesEvent[3]*2,
-        y: bytesEvent[4]*2,
-        z: bytesEvent[5]*2,
-      }
+  spawnExplosion(position, color = 0xff9f1c, count = 14) {
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 1,
+    });
+
+    for (let i = 0; i < count; i += 1) {
+      const mesh = new THREE.Mesh(this._particleGeo, mat);
+      mesh.position.copy(position);
+      const scale = 0.5 + Math.random() * 1.4;
+      mesh.scale.set(scale, scale, scale);
+      this.third.scene.add(mesh);
+
+      const dir = new THREE.Vector3(
+        Math.random() - 0.5,
+        Math.random() - 0.5,
+        Math.random() - 0.5
+      )
+        .normalize()
+        .multiplyScalar(12 + Math.random() * 28);
+
+      this.particles.push({
+        mesh,
+        mat,
+        velocity: dir,
+        life: 0.45 + Math.random() * 0.45,
+        maxLife: 0.9,
+      });
     }
-    pos.copy(obj.direction)
-    pos.add(obj.origin)
+  }
 
-    const sphere = this.third.physics.add.sphere(
-      { radius: 2.50, x: pos.x, y: pos.y, z: pos.z, mass: 10, bufferGeometry: true },
-      { phong: { color: "#FF0000" } }
+  shoot() {
+    if (!this.player || !this.third?.camera) return;
+    const now = performance.now();
+    if (now - this.lastFireTime < GAME_CONSTANTS.PLAYER_FIRE_COOLDOWN_MS) return;
+    this.lastFireTime = now;
+
+    const dir = new THREE.Vector3();
+    this.third.camera.getWorldDirection(dir);
+    dir.normalize();
+
+    // Spawn slightly in front of the player ship so it never obscures the camera
+    const origin = this.player.position.clone().addScaledVector(dir, 2.2);
+
+    this.spawnProjectile({
+      owner: 'player',
+      origin,
+      direction: dir,
+      speed: GAME_CONSTANTS.BULLET_SPEED,
+      damage: 1,
+      lifetimeMs: GAME_CONSTANTS.BULLET_LIFETIME_MS,
+    });
+
+    if (this.nostrPubKey) {
+      this.broadcastPeerMessage({
+        type: 'shoot',
+        from: this.nostrPubKey,
+        data: {
+          direction: { x: dir.x, y: dir.y, z: dir.z },
+          origin: { x: origin.x, y: origin.y, z: origin.z },
+        },
+      });
+    }
+  }
+
+  spawnAntimatter(bytesEvent) {
+    if (!this.player) return;
+    const angle = (bytesEvent[0] / 255) * Math.PI * 2;
+    const dist = 60 + (bytesEvent[1] / 255) * 40;
+    const origin = new THREE.Vector3(
+      this.player.position.x + Math.cos(angle) * dist,
+      this.player.position.y + ((bytesEvent[2] / 255) - 0.5) * 30,
+      this.player.position.z + Math.sin(angle) * dist
     );
 
-    const force = 15;
-    pos.copy(obj.direction)
-    pos.multiplyScalar(8);
-    sphere.body.applyForce(pos.x*force, pos.y*force, pos.z*force);
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(2.2, 16, 16),
+      new THREE.MeshBasicMaterial({ color: 0xff1e56, transparent: true, opacity: 0.88 })
+    );
+    mesh.position.copy(origin);
+    this.third.scene.add(mesh);
 
-    this.time.addEvent({
-      delay: 5000,
-      callback: () => {
-        try{
-          this.third.destroy(sphere)
-
-        } catch(err){
-
-        }
-      }
-    })
-    sphere.body.on.collision((otherObject, event) => {
-      try{
-        if (otherObject.name !== 'ground')
-        if(otherObject.name === this.player.name){
-          this.third.physics.destroy(this.player)
-          this.respawn();
-          this.third.physics.add.existing(this.player)
-        }
-        this.third.destroy(sphere);
-      }catch(err){
-        console.log(err)
-      }
-
-    })
+    const dir = this.player.position.clone().sub(origin).normalize();
+    this.hazards.push({
+      type: 'antimatter',
+      mesh,
+      radius: 2.4,
+      velocity: dir.multiplyScalar(22),
+      expiresAt: performance.now() + GAME_CONSTANTS.ANTIMATTER_LIFETIME_MS,
+    });
   }
-  spawnBlackHole(bytesEvent){
-    const pos = {x: bytesEvent[0],y: bytesEvent[4],z: bytesEvent[6]}
 
-
-
-    const sphere = this.third.physics.add.sphere(
-      { radius: 15, x: pos.x*10, y: pos.y*10, z: pos.z*10, mass: 10000000000000, bufferGeometry: true },
-      { phong: { color: 0x202020 } }
+  spawnBlackHole(bytesEvent) {
+    if (this.hazards.filter((h) => h.type === 'blackhole').length >= 4) return;
+    const pos = new THREE.Vector3(
+      GAME_CONSTANTS.INITIAL_SPAWN_X + (bytesEvent[0] - 128) * 3.5,
+      GAME_CONSTANTS.INITIAL_SPAWN_Y + (bytesEvent[4] - 128) * 2.5,
+      GAME_CONSTANTS.INITIAL_SPAWN_Z + (bytesEvent[6] - 128) * 3.5
     );
 
+    const group = new THREE.Group();
+    const core = new THREE.Mesh(
+      new THREE.SphereGeometry(12, 24, 24),
+      new THREE.MeshBasicMaterial({ color: 0x05050a })
+    );
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(18, 1.4, 12, 48),
+      new THREE.MeshBasicMaterial({ color: 0x9b5de5, transparent: true, opacity: 0.75 })
+    );
+    ring.rotation.x = Math.PI / 2.2;
+    group.add(core);
+    group.add(ring);
+    group.position.copy(pos);
+    this.third.scene.add(group);
+    this.spinningObjects.push(ring);
 
-    sphere.body.on.collision((otherObject, event) => {
-      if (otherObject.name !== 'ground')
-      if(otherObject.name === this.player.name){
-        this.third.physics.destroy(this.player)
-        this.respawn();
-        this.third.physics.add.existing(this.player)
-      }
-    })
+    this.hazards.push({
+      type: 'blackhole',
+      mesh: group,
+      radius: 13,
+      velocity: new THREE.Vector3(),
+      expiresAt: Infinity,
+    });
   }
-  // Updated signEvent function
-  async signEvent(event){
-    // Ensure created_at and id are set before signing if not using finalizeEvent for browser/nwc
-    let finalEvent = { ...event }; // Create a copy to avoid modifying original 'event' object if passed by reference
-  
-    if(this.sk){
-      // For direct private key signing, finalizeEvent calculates id and adds signature.
-      // It expects a raw event template and the Uint8Array secret key.
-      // Assuming this.sk is a hex string, convert it to Uint8Array.
-      const skUint8 = Buffer.from(this.sk, 'hex'); // Make sure Buffer is available
-      finalEvent = finalizeEvent(event, skUint8);
-    } else if(window.nostr){
-      // window.nostr.signEvent still takes the raw event and signs it
-      finalEvent = await window.nostr.signEvent(event);
-    } else if(this.nwc){
-      // NWC signEvent also takes the raw event and signs it
-      finalEvent = await this.nwc.signEvent(event);
+
+  async signEvent(event) {
+    if (this.sk) {
+      const skUint8 = Buffer.from(this.sk, 'hex');
+      return finalizeEvent(event, skUint8);
     }
-    return finalEvent;
+    if (window.nostr) {
+      return window.nostr.signEvent(event);
+    }
+    if (this.nwc) {
+      return this.nwc.signEvent(event);
+    }
+    throw new Error('No Nostr signing method available');
   }
-  async shoot(){
-    const raycaster = new THREE.Raycaster()
-    const x = 0
-    const y = 0.3
 
-    raycaster.setFromCamera({ x, y }, this.third.camera);
-    const velocity = this.player.body.velocity;
-    let data = {
-      direction: raycaster.ray.direction,
-      origin: raycaster.ray.origin,
-      velocity: velocity
-    };
-    if(!this.nostrPubKey) return;
-    this.handleShoot(data);
-    if(this.conn){
-      this.conn.send({
-        type: "shoot",
-        from: this.nostrPubKey,
-        data: data
-      });
-      return;
-    };
-    this.connections.map(conn => {
-      conn.send({
-        type: "shoot",
-        from: this.nostrPubKey,
-        data: data
-      });
-      return;
-    })
-
-  }
   async generatePlayer() {
-    /**
-    * Create Player
-    */
-    // create text texture
-    let playerName = "Spectator "+getRandomInt(1000);
-    let content;
-    if(this.playerProfile){
-        try{
-            content = JSON.parse(this.playerProfile.content);
-            playerName = content.name ? content.name : content.display_name ? content.display_name : nip19.npubEncode(this.playerProfile.pubkey)
-        } catch(err){
-            playerName = nip19.npubEncode(this.playerProfile.pubkey)
-        }
-    }
-    let texture = new FLAT.TextTexture(playerName);
-    // texture in 3d space
-    const sprite3d = new FLAT.TextSprite(texture)
-    sprite3d.setScale(0.003)
-    this.player = new ExtendedObject3D();
-    this.player.name = playerName
-    let playerImg
-    if(!this.playerProfile){
-        // https://iris.to/note18q96a44le00tzrx4e0wm4fmh923634xr5vpuecuz8rtwv594ahpsld2h4e
-        playerImg = this.defaultImage ?
-                    this.defaultImage :
-                    await this.third.load.texture("https://image.nostr.build/nostr.build_a3bc5db060142c8c49b9cc40d2024b1ac8e602c44bb68ea2d81a85a1135211dc.jpg");
-        this.defaultImage = playerImg;
-    } else {
-        const loader = new THREE.TextureLoader();
-
-        loader.setCrossOrigin('anonymous')
-        playerImg = content?.picture ? await loader.load(content.picture.replace("nostr.build/i/","image.nostr.build/")) :
-                    await this.third.load.texture(makeBlockie(nip19.npubEncode(this.playerProfile.pubkey)))
-    }
-    const material = new THREE.MeshBasicMaterial( { map: playerImg, side: THREE.DoubleSide, transparent: true } );
-    let geometry = new THREE.CircleGeometry(0.5, 32); // adjust radius and segments as needed
-    let circle = new THREE.Mesh(geometry, material);
-    circle.position.y = -0.1;
-    const scaleCircle = 0.50;
-    circle.scale.set(scaleCircle,scaleCircle,scaleCircle);
-    let object = this.shipObj;
-
-    object.scene.scale.set(0.005,0.005,0.005)
-    object.scene.position.y = -1;
-    if(!this.connected){
-        object.scene.rotateY(Math.PI + 0.1) // a hack
-    }
-    this.player.add(object.scene.clone())
-    this.player.scale.set(0.01,0.01,0.01)
-    sprite3d.position.y = -0.5;
-    this.player.rotateY(Math.PI + 0.1) // a hack
-
-    this.player.add(circle)
-    this.player.add(sprite3d);
-    this.player.scale.set(0.25,0.25,0.25);
-
-    /**
-    * Add the player to the scene with a body
-    */
-    await delay(1000);
-    this.third.add.existing(this.player);
-    this.respawn();
-    this.third.physics.add.existing(this.player,{shape:"box"});
-    this.player.body.setFriction(0.8)
-    this.player.body.setAngularFactor(0, 0, 0);
-    //this.player.body.setGravity(0, 0, 0);
-
-    /**
-    * Add 3rd Person Controls
-    */
-    this.controls = new ThirdPersonControls(this.third.camera, this.player, {
-        offset: new THREE.Vector3(0, 0.2, 0),
-        targetRadius: 2
-    });
-  }
-  async getNostrTaprootAssets() {
-
-    // Using pool.subscribe with the specific relay for this interaction
-    const relayNostrTaprootAssets = pool.ensureRelay(process.env.REACT_APP_RELAY_3 || 'wss://relay.nostrassets.com');
-    let subNostrTaprootAssets = relayNostrTaprootAssets.sub(
-      [
-        {
-          kinds: [4],
-          authors: [NOSTR_ASSETS_PUBKEY],
-          "#p": [this.nostrPubKey],
-          since: Math.floor(Date.now() / 1000),
-        }
-      ]
-    );
-    subNostrTaprootAssets.on('event', async data => {
-      console.log(data);
-      let message;
-      if(window.nostr){
-
-        message = await window.nostr.nip04.decrypt(data.pubkey,data.content);
-        console.log(message);
-        const ordi = message.split('ORDI')[1].split("Balance:")[1].replace(/\D/g, '');
-        this.speed = 0.8 + Number(ordi)/1000
-        const meme = message.split('MEME')[1].split("Balance:")[1].replace(/\D/g, '');
-        const usdt = message.split('USDT')[1].split("Balance:")[1].replace(/\D/g, '');
-      }
-    });
-    this.relayNostrTaprootAssets = relayNostrTaprootAssets;
-    // on the sender side
-    let message = 'balance';
-    let ciphertext;
-    if(window.nostr){
-      ciphertext = await window.nostr.nip04.encrypt(NOSTR_ASSETS_PUBKEY,message);
-    }
-
-
-    let event = {
-      kind: 4,
-      pubkey: this.nostrPubKey,
-      created_at: Math.floor(Date.now() / 1000),
-      tags: [
-        ['p', NOSTR_ASSETS_PUBKEY,'wss://relay.nostrassets.com']
-      ],
-      content: ciphertext
-    }
-    // Updated: Use this.signEvent
-    event = await this.signEvent(event);
-    let pubs = this.relayNostrTaprootAssets.publish(event) // Publishing to a specific relay instance
-
-  }
-  async addProfile(info, player) {
-    console.log(info)
-    let content;
+    this.playerName = 'Guest Pilot';
+    let playerImg = null;
     try {
-      content = JSON.parse(info.profile.content);
-    } catch (err) {
-      console.log(err);
+      const loader = new THREE.TextureLoader();
+      loader.setCrossOrigin('anonymous');
+      playerImg = await loader.loadAsync(TEXTURE_PATHS.DEFAULT_PROFILE_PIC);
+    } catch {
+      playerImg = null;
     }
-    if (this.publickeys[info.profile.pubkey] && !this.player) return;
-    this.publickeys[info.profile.pubkey] = true;
-    let metadata;
-    try {
-      metadata = {
-        name: content?.display_name
-          ? content.display_name
-          : content?.name
-          ? content.name
-          : nip19.npubEncode(info.profile.pubkey),
-        description: content?.about,
-        image: content?.picture
-          ? content.picture
-          : makeBlockie(nip19.npubEncode(info.profile.pubkey)),
-        external_url: content?.website,
-      };
 
-      // create text texture
-      let text = `${metadata.name}'s base`;
-      if (player) {
-        text = metadata.name;
-      }
-      let texture = new FLAT.TextTexture(`${text}`, { color: "blue" });
-      // texture in 3d space
-      let sprite3d = new FLAT.TextSprite(texture);
-      sprite3d.position.y = player ? 0.4 : 3.2;
-      sprite3d.setScale(0.0015);
-      let image = this.images[info.profile.pubkey];
-      if (!image) {
-        const loader = new THREE.TextureLoader();
+    const player = new ExtendedObject3D();
+    player.name = 'local_player';
 
-        loader.setCrossOrigin("anonymous");
-        try {
-          image = await loader.load(metadata.image.replace("nostr.build/i/","image.nostr.build/"));
-        } catch (err) {
-          // If image loading fails, use makeBlockie as fallback
-          const blockieDataURL = makeBlockie(info.profile.pubkey);
-          image = await loader.load(blockieDataURL);
-        }
-      }
-      let textureCube = this.textures[info.profile.pubkey];
-      if (!textureCube) {
-        textureCube = this.third.misc.textureCube([
-          image,
-          image,
-          image,
-          image,
-          image,
-          image,
-        ]);
-        this.textures[info.profile.pubkey] = textureCube;
-      }
+    // Pivot group for responsive 3D pitch & bank/roll independent of physics box
+    const shipPivot = new THREE.Group();
+    player.add(shipPivot);
+    this.shipPivot = shipPivot;
 
-      let body = new ExtendedObject3D();
+    // Ship model cleanly aligned straight forward along +Z (removed crooked +0.1 hack)
+    const shipMesh = this.shipObj.scene.clone();
+    shipMesh.scale.set(0.005, 0.005, 0.005);
+    shipMesh.position.y = -0.35;
+    shipMesh.rotateY(Math.PI);
+    shipPivot.add(shipMesh);
 
-      if (player) {
-        let object = this.shipObj;
-
-        const target = object.scene.clone();
-        target.scale.set(0.0015, 0.0015, 0.0015);
-        target.position.y = -0.4;
-        body.add(target);
-
-        //this.spinningObjects.push(target); // Add this line
-      } else {
-        let object = this.station;
-
-        const clonedObject = object.scene.clone();
-        body.add(clonedObject);
-
-        //this.spinningObjects.push(clonedObject); // Add this line
-      }
-      const material = new THREE.SpriteMaterial( { map: image } );
-      const sprite = new THREE.Sprite( material );
-      sprite.position.y = player ? 0.05 : 2.6
-      const scaleSprite = player ? 0.25 : 0.5
-      sprite.scale.set(scaleSprite,scaleSprite,scaleSprite)
-      body.add(sprite3d);
-      body.add(sprite);
-      if(metadata.description && !player){
-        text = `${metadata.description}`;
-        texture = new FLAT.TextTexture(`${text}`);
-
-        // texture in 3d space
-        sprite3d = new FLAT.TextSprite(texture)
-        sprite3d.position.y = 2.8;
-        sprite3d.setScale(0.001);
-        body.add(sprite3d);
-      }
-      body.position.set(info.x,info.y,info.z)
-      this.third.add.existing(body);
-      this.third.physics.add.existing(body, {
-        collisionFlags: 2,
-        shape: "box",
-        height: player ? 1 : 5,
-        width: player ? 1 : 5,
-        depth: player ? 1 : 5,
+    // Dual dynamic engine thruster plumes so thrust & boost are unmistakably visible
+    this.thrusterPlumes = [];
+    const plumeGeo = new THREE.ConeGeometry(0.14, 1.1, 10);
+    plumeGeo.rotateX(-Math.PI / 2); // Point cone tip backward along -Z
+    plumeGeo.translate(0, 0, -0.55); // Anchor base at thruster nozzle
+    const plumeOffsets = [
+      new THREE.Vector3(-0.28, -0.28, -0.95),
+      new THREE.Vector3(0.28, -0.28, -0.95),
+    ];
+    for (const offset of plumeOffsets) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0x38f9d7,
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
       });
+      const cone = new THREE.Mesh(plumeGeo, mat);
+      cone.position.copy(offset);
+      shipPivot.add(cone);
+      this.thrusterPlumes.push({ mesh: cone, mat });
+    }
 
-      if (player) {
-        this.players[info.profile.pubkey] = body;
+    // Subtle forward nose heading line so you always see exactly where the ship points
+    const guideGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, -0.25, 1.15),
+      new THREE.Vector3(0, -0.25, 5.2),
+    ]);
+    const guideMat = new THREE.LineBasicMaterial({
+      color: 0x38f9d7,
+      transparent: true,
+      opacity: 0.35,
+    });
+    const headingLine = new THREE.Line(guideGeo, guideMat);
+    shipPivot.add(headingLine);
+
+    // Small glowing nose marker tip
+    const noseTip = new THREE.Mesh(
+      new THREE.SphereGeometry(0.08, 8, 8),
+      new THREE.MeshBasicMaterial({
+        color: 0x7df9ff,
+        transparent: true,
+        opacity: 0.7,
+      })
+    );
+    noseTip.position.set(0, -0.25, 5.2);
+    shipPivot.add(noseTip);
+
+    // Nameplate positioned cleanly above ship so it never obscures the view ahead
+    const nameTexture = new FLAT.TextTexture(this.playerName, { color: '#7df9ff' });
+    const sprite3d = new FLAT.TextSprite(nameTexture);
+    sprite3d.setScale(0.0022);
+    sprite3d.position.y = 0.85;
+    player.add(sprite3d);
+    this.playerNameSprite = sprite3d;
+
+    // Profile badge circle tucked above the ship tail
+    const circleMat = new THREE.MeshBasicMaterial({
+      map: playerImg || undefined,
+      color: playerImg ? 0xffffff : 0x38f9d7,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.88,
+    });
+    const circle = new THREE.Mesh(new THREE.CircleGeometry(0.22, 24), circleMat);
+    circle.position.y = 0.45;
+    player.add(circle);
+    this.playerAvatarCircle = circle;
+
+    player.scale.set(0.7, 0.7, 0.7);
+    this.player = player;
+
+    this.third.add.existing(this.player);
+    this.respawn(true);
+    this.third.physics.add.existing(this.player, {
+      shape: 'box',
+      width: 1.5,
+      height: 1.2,
+      depth: 2,
+    });
+    this.player.body.setFriction(0.6);
+    this.player.body.setAngularFactor(0, 0, 0);
+
+    // Slightly elevated trailing camera gives a clear silhouette & forward view
+    this.controls = new ThirdPersonControls(this.third.camera, this.player, {
+      offset: new THREE.Vector3(0, 1.35, 0),
+      targetRadius: 6.2,
+    });
+    this.controls.theta = 90;
+    this.controls.phi = 14;
+    if (this.third.camera.isPerspectiveCamera) {
+      this.currentFov = this.third.camera.fov || 55;
+    }
+  }
+
+  async refreshPlayerIdentity() {
+    if (!this.player || !this.playerProfile) return;
+
+    let content = {};
+    if (this.playerProfile.content) {
+      try {
+        content = JSON.parse(this.playerProfile.content);
+      } catch {
+        content = {};
+      }
+    }
+
+    this.playerName =
+      content.display_name ||
+      content.name ||
+      shortNpub(this.playerProfile.pubkey);
+
+    this.player.name = `player_${this.playerProfile.pubkey}`;
+
+    // Replace nameplate texture
+    if (this.playerNameSprite) {
+      this.player.remove(this.playerNameSprite);
+    }
+    const nameTexture = new FLAT.TextTexture(this.playerName, { color: '#7df9ff' });
+    const newSprite = new FLAT.TextSprite(nameTexture);
+    newSprite.setScale(0.0022);
+    newSprite.position.y = 0.85;
+    this.player.add(newSprite);
+    this.playerNameSprite = newSprite;
+
+    // Update avatar texture
+    const loader = new THREE.TextureLoader();
+    loader.setCrossOrigin('anonymous');
+    let tex = null;
+    try {
+      const picUrl = content.picture
+        ? content.picture.replace('nostr.build/i/', 'image.nostr.build/')
+        : makeBlockie(nip19.npubEncode(this.playerProfile.pubkey));
+      tex = await loader.loadAsync(picUrl);
+    } catch {
+      try {
+        tex = await loader.loadAsync(makeBlockie(this.playerProfile.pubkey));
+      } catch {
+        tex = null;
+      }
+    }
+
+    if (tex && this.playerAvatarCircle?.material) {
+      this.playerAvatarCircle.material.map = tex;
+      this.playerAvatarCircle.material.color.setHex(0xffffff);
+      this.playerAvatarCircle.material.needsUpdate = true;
+    }
+  }
+
+  async addProfile(info, isPlayer) {
+    const pubkey = info?.profile?.pubkey;
+    if (!pubkey) return;
+    if (!isPlayer && this.publickeys.has(pubkey)) return;
+    if (!isPlayer) this.publickeys.add(pubkey);
+
+    let content = {};
+    if (info.profile.content) {
+      try {
+        content = JSON.parse(info.profile.content);
+      } catch {
+        content = {};
+      }
+    }
+
+    const displayName = content.display_name || content.name || shortNpub(pubkey);
+    const labelText = isPlayer ? displayName : `${displayName}'s base`;
+    const texture = new FLAT.TextTexture(labelText, {
+      color: isPlayer ? '#7df9ff' : '#a78bfa',
+    });
+    const sprite3d = new FLAT.TextSprite(texture);
+    sprite3d.position.y = isPlayer ? 1.2 : 4.2;
+    sprite3d.setScale(0.0024);
+
+    let image = this.images[pubkey];
+    if (!image) {
+      const loader = new THREE.TextureLoader();
+      loader.setCrossOrigin('anonymous');
+      const picUrl = content.picture
+        ? content.picture.replace('nostr.build/i/', 'image.nostr.build/')
+        : makeBlockie(nip19.npubEncode(pubkey));
+      try {
+        image = await loader.loadAsync(picUrl);
+      } catch {
+        try {
+          image = await loader.loadAsync(makeBlockie(pubkey));
+        } catch {
+          image = null;
+        }
+      }
+      if (image) this.images[pubkey] = image;
+    }
+
+    const body = new ExtendedObject3D();
+    body.userData = { pubkey, name: displayName };
+
+    if (isPlayer) {
+      const target = this.shipObj.scene.clone();
+      target.scale.set(0.0035, 0.0035, 0.0035);
+      target.position.y = -0.6;
+      body.add(target);
+    } else {
+      const clonedStation = this.station.scene.clone();
+      body.add(clonedStation);
+    }
+
+    if (image) {
+      const mat = new THREE.SpriteMaterial({ map: image });
+      const avatarSprite = new THREE.Sprite(mat);
+      avatarSprite.position.y = isPlayer ? 0.45 : 3.2;
+      const s = isPlayer ? 0.55 : 1.1;
+      avatarSprite.scale.set(s, s, s);
+      body.add(avatarSprite);
+    }
+
+    body.add(sprite3d);
+    body.position.set(info.x, info.y, info.z);
+    this.third.scene.add(body);
+
+    if (isPlayer) {
+      this.players[pubkey] = body;
+    } else {
+      this.profiles[pubkey] = body;
+    }
+  }
+
+  addEnemy(eventOrId) {
+    if (!this.player || !this.shipEnemyObj) return;
+
+    const event =
+      typeof eventOrId === 'string'
+        ? { id: eventOrId, pubkey: '', content: 'Hostile interceptor detected!', created_at: Math.floor(Date.now() / 1000) }
+        : eventOrId;
+
+    const id = event.id || `enemy_${Date.now()}_${Math.random()}`;
+    if (this.seenKind1Ids.has(id)) return;
+    if (this.enemies.size >= GAME_CONSTANTS.ENEMY_MAX_COUNT) return;
+    this.seenKind1Ids.add(id);
+
+    // Spawn in a ring around the player so combat happens right where the player is!
+    const theta = Math.random() * Math.PI * 2;
+    const phi = (Math.random() - 0.5) * 0.9;
+    const dist =
+      GAME_CONSTANTS.ENEMY_SPAWN_MIN_DIST +
+      Math.random() *
+        (GAME_CONSTANTS.ENEMY_SPAWN_MAX_DIST - GAME_CONSTANTS.ENEMY_SPAWN_MIN_DIST);
+
+    const spawnPos = new THREE.Vector3(
+      this.player.position.x + Math.cos(theta) * Math.cos(phi) * dist,
+      this.player.position.y + Math.sin(phi) * dist * 0.65,
+      this.player.position.z + Math.sin(theta) * Math.cos(phi) * dist
+    );
+
+    const ship = new THREE.Group();
+    const model = this.shipEnemyObj.scene.clone();
+    model.scale.set(0.45, 0.45, 0.45);
+    ship.add(model);
+
+    // Glowing red hostile target ring so enemies are easy to track in space
+    const ringGeo = new THREE.RingGeometry(2.6, 3.0, 24);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xff3b5c,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.72,
+    });
+    const beaconRing = new THREE.Mesh(ringGeo, ringMat);
+    ship.add(beaconRing);
+
+    // Compact floating note tag
+    const authorLabel = event.pubkey ? shortNpub(event.pubkey) : 'TEST-SHIP';
+    const noteLabel = new FLAT.TextTexture(authorLabel, { color: '#ff8fa3' });
+    const labelSprite = new FLAT.TextSprite(noteLabel);
+    labelSprite.setScale(0.0042);
+    labelSprite.position.y = 3.2;
+    ship.add(labelSprite);
+
+    ship.position.copy(spawnPos);
+    ship.lookAt(this.player.position);
+    this.third.scene.add(ship);
+
+    const enemyData = {
+      id,
+      event,
+      mesh: ship,
+      beaconRing,
+      ringMat,
+      hp: GAME_CONSTANTS.ENEMY_HP,
+      maxHp: GAME_CONSTANTS.ENEMY_HP,
+      radius: 3.1,
+      orbitDist: 18 + Math.random() * 14,
+      strafeDir: Math.random() > 0.5 ? 1 : -1,
+      fireCooldown: 1.4 + Math.random() * 1.6,
+      hitFlashUntil: 0,
+      expiresAt: performance.now() + GAME_CONSTANTS.ENEMY_LIFETIME_MS,
+    };
+
+    this.enemies.set(id, enemyData);
+
+    // Push into recent Kind 1 feed
+    this.recentNotes.unshift({
+      id,
+      pubkey: event.pubkey,
+      author: authorLabel,
+      content: truncateText(event.content || 'Kind 1 transmission', 68),
+      createdAt: Date.now(),
+    });
+    if (this.recentNotes.length > 6) {
+      this.recentNotes.length = 6;
+    }
+    this.pushHudState(true);
+  }
+
+  spawnTestWave(count = 3) {
+    if (!this.ready || !this.player) return;
+    const samples = [
+      'Incoming bogey! Testing NostrSpace plasma cannons.',
+      'Hostile Kind 1 scout locked onto your signature!',
+      'Rogue note interceptor closing in—evade and fire!',
+      'Decentralized dogfight engaged!',
+    ];
+    for (let i = 0; i < count; i += 1) {
+      this.addEnemy({
+        id: `test_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+        pubkey: '',
+        content: samples[i % samples.length],
+        created_at: Math.floor(Date.now() / 1000),
+      });
+    }
+    this.emitToast(`Spawned ${count} hostile scout ships!`, 'warning');
+  }
+
+  destroyEnemy(id, awardedKill = false) {
+    const enemy = this.enemies.get(id);
+    if (!enemy) return;
+
+    if (awardedKill) {
+      this.spawnExplosion(enemy.mesh.position, 0xff9f1c, 18);
+      this.score += 100;
+      this.kills += 1;
+      this.emitToast('Hostile destroyed! +100 pts', 'success');
+    }
+
+    this.third.scene.remove(enemy.mesh);
+    this.enemies.delete(id);
+    this.pushHudState(true);
+  }
+
+  updateEnemies(dt, now) {
+    if (!this.player) return;
+    let nearest = null;
+
+    for (const [id, enemy] of this.enemies.entries()) {
+      if (now > enemy.expiresAt) {
+        this.destroyEnemy(id, false);
+        continue;
+      }
+
+      // Vector from enemy -> player
+      const toPlayer = this._tmpVecA.copy(this.player.position).sub(enemy.mesh.position);
+      const dist = toPlayer.length();
+      if (nearest === null || dist < nearest) {
+        nearest = dist;
+      }
+
+      if (dist > 0.01) {
+        toPlayer.divideScalar(dist);
+      }
+
+      // Lateral strafe vector perpendicular to player line
+      const strafe = this._tmpVecB.crossVectors(toPlayer, this._tmpUp);
+      if (strafe.lengthSq() < 0.001) strafe.set(1, 0, 0);
+      strafe.normalize().multiplyScalar(enemy.strafeDir);
+
+      // Combine pursuit + strafing orbit so enemies actively follow & dogfight
+      const desired = this._tmpDesired.set(0, 0, 0);
+      if (dist > enemy.orbitDist + 5) {
+        desired.addScaledVector(toPlayer, 1.0);
+        desired.addScaledVector(strafe, 0.35);
+      } else if (dist < enemy.orbitDist - 5) {
+        desired.addScaledVector(toPlayer, -0.6);
+        desired.addScaledVector(strafe, 0.9);
       } else {
-        this.profiles[info.profile.pubkey] = body;
-        this.third.physics.add.collider(body, this.player, async (event) => {
-          if (this.keys.e.isDown) {
-            if (info.profile.pubkey) {
-              let yes = window.confirm(
-                `Open https://iris.to/${nip19.npubEncode(
-                  info.profile.pubkey
-                )} in a new tab?`
-              );
-              if (yes) {
-                window.open(
-                  `https://iris.to/${nip19.npubEncode(info.profile.pubkey)}`,
-                  "_blank"
-                );
-              }
-            }
-          }
+        desired.addScaledVector(strafe, 1.0);
+      }
+
+      if (desired.lengthSq() > 0.001) {
+        desired.normalize();
+        const moveSpeed = GAME_CONSTANTS.ENEMY_SPEED * (dist > 70 ? 1.35 : 1.0);
+        enemy.mesh.position.addScaledVector(desired, moveSpeed * dt);
+      }
+
+      // Face player smoothly and keep hostile beacon oriented toward camera
+      enemy.mesh.lookAt(this.player.position);
+      enemy.beaconRing.lookAt(this.third.camera.position);
+
+      // Hit flash feedback
+      if (now < enemy.hitFlashUntil) {
+        enemy.ringMat.color.setHex(0xffffff);
+        enemy.ringMat.opacity = 1.0;
+      } else {
+        enemy.ringMat.color.setHex(0xff3b5c);
+        enemy.ringMat.opacity = 0.72;
+      }
+
+      // Direct collision with player
+      if (dist < enemy.radius + 1.4) {
+        this.damagePlayer(GAME_CONSTANTS.ENEMY_COLLISION_DAMAGE, 'enemy collision');
+        // Knock enemy back so it doesn't chain-damage every frame
+        enemy.mesh.position.addScaledVector(toPlayer, -12);
+        this.spawnExplosion(this.player.position, 0xff5e78, 8);
+      }
+
+      // Active shooting toward player!
+      enemy.fireCooldown -= dt;
+      if (enemy.fireCooldown <= 0 && dist < GAME_CONSTANTS.ENEMY_FIRE_RANGE) {
+        enemy.fireCooldown = 2.0 + Math.random() * 1.9;
+
+        const shotDir = this._tmpVecC
+          .copy(this.player.position)
+          .sub(enemy.mesh.position)
+          .normalize();
+
+        // Slight random spread so skilled pilots can dodge
+        shotDir.x += (Math.random() - 0.5) * 0.06;
+        shotDir.y += (Math.random() - 0.5) * 0.06;
+        shotDir.z += (Math.random() - 0.5) * 0.06;
+        shotDir.normalize();
+
+        const muzzlePos = enemy.mesh.position.clone().addScaledVector(shotDir, 2.5);
+        this.spawnProjectile({
+          owner: 'enemy',
+          origin: muzzlePos,
+          direction: shotDir,
+          speed: GAME_CONSTANTS.ENEMY_BULLET_SPEED,
+          damage: GAME_CONSTANTS.ENEMY_BULLET_DAMAGE,
+          lifetimeMs: 3200,
         });
       }
-    } catch (err) {
-      console.log(err);
+    }
+
+    this.nearestEnemyDist = nearest;
+  }
+
+  updateProjectiles(dt, now) {
+    for (let i = this.projectiles.length - 1; i >= 0; i -= 1) {
+      const p = this.projectiles[i];
+      if (now > p.expiresAt) {
+        this.third.scene.remove(p.mesh);
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+
+      p.mesh.position.addScaledVector(p.velocity, dt);
+
+      if (p.owner === 'player') {
+        let hit = false;
+        for (const [id, enemy] of this.enemies.entries()) {
+          if (p.mesh.position.distanceToSquared(enemy.mesh.position) <= enemy.radius * enemy.radius) {
+            hit = true;
+            enemy.hp -= p.damage;
+            enemy.hitFlashUntil = now + 110;
+            this.hitMarkerAt = Date.now();
+            this.spawnExplosion(p.mesh.position, 0x38f9d7, 6);
+
+            if (enemy.hp <= 0) {
+              this.destroyEnemy(id, true);
+            } else {
+              this.score += 15;
+              this.pushHudState(true);
+            }
+            break;
+          }
+        }
+        if (hit) {
+          this.third.scene.remove(p.mesh);
+          this.projectiles.splice(i, 1);
+        }
+      } else if (this.player) {
+        // Enemy or remote peer bolt hitting player
+        if (p.mesh.position.distanceToSquared(this.player.position) <= 2.3 * 2.3) {
+          this.damagePlayer(p.damage, p.owner === 'enemy' ? 'enemy laser' : 'player fire');
+          this.spawnExplosion(p.mesh.position, 0xff3b5c, 6);
+          this.third.scene.remove(p.mesh);
+          this.projectiles.splice(i, 1);
+        }
+      }
     }
   }
 
-  async addEnemy(id){
-
-    const pos = new THREE.Vector3();
-    const bytes = stringToBytes(id)
-    const origin = {
-      x: bytes[2],
-      y: bytes[4],
-      z: bytes[6]
+  updateParticles(dt) {
+    for (let i = this.particles.length - 1; i >= 0; i -= 1) {
+      const pt = this.particles[i];
+      pt.life -= dt;
+      if (pt.life <= 0) {
+        this.third.scene.remove(pt.mesh);
+        this.particles.splice(i, 1);
+        continue;
+      }
+      pt.mesh.position.addScaledVector(pt.velocity, dt);
+      pt.velocity.multiplyScalar(0.95);
+      const ratio = Math.max(0, pt.life / pt.maxLife);
+      pt.mesh.scale.setScalar(ratio * 1.4);
+      pt.mat.opacity = ratio;
     }
-    pos.copy(this.player.body.position)
-    pos.add(origin);
-
-    const ship = new ExtendedObject3D();
-
-
-    let object = this.shipEnemyObj;
-
-    //object.scene.rotateY(Math.PI + 0.1) // a hack
-    ship.add(object.scene.clone());
-
-    ship.scale.set(0.5, 0.5, 0.5)
-    //ship.position.set(this.player.position.x,this.player.position.y+5,this.player.position.z);
-    ship.position.set(origin.x, origin.y, origin.z)
-    const force = 0.08;
-    pos.copy(this.player.body.position)
-    ship.name = id
-    //pos.multiplyScalar(3);
-    this.third.add.existing(ship);
-    this.third.physics.add.existing(ship,{shape: "box",width: 5,height: 5,depth: 15});
-    this.enemies[`${id}`] = ship;
-    ship.body.applyForce(pos.x*force, pos.y*force, pos.z*force);
-
-    ship.body.on.collision((otherObject, event) => {
-
-      try{
-        if(otherObject.name === this.player.name){
-          this.third.physics.destroy(this.player)
-          this.respawn();
-          this.third.physics.add.existing(this.player)
-        }
-        this.third.destroy(ship);
-
-      }catch(err){
-        console.log(err)
-      }
-    })
-    this.time.addEvent({
-      delay: 25000,
-      callback: () => {
-        try{
-          this.third.destroy(ship);
-          this.enemies[`${id}`] = null
-        }catch(err){
-          console.log(err)
-        }
-      }
-    })
   }
-  async occupy(){
-    try{
+
+  updateHazards(dt, now) {
+    if (!this.player) return;
+    for (let i = this.hazards.length - 1; i >= 0; i -= 1) {
+      const h = this.hazards[i];
+      if (now > h.expiresAt) {
+        this.third.scene.remove(h.mesh);
+        this.hazards.splice(i, 1);
+        continue;
+      }
+      h.mesh.position.addScaledVector(h.velocity, dt);
+      const dist = h.mesh.position.distanceTo(this.player.position);
+      if (dist < h.radius + 1.1) {
+        this.damagePlayer(
+          h.type === 'blackhole' ? 100 : 35,
+          h.type === 'blackhole' ? 'a Black Hole' : 'Antimatter'
+        );
+        if (h.type === 'antimatter') {
+          this.spawnExplosion(h.mesh.position, 0xff1e56, 14);
+          this.third.scene.remove(h.mesh);
+          this.hazards.splice(i, 1);
+        }
+      }
+    }
+  }
+
+  updateNearestBase() {
+    if (!this.player) return;
+    let closest = null;
+    let minDist = 14;
+    for (const pubkey of Object.keys(this.profiles)) {
+      const base = this.profiles[pubkey];
+      if (!base) continue;
+      const d = base.position.distanceTo(this.player.position);
+      if (d < minDist) {
+        minDist = d;
+        closest = {
+          pubkey,
+          name: base.userData?.name || shortNpub(pubkey),
+          dist: d,
+        };
+      }
+    }
+    this.nearestBase = closest;
+  }
+
+  async occupy() {
+    if (!this.nostrPubKey || this.occupying) return;
+    this.occupying = true;
+    try {
       const pos = {
-        x: this.player.position.x,
-        y: this.player.position.y - 3.5,
-        z: this.player.position.z
+        x: Math.round(this.player.position.x * 100) / 100,
+        y: Math.round((this.player.position.y - 3.5) * 100) / 100,
+        z: Math.round(this.player.position.z * 100) / 100,
       };
-      // Occupy
-      let event = {
-        kind: 30078,
+      const event = {
+        kind: NOSTR_CONSTANTS.KIND_CUSTOM_APP_DATA,
         pubkey: this.nostrPubKey,
         created_at: Math.floor(Date.now() / 1000),
         tags: [
           ['d', 'NostrSpacePosition'],
-          ['t', 'nostr-space'],
-          ['nostr-space-position',JSON.stringify(pos)]
+          ['t', NOSTR_CONSTANTS.NOSTR_SPACE_TAG],
+          [NOSTR_CONSTANTS.NOSTR_SPACE_POSITION_TAG, JSON.stringify(pos)],
         ],
-        content: `Update to position - (${this.player.position.x},${this.player.position.y},${this.player.position.z})`
-      }
-      // Updated: Use this.signEvent
-      event = await this.signEvent(event);
-      let pubs = this.relay.publish(event) // Publishing to this.relay (single instance)
-      pubs.on('ok', (res) => {
-        this.occuping = false;
-        //console.log(res);
-      });
-      pubs.on('failed', (res) => {
-        this.occuping = false;
-        console.log(res);
-      });
-
-    } catch(err){
-      console.log(err)
-      this.occuping = false;
+        content: `Claimed sector (${pos.x}, ${pos.y}, ${pos.z})`,
+      };
+      const signed = await this.signEvent(event);
+      await this.publishToPool(signed);
+      this.emitToast(`Sector occupied at (${Math.round(pos.x)}, ${Math.round(pos.y)}, ${Math.round(pos.z)})!`, 'success');
+    } catch (err) {
+      console.error('Occupy failed:', err);
+      this.emitToast('Failed to publish base position.', 'error');
+    } finally {
+      this.occupying = false;
     }
   }
-  async setPlayerPos(){
-    try{
-      const pos = {
+
+  setPlayerPos() {
+    if (!this.nostrPubKey || !this.player?.body) return;
+    const vel = this.player.body.velocity;
+    this.broadcastPeerMessage({
+      type: 'movement',
+      data: {
+        pubkey: this.nostrPubKey,
         position: {
           x: this.player.position.x,
           y: this.player.position.y,
-          z: this.player.position.z
+          z: this.player.position.z,
         },
-        velocity:{
-          x: this.player.body.velocity.x,
-          y: this.player.body.velocity.y,
-          z: this.player.body.velocity.z
-        }
-      };
-      if(!this.nostrPubKey) return;
-      if(this.conn){
-        this.conn.send({
-          type: "movement",
-          data: {
-            pubkey: this.nostrPubKey,
-            position: pos.position,
-            velocity: pos.velocity
-          }
-        });
-        return;
-      }
-      this.connections.map(conn => {
-        conn.send({
-          type: "movement",
-          data: {
-            pubkey: this.nostrPubKey,
-            position: pos.position,
-            velocity: pos.velocity
-          }
-        });
-      })
-
-
-    } catch(err){
-      console.log(err)
-      //this.moving = false;
-    }
-  }
-  async keysend(){
-    if(!window.webln && !this.nwc) return;
-    let webln = window.web3;
-    if(!webln){
-      webln = this.nwc;
-    }
-    await webln.enable();
-    await webln.lnurl("LNURL1DP68GURN8GHJ7EM9W3SKCCNE9E3K7MF0D3H82UNVWQHKC6TWVAJHY6TWVAMKZAR9WFNXZMRVXGENQWP4MJMXA4");
-    this.keysending = false;
-
+        velocity: { x: vel.x, y: vel.y, z: vel.z },
+      },
+    });
   }
 
+  async keysend() {
+    const webln = window.webln || this.nwc;
+    if (!webln) {
+      this.emitToast('Install Alby/WebLN to send Lightning tips.', 'info');
+      this.keysending = false;
+      return;
+    }
+    try {
+      await webln.enable();
+      await webln.lnurl(NOSTR_CONSTANTS.KEYSEND_LNURL);
+      this.emitToast('Lightning tip sent! Thank you!', 'success');
+    } catch (err) {
+      console.warn('Keysend cancelled/failed:', err);
+    } finally {
+      this.keysending = false;
+    }
+  }
 
   update(time, delta) {
-    if (this.player && this.player.body) {
-      /**
-       * Update Controls
-       */
-      this.controls.update(this.moveRight * 2, -this.moveTop * 2)
-      if (!isTouchDevice) this.moveRight = this.moveTop = 0
-      /**
-       * Player Turn
-       */
-      const speed = this.speed;
-      const v3 = new THREE.Vector3()
+    const dt = Math.min((delta || 16) / 1000, 0.05);
+    const now = performance.now();
 
-      const rotation = this.third.camera.getWorldDirection(v3)
-      const theta = Math.atan2(rotation.x, rotation.z)
-      const rotationMan = this.player.getWorldDirection(v3)
-      const thetaMan = Math.atan2(rotationMan.x, rotationMan.z)
-      this.player.body.setAngularVelocityY(0)
-
-      const l = Math.abs(theta - thetaMan)
-      let rotationSpeed = isTouchDevice ? 2 : 4
-      let d = Math.PI / 24
-
-      if (l > d) {
-        if (l > Math.PI - d) rotationSpeed *= -1
-        if (theta < thetaMan) rotationSpeed *= -1
-        this.player.body.setAngularVelocityY(rotationSpeed)
+    if (this.player && this.player.body && this.controls && this.keys) {
+      const turnInput = this.moveRight;
+      // Camera controls
+      this.controls.update(this.moveRight * 1.9, -this.moveTop * 1.9);
+      if (!isTouchDevice) {
+        this.moveRight = 0;
+        this.moveTop = 0;
       }
 
-      /**
-       * Player Move
-       */
-      if (this.keys.w.isDown || this.move) {
-        const raycaster = new THREE.Raycaster()
-        let x = 0
-        let y = 0
-        let z = 0
-        raycaster.setFromCamera({ x, y }, this.third.camera);
+      // Camera forward direction in full 3D
+      const camDir = this.third.camera.getWorldDirection(this._tmpForward).normalize();
+      // Keep physics box upright and non-spinning; shipPivot handles exact 3D orientation
+      this.player.body.setAngularVelocity(0, 0, 0);
 
-        const pos = new THREE.Vector3();
+      // 3D Flight movement
+      const right = this._tmpRight.crossVectors(camDir, this._tmpUp);
+      if (right.lengthSq() < 0.0001) {
+        right.setFromMatrixColumn(this.third.camera.matrixWorld, 0);
+      }
+      right.normalize();
+      const desired = this._tmpDesired.set(0, 0, 0);
+      let strafeInput = 0;
 
-        pos.copy(raycaster.ray.direction)
-        pos.add(raycaster.ray.origin)
-        pos.copy(raycaster.ray.direction)
-        pos.multiplyScalar(3)
-
-        x = pos.x*speed
-        y = pos.y*speed
-        z = pos.z*speed
-        this.player.body.setVelocity(x, y, z)
-        //this.setPlayerPos();
-
+      if (this.keys.w.isDown || this.keys.up.isDown || this.move) {
+        desired.add(camDir);
+      }
+      if (this.keys.s.isDown || this.keys.down.isDown) {
+        desired.sub(camDir);
+      }
+      if (this.keys.a.isDown || this.keys.left.isDown) {
+        desired.sub(right);
+        strafeInput -= 1;
+      }
+      if (this.keys.d.isDown || this.keys.right.isDown) {
+        desired.add(right);
+        strafeInput += 1;
       }
 
-      if (this.keys.s.isDown) {
-        this.player.body.setVelocity(0, 0, 0)
+      const boosting =
+        this.keys.shift.isDown && desired.lengthSq() > 0 && this.boostEnergy > 1;
+      this.isBoosting = boosting;
+      if (boosting) {
+        this.boostEnergy = Math.max(0, this.boostEnergy - dt * 36);
+      } else {
+        this.boostEnergy = Math.min(100, this.boostEnergy + dt * 22);
       }
 
+      const baseSpeed = GAME_CONSTANTS.PLAYER_SPEED * this.speedMultiplier;
+      const targetSpeed = boosting
+        ? baseSpeed * GAME_CONSTANTS.PLAYER_BOOST_MULTIPLIER
+        : baseSpeed;
 
-      if(this.keys.c.isDown && !this.connecting && !this.connected){
-        this.connecting = true;
+      const ammoVel = this.player.body.ammo.getLinearVelocity();
+      this._tmpVel.set(ammoVel.x(), ammoVel.y(), ammoVel.z());
+
+      if (desired.lengthSq() > 0.01) {
+        desired.normalize().multiplyScalar(targetSpeed);
+        this._tmpVel.lerp(desired, Math.min(1, dt * 7));
+      } else {
+        // Gentle space damping so braking feels responsive
+        this._tmpVel.multiplyScalar(Math.pow(0.18, dt));
+      }
+
+      this.player.body.setVelocity(this._tmpVel.x, this._tmpVel.y, this._tmpVel.z);
+      this.playerSpeedDisplay = this._tmpVel.length();
+
+      // Exact 3D quaternion orientation: ship nose (+Z) points directly along camDir (up/down/left/right)
+      if (this.shipPivot) {
+        const rightBasis = this._tmpVecA.crossVectors(this._tmpUp, camDir);
+        if (rightBasis.lengthSq() < 0.0001) {
+          rightBasis.setFromMatrixColumn(this.third.camera.matrixWorld, 0).negate();
+        }
+        rightBasis.normalize();
+        const upBasis = this._tmpVecB.crossVectors(camDir, rightBasis).normalize();
+        this._tmpMatrix.makeBasis(rightBasis, upBasis, camDir);
+        this._tmpQuat.setFromRotationMatrix(this._tmpMatrix);
+
+        // Smooth bank/roll around the ship's forward (+Z) axis when strafing or turning
+        const turnBank = THREE.MathUtils.clamp(-turnInput * 0.045, -0.45, 0.45);
+        const strafeBank = -strafeInput * 0.38;
+        const targetBank = THREE.MathUtils.clamp(strafeBank + turnBank, -0.65, 0.65);
+        this.currentBank = THREE.MathUtils.lerp(this.currentBank, targetBank, Math.min(1, dt * 8));
+        this._bankQuat.setFromAxisAngle(this._zAxis, this.currentBank);
+        this._tmpQuat.multiply(this._bankQuat);
+
+        // Convert world-space target orientation to player's local space
+        this.player.getWorldQuaternion(this._parentQuat).invert();
+        this._tmpQuat.premultiply(this._parentQuat);
+
+        this.shipPivot.quaternion.slerp(this._tmpQuat, Math.min(1, dt * 14));
+      }
+
+      // Dynamic engine thruster plumes scaling with speed & boost
+      const speedRatio = THREE.MathUtils.clamp(this.playerSpeedDisplay / baseSpeed, 0, 2.2);
+      if (this.thrusterPlumes.length > 0) {
+        const flicker = 0.9 + Math.random() * 0.25;
+        const plumeLength = (0.35 + speedRatio * 1.1) * (boosting ? 1.55 : 1.0) * flicker;
+        const plumeWidth = boosting ? 1.35 : 0.85 + speedRatio * 0.2;
+        const plumeColor = boosting ? 0x7df9ff : desired.lengthSq() > 0.01 ? 0x38f9d7 : 0x0ea5e9;
+        for (let i = 0; i < this.thrusterPlumes.length; i += 1) {
+          const p = this.thrusterPlumes[i];
+          p.mesh.scale.set(plumeWidth, plumeWidth, plumeLength);
+          p.mat.color.setHex(plumeColor);
+          p.mat.opacity = boosting ? 0.95 : THREE.MathUtils.clamp(0.35 + speedRatio * 0.45, 0.3, 0.88);
+        }
+      }
+
+      // Subtle thruster wake trail behind ship while moving
+      if (this.playerSpeedDisplay > 4 && now - this.lastTrailTime > (boosting ? 28 : 65)) {
+        this.lastTrailTime = now;
+        const trailPos = this._tmpVecB
+          .copy(this.player.position)
+          .addScaledVector(camDir, -1.1);
+        const trailMat = new THREE.MeshBasicMaterial({
+          color: boosting ? 0x7df9ff : 0x38f9d7,
+          transparent: true,
+          opacity: boosting ? 0.75 : 0.4,
+        });
+        const trailMesh = new THREE.Mesh(this._particleGeo, trailMat);
+        trailMesh.position.copy(trailPos);
+        const s = boosting ? 0.55 : 0.32;
+        trailMesh.scale.setScalar(s);
+        this.third.scene.add(trailMesh);
+        this.particles.push({
+          mesh: trailMesh,
+          mat: trailMat,
+          velocity: this._tmpVecC.copy(camDir).multiplyScalar(-3).clone(),
+          life: boosting ? 0.45 : 0.3,
+          maxLife: boosting ? 0.45 : 0.3,
+        });
+      }
+
+      // Smooth dynamic camera FOV for crisp sense of speed & boost
+      if (this.third.camera.isPerspectiveCamera) {
+        const targetFov = boosting ? 68 : 55 + Math.min(speedRatio * 4.5, 5);
+        if (Math.abs(this.third.camera.fov - targetFov) > 0.05) {
+          this.third.camera.fov = THREE.MathUtils.lerp(
+            this.third.camera.fov,
+            targetFov,
+            Math.min(1, dt * 6)
+          );
+          this.third.camera.updateProjectionMatrix();
+        }
+      }
+
+      // Keep skybox & starfield centered around player
+      if (this.skybox) {
+        this.skybox.position.copy(this.player.position);
+      }
+      this.updateStarfield();
+
+      // Shooting (works immediately for Guest Pilots too!)
+      if (this.keys.f.isDown || this.keys.space.isDown) {
+        this.shoot();
+      }
+
+      // Connect Nostr
+      if (this.keys.c.isDown && !this.connecting && !this.connected) {
         this.connect();
       }
-      if(this.keys.t.isDown && this.connected && !this.fetchingAssets){
-        if(!this.lnc?.isConnected){
+
+      // Spawn local test wave
+      if (Phaser.Input.Keyboard.JustDown(this.keys.x)) {
+        this.spawnTestWave(3);
+      }
+
+      // Occupy sector
+      if (Phaser.Input.Keyboard.JustDown(this.keys.o) && this.connected) {
+        this.occupy();
+      }
+
+      // Inspect nearby Nostr base
+      if (Phaser.Input.Keyboard.JustDown(this.keys.e) && this.nearestBase) {
+        const npub = nip19.npubEncode(this.nearestBase.pubkey);
+        window.open(`https://iris.to/${npub}`, '_blank', 'noopener,noreferrer');
+      }
+
+      // Taproot assets
+      if (Phaser.Input.Keyboard.JustDown(this.keys.t) && this.connected && !this.fetchingAssets) {
+        if (!this.lnc?.isConnected) {
           this.connectLNC();
         } else {
           this.fetchAssetsLNC();
         }
       }
-      if(this.keys.o.isDown && !this.occuping && this.connected){
-        this.occuping = true;
-        this.occupy();
-      }
 
-      if(!this.moving && this.connected && (this.conn || this.connections.length > 0)){
-        this.moving = true;
-        this.time.addEvent({
-          delay: 600,
-          callback: () => {
-            this.moving = false
-          }
-        })
-        this.setPlayerPos();
-      }
-
-      if(this.keys.f.isDown && this.canShoot && this.connected){
-        this.canShoot = false;
-        this.time.addEvent({
-          delay: 1000,
-          callback: () => {
-            this.canShoot = true
-          }
-        })
-        this.shoot();
-
-      }
-
-      if((window.webln || this.nwc) && this.keys.k.isDown && !this.keysending){
+      // Lightning tip
+      if (Phaser.Input.Keyboard.JustDown(this.keys.k) && !this.keysending) {
         this.keysending = true;
         this.keysend();
       }
 
+      // Sync player position to peers
+      if (
+        this.connected &&
+        (this.conn || this.connections.length > 0) &&
+        now - this.lastMoveSyncTime > 250
+      ) {
+        this.lastMoveSyncTime = now;
+        this.setPlayerPos();
+      }
+
+      // Combat updates
+      this.updateEnemies(dt, now);
+      this.updateProjectiles(dt, now);
+      this.updateParticles(dt);
+      this.updateHazards(dt, now);
+      this.updateNearestBase();
+      this.pushHudState(false);
     }
+
     this.spinGltfModels();
   }
+
   spinGltfModels() {
-    const rotationSpeed = 0.01; // Set this to the speed you want
-    this.spinningObjects.forEach(object => {
-      object.rotation.y += rotationSpeed;
-    });
+    for (let i = 0; i < this.spinningObjects.length; i += 1) {
+      this.spinningObjects[i].rotation.z += 0.01;
+    }
   }
 }
-
