@@ -2,9 +2,56 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>NostrSpace — Intergalactic Nostr Combat</title>
+    <meta name="theme-color" content="#030611" />
+    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <link rel="apple-touch-icon" href="/logo192.png" />
+    <link rel="manifest" href="/manifest.json" />
+
+    <title>NostrSpace — 3D Intergalactic Space Combat Powered by Nostr</title>
+    <meta
+      name="description"
+      content="Fly, dogfight, and defend orbital bases in a live 3D universe shaped by Nostr events. Kind 1 notes spawn hostile ships, profiles create defense stations, and black holes pull ships into orbit!"
+    />
+    <meta
+      name="keywords"
+      content="NostrSpace, Nostr game, 3D space combat, Three.js, enable3d, WebGL game, multiplayer, PeerJS, decentralized game, Bitcoin Lightning"
+    />
+    <meta name="author" content="NostrSpace" />
+    <meta name="robots" content="index, follow" />
+
+    <!-- Open Graph / Link Previews -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="NostrSpace" />
+    <meta property="og:title" content="NostrSpace — 3D Intergalactic Space Combat Powered by Nostr" />
+    <meta
+      property="og:description"
+      content="A live 3D space combat game driven by Nostr. Kind 1 notes launch hostile fighters, profile bases fire defense turrets, and black holes pull ships past the event horizon."
+    />
+    <meta property="og:image" content="/img/space.png" />
+
+    <!-- Twitter / X Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="NostrSpace — 3D Intergalactic Space Combat" />
+    <meta
+      name="twitter:description"
+      content="Pilot your starship in a decentralized 3D universe powered by Nostr events and real-time PeerJS multiplayer."
+    />
+    <meta name="twitter:image" content="/img/space.png" />
+
+    <!-- Structured Data -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "VideoGame",
+        "name": "NostrSpace",
+        "description": "A 3D intergalactic space combat game built with Three.js (enable3d), React, PeerJS, and Nostr. Kind 1 notes spawn hostile spaceships, profiles form orbital defense stations, and black holes pull objects into orbit.",
+        "genre": ["Space Combat", "Action", "Multiplayer"],
+        "gamePlatform": "Web Browser",
+        "applicationCategory": "Game",
+        "operatingSystem": "Any"
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>
