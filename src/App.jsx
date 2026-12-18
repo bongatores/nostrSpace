@@ -5,12 +5,14 @@ import Peer from 'peerjs';
 import { MainScene } from './scenes/MainScene';
 import { InstructionsModal } from './components/InstructionsModal';
 import { GameHUD } from './components/GameHUD';
+import { BaseInfoModal } from './components/BaseInfoModal';
 
 function App() {
   const [phaserInitialized, setPhaserInitialized] = useState(false);
   const [peerReady, setPeerReady] = useState(null); // { instance, id }
   const [showInstructions, setShowInstructions] = useState(true);
   const [hudState, setHudState] = useState(null);
+  const [inspectedBase, setInspectedBase] = useState(null);
 
   const gameContainerRef = useRef(null);
   const gameRef = useRef(null);
@@ -53,6 +55,9 @@ function App() {
       onHudUpdate: (state) => {
         setHudState(state);
       },
+      onInspectBase: (baseInfo) => {
+        setInspectedBase(baseInfo);
+      },
     });
     mainSceneRef.current = scene;
 
@@ -83,7 +88,7 @@ function App() {
     setPhaserInitialized(true);
   }, [phaserInitialized, peerReady]);
 
-  // Toggle help modal with 'I'
+  // Toggle help modal with 'I' and dismiss base modal with 'Escape'
   useEffect(() => {
     const handleKeyDown = (event) => {
       if (event.key === 'i' || event.key === 'I') {
@@ -91,14 +96,22 @@ function App() {
         setShowInstructions((prev) => {
           const next = !prev;
           if (next) {
+            setInspectedBase(null);
             mainSceneRef.current?.unlockPointer?.();
           }
           return next;
         });
+      } else if (event.key === 'Escape') {
+        setInspectedBase(null);
       }
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  const handleCloseBaseModal = useCallback(() => {
+    setInspectedBase(null);
+    mainSceneRef.current?.lockPointer?.();
   }, []);
 
   const handleCloseInstructions = useCallback(() => {
@@ -161,6 +174,13 @@ function App() {
           nostrConnected={Boolean(hudState?.connected)}
           connecting={Boolean(hudState?.connecting)}
           ready={sceneReady}
+        />
+      )}
+
+      {inspectedBase && !showInstructions && (
+        <BaseInfoModal
+          base={inspectedBase}
+          onClose={handleCloseBaseModal}
         />
       )}
     </div>

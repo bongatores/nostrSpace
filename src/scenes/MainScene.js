@@ -50,6 +50,7 @@ export class MainScene extends Scene3D {
     this.peerId = data.peerId || null;
     this.serverId = data.serverId || data.peerId || null;
     this.onHudUpdate = typeof data.onHudUpdate === 'function' ? data.onHudUpdate : null;
+    this.onInspectBase = typeof data.onInspectBase === 'function' ? data.onInspectBase : null;
   }
 
   init() {
@@ -1527,7 +1528,15 @@ export class MainScene extends Scene3D {
     }
 
     const body = new ExtendedObject3D();
-    body.userData = { pubkey, name: displayName };
+    body.userData = {
+      pubkey,
+      name: displayName,
+      about: content.about || '',
+      picture: content.picture
+        ? content.picture.replace('nostr.build/i/', 'image.nostr.build/')
+        : makeBlockie(nip19.npubEncode(pubkey)),
+      website: content.website || '',
+    };
 
     if (isPlayer) {
       const target = this.shipObj.scene.clone();
@@ -2203,6 +2212,50 @@ export class MainScene extends Scene3D {
     });
   }
 
+  inspectNearestBase() {
+    if (!this.nearestBase) return;
+    const pubkey = this.nearestBase.pubkey;
+    const base = this.profiles[pubkey];
+    if (!base) return;
+
+    const range = GAME_CONSTANTS.BASE_DEFENSE_RANGE;
+    const rangeSq = range * range;
+    let nearbyHostiles = 0;
+    for (const enemy of this.enemies.values()) {
+      if (base.position.distanceToSquared(enemy.mesh.position) <= rangeSq) {
+        nearbyHostiles += 1;
+      }
+    }
+
+    let npub = '';
+    try {
+      npub = nip19.npubEncode(pubkey);
+    } catch {
+      npub = pubkey;
+    }
+
+    this.unlockPointer();
+    if (this.onInspectBase) {
+      this.onInspectBase({
+        pubkey,
+        npub,
+        name: base.userData?.name || shortNpub(pubkey),
+        about: base.userData?.about || '',
+        picture: base.userData?.picture || null,
+        website: base.userData?.website || '',
+        position: {
+          x: Math.round(base.position.x),
+          y: Math.round(base.position.y),
+          z: Math.round(base.position.z),
+        },
+        distance: Math.round(this.nearestBase.dist),
+        nearbyHostiles,
+        defenseRange: range,
+        fireCooldownSec: (GAME_CONSTANTS.BASE_FIRE_COOLDOWN_MS / 1000).toFixed(1),
+      });
+    }
+  }
+
   async keysend() {
     const webln = window.webln || this.nwc;
     if (!webln) {
@@ -2421,10 +2474,9 @@ export class MainScene extends Scene3D {
         this.occupy();
       }
 
-      // Inspect nearby Nostr base
+      // Inspect nearby Nostr base (opens orbital station telemetry modal)
       if (Phaser.Input.Keyboard.JustDown(this.keys.e) && this.nearestBase) {
-        const npub = nip19.npubEncode(this.nearestBase.pubkey);
-        window.open(`https://iris.to/${npub}`, '_blank', 'noopener,noreferrer');
+        this.inspectNearestBase();
       }
 
       // Taproot assets
