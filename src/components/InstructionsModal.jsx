@@ -1,149 +1,155 @@
-// src/components/InstructionsModal.js
-import React, { useState } from 'react'; // Added useState for tab management
-import logo from '../img/empty_space.png'; // Adjust path as needed
+import React, { useState } from 'react';
+import logo from '../img/empty_space.png';
 import { NOSTR_CONSTANTS } from '../game/constants';
 
-// We'll manage imgUri locally within the modal for this example.
-// In a real app, if this input affects the game, it would be passed via props.
+const KeyRow = ({ keys, label }) => (
+  <div className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-white/5 px-3 py-2">
+    <span className="text-sm text-slate-200">{label}</span>
+    <span className="flex shrink-0 items-center gap-1">
+      {keys.map((k) => (
+        <kbd
+          key={k}
+          className="rounded border border-cyan-400/40 bg-slate-900 px-2 py-0.5 font-mono text-xs font-semibold text-cyan-200 shadow-sm"
+        >
+          {k}
+        </kbd>
+      ))}
+    </span>
+  </div>
+);
 
-export const InstructionsModal = ({ onClose, nostrConnected }) => {
-  const [activeTab, setActiveTab] = useState('instructions');
-  const [imgUrlInput, setImgUrlInput] = useState(''); // Local state for the image URL input
-
-  const handleTabClick = (tabName) => {
-    setActiveTab(tabName);
-  };
+export const InstructionsModal = ({
+  onClose,
+  onConnectNostr,
+  nostrConnected,
+  connecting,
+  ready,
+}) => {
+  const [activeTab, setActiveTab] = useState('controls');
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
-      <div className="bg-white p-8 rounded-lg shadow-xl max-w-2xl w-full relative">
-        {/* Close Button */}
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
+      <div className="relative w-full max-w-2xl overflow-hidden rounded-2xl border border-cyan-500/35 bg-slate-950/92 p-6 text-white shadow-[0_0_60px_rgba(34,211,238,0.18)] sm:p-8">
+        {/* Close button */}
         <button
           onClick={onClose}
-          className="absolute top-4 right-4 text-gray-600 hover:text-gray-900 text-2xl font-bold"
+          aria-label="Close modal"
+          className="absolute right-4 top-4 flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-white/10 text-xl text-slate-300 transition hover:border-cyan-400/40 hover:text-white"
         >
           &times;
         </button>
 
         {/* Header */}
-        <div className="text-center mb-6">
-
-          <img className="mx-auto w-32 h-auto mb-4" src={logo} alt="logo" />
-          <h2 className="text-3xl font-bold text-gray-800 mb-2">Welcome to NostrSpace</h2>
-          <p className="text-gray-600 text-lg">
-            Your Gateway to a 3D Universe! <br />
-            Step into a boundless world where you are the master of your own destiny.
-            In NostrSpace, every corner of our expansive 3D universe can be yours...
-            until someone else decides to claim it.
+        <div className="mb-6 text-center">
+          <img
+            className="mx-auto mb-3 h-16 w-16 rounded-full border border-cyan-400/30 object-cover shadow-[0_0_24px_rgba(34,211,238,0.3)]"
+            src={logo}
+            alt="NostrSpace logo"
+          />
+          <h2 className="bg-gradient-to-r from-cyan-300 via-sky-200 to-violet-300 bg-clip-text text-3xl font-extrabold tracking-tight text-transparent">
+            NostrSpace
+          </h2>
+          <p className="mx-auto mt-2 max-w-lg text-sm text-slate-300">
+            Intergalactic 3D combat powered by live Nostr events. Every{' '}
+            <span className="font-semibold text-rose-300">Kind 1 note</span>{' '}
+            spawns a hostile fighter that hunts you down and opens fire.
           </p>
-          <div id="frame" className="w-full mx-auto relative z-[99998] my-6">
-            <iframe
-              data-aa='2425106'
-              src='//acceptable.a-ads.com/2425106/?size=Adaptive'
-              className='border-0 p-0 w-full h-auto overflow-hidden block mx-auto' // Using Tailwind for styles
-              allowTransparency="true"
-              loading="lazy"
-            ></iframe>
+        </div>
+
+        {/* Tabs */}
+        <div className="mb-5 flex gap-2 border-b border-white/10 pb-2">
+          <button
+            onClick={() => setActiveTab('controls')}
+            className={`cursor-pointer rounded-lg px-4 py-1.5 text-sm font-semibold transition ${
+              activeTab === 'controls'
+                ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-400/50'
+                : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'
+            }`}
+          >
+            Flight Controls
+          </button>
+          <button
+            onClick={() => setActiveTab('nostr')}
+            className={`cursor-pointer rounded-lg px-4 py-1.5 text-sm font-semibold transition ${
+              activeTab === 'nostr'
+                ? 'bg-violet-500/20 text-violet-200 ring-1 ring-violet-400/50'
+                : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'
+            }`}
+          >
+            Nostr Universe
+          </button>
+        </div>
+
+        {/* Content */}
+        {activeTab === 'controls' ? (
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <KeyRow keys={['W', 'S']} label="Thrust / Brake" />
+            <KeyRow keys={['A', 'D']} label="Strafe Left / Right" />
+            <KeyRow keys={['Mouse']} label="Aim Camera (or Drag)" />
+            <KeyRow keys={['Shift']} label="Afterburner Boost" />
+            <KeyRow keys={['Space', 'F']} label="Fire Lasers (or Click)" />
+            <KeyRow keys={['X']} label="Spawn Test Enemy Wave" />
+            <KeyRow keys={['C']} label="Connect Nostr Identity" />
+            <KeyRow keys={['O']} label="Occupy Base Position" />
+            <KeyRow keys={['E']} label="Inspect Nearby Base" />
+            <KeyRow keys={['I']} label="Toggle This Menu" />
           </div>
-        </div>
-
-        {/* Tabs Navigation */}
-        <div className="flex border-b border-gray-200 mb-6">
-          <button
-            onClick={() => handleTabClick('instructions')}
-            className={`py-2 px-4 text-lg font-medium ${
-              activeTab === 'instructions' ? 'border-b-2 border-blue-600 text-blue-600' : 'text-gray-500 hover:text-gray-700'
-            }`}
-          >
-            Instructions
-          </button>
-          {/* "Add Image" tab is still hidden based on your original code's style={{ display: "none" }} */}
-          {/* You can uncomment and modify the styling to show it if needed */}
-          {/*
-          <button
-            onClick={() => handleTabClick('addImage')}
-            className={`py-2 px-4 text-lg font-medium ${
-              activeTab === 'addImage' ? 'border-b-2 border-blue-600 text-blue-600' : 'text-gray-500 hover:text-gray-700'
-            }`}
-          >
-            Add Image
-          </button>
-          */}
-          <button
-            onClick={() => handleTabClick('nostrInfo')}
-            className={`py-2 px-4 text-lg font-medium ${
-              activeTab === 'nostrInfo' ? 'border-b-2 border-blue-600 text-blue-600' : 'text-gray-500 hover:text-gray-700'
-            }`}
-          >
-            Nostr Info
-          </button>
-        </div>
-
-        {/* Tab Content */}
-        <div>
-          {activeTab === 'instructions' && (
-            <div className="grid grid-cols-2 gap-8 text-gray-700">
-              <div>
-                <p className="mb-2"><span className="o-btn">C</span> &nbsp; &nbsp; &nbsp;Connect Nostr</p>
-                <p className="mb-2"><span className="o-btn">W</span> &nbsp; &nbsp; &nbsp;Move forward</p>
-                <p className="mb-2"><span className="o-btn">S</span> &nbsp; &nbsp; &nbsp;Stop</p>
-                <p className="mb-2"><span className="o-btn">F</span> &nbsp; &nbsp; &nbsp;Shoot</p>
+        ) : (
+          <div className="space-y-3 text-sm text-slate-300">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="rounded-xl border border-rose-500/25 bg-rose-950/25 p-3">
+                <div className="font-semibold text-rose-300">Kind 1 — Short Notes</div>
+                <p className="mt-1 text-xs text-slate-300">
+                  Spawns hostile interceptor ships near you that pursue, orbit, and shoot plasma bolts.
+                </p>
               </div>
-              <div>
-                <p className="mb-2"><span className="o-btn">I</span> &nbsp; &nbsp; &nbsp;Show/Hide instructions</p>
-                {nostrConnected && (
-                  <p className="mb-2"><span className="o-btn">O</span> &nbsp; &nbsp; &nbsp;Occupy position</p>
-                )}
-                <p className="mb-2"><span className="o-btn">E</span> &nbsp; &nbsp; &nbsp;View profile</p>
-                <p className="mb-2">Mouse: Move camera direction</p>
+              <div className="rounded-xl border border-violet-500/25 bg-violet-950/25 p-3">
+                <div className="font-semibold text-violet-300">Kind 0 &amp; 30078 — Bases</div>
+                <p className="mt-1 text-xs text-slate-300">
+                  Profiles generate space stations. Press O to claim your current coordinates on Nostr.
+                </p>
+              </div>
+              <div className="rounded-xl border border-amber-500/25 bg-amber-950/25 p-3">
+                <div className="font-semibold text-amber-300">Kind 7 — Reactions</div>
+                <p className="mt-1 text-xs text-slate-300">
+                  Launches fast red antimatter orbs toward your sector. Evade them to protect your hull!
+                </p>
+              </div>
+              <div className="rounded-xl border border-cyan-500/25 bg-cyan-950/25 p-3">
+                <div className="font-semibold text-cyan-300">Kind 40/42 — Black Holes</div>
+                <p className="mt-1 text-xs text-slate-300">
+                  Generates massive singularities with glowing rings. Also coordinates PeerJS multiplayer.
+                </p>
               </div>
             </div>
-          )}
+            <div className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs text-slate-400">
+              <span className="font-semibold text-slate-200">Active Relays:</span>{' '}
+              {NOSTR_CONSTANTS.RELAYS.join(' · ')}
+            </div>
+          </div>
+        )}
 
-          {/* Hidden "Add Image" Tab Content (uncomment and style if needed) */}
-          {/*
-          {activeTab === 'addImage' && (
-            <div className-="p-4 bg-gray-50 rounded-md">
-              <p className="text-gray-700 mb-4">Insert image url to place in current position</p>
-              {imgUrlInput && (
-                <p className="text-sm text-gray-500 mb-2 truncate">{imgUrlInput}</p>
-              )}
-              <input
-                type="text"
-                placeholder="Image url"
-                value={imgUrlInput}
-                onChange={e => setImgUrlInput(e.target.value)}
-                className="w-full p-2 border border-gray-300 rounded-md mb-4 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-              <button
-                onClick={() => {
-                  alert("Image placement feature is not fully implemented.");
-                }}
-                className="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-md w-full"
-              >
-                Place Image
-              </button>
+        {/* Action Buttons */}
+        <div className="mt-6 flex flex-col-reverse items-center justify-between gap-3 sm:flex-row">
+          {!nostrConnected ? (
+            <button
+              onClick={onConnectNostr}
+              disabled={connecting || !ready}
+              className="w-full cursor-pointer rounded-xl border border-violet-400/50 bg-violet-600/25 px-5 py-2.5 text-sm font-semibold text-violet-100 transition hover:bg-violet-600/40 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+            >
+              {connecting ? 'Connecting Nostr…' : 'Connect Nostr Identity'}
+            </button>
+          ) : (
+            <div className="text-xs font-medium text-emerald-300">
+              Nostr identity connected &amp; ready
             </div>
           )}
-          */}
 
-          {activeTab === 'nostrInfo' && (
-            <div className="p-4 bg-gray-50 rounded-md text-gray-700">
-              <p className="mb-2">Edit your profile at any Nostr client</p>
-              <p className="text-sm mb-2">NostrChat, Iris.to, Snort Social, Yakihone and much more</p>
-              <p className="text-sm mb-4">Use Alby extension for better experience</p>
-              <p className="text-xs break-words">Relays: {NOSTR_CONSTANTS.RELAYS.join(', ')}</p>
-            </div>
-          )}
-        </div>
-
-        {/* Footer Close Button */}
-        <div className="mt-8 text-center">
           <button
             onClick={onClose}
-            className="bg-gray-200 hover:bg-gray-300 text-gray-800 font-bold py-2 px-6 rounded-md"
+            className="w-full cursor-pointer rounded-xl bg-gradient-to-r from-cyan-400 to-sky-500 px-7 py-2.5 text-sm font-bold text-slate-950 shadow-[0_0_24px_rgba(34,211,238,0.4)] transition hover:from-cyan-300 hover:to-sky-400 sm:w-auto"
           >
-            Close
+            {ready ? 'Launch Into Space' : 'Enter Cockpit'}
           </button>
         </div>
       </div>

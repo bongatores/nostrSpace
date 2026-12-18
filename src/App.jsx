@@ -1,118 +1,169 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
 import Phaser from 'phaser';
 import { enable3d, Canvas } from '@enable3d/phaser-extension';
 import Peer from 'peerjs';
 import { MainScene } from './scenes/MainScene';
 import { InstructionsModal } from './components/InstructionsModal';
+import { GameHUD } from './components/GameHUD';
 
 function App() {
   const [phaserInitialized, setPhaserInitialized] = useState(false);
-  const [peerInstance, setPeerInstance] = useState(null);
-  const [peerId, setPeerId] = useState(null);
-  const [serverId, setServerId] = useState(null);
+  const [peerReady, setPeerReady] = useState(null); // { instance, id }
   const [showInstructions, setShowInstructions] = useState(true);
-  const gameContainerRef = useRef(null);
+  const [hudState, setHudState] = useState(null);
 
+  const gameContainerRef = useRef(null);
   const gameRef = useRef(null);
   const mainSceneRef = useRef(null);
 
+  // Initialize PeerJS once with proper cleanup
   useEffect(() => {
-    const initPeerJS = () => {
-      const newPeer = new Peer();
+    const newPeer = new Peer();
+    let active = true;
 
-      newPeer.on('open', (id) => {
-        setPeerId(id);
-        setServerId(id); // Initially assume self is server until Nostr dictates otherwise
-        setPeerInstance(newPeer);
-        console.log("App.js: PeerJS Initialized. My ID:", id);
-      });
+    newPeer.on('open', (id) => {
+      if (!active) return;
+      setPeerReady({ instance: newPeer, id });
+    });
 
-      newPeer.on('error', (err) => {
-        console.error("App.js: PeerJS instance error during setup:", err);
-      });
+    newPeer.on('error', (err) => {
+      console.error('PeerJS error during setup:', err);
+      // Still allow game to load offline/solo if PeerJS signaling server fails
+      if (active) {
+        setPeerReady((prev) => prev || { instance: null, id: `solo_${Date.now()}` });
+      }
+    });
 
-      return () => {
-        if (newPeer && !newPeer.destroyed) {
-          newPeer.destroy();
-          console.log("App.js: PeerJS instance destroyed.");
-        }
-      };
+    return () => {
+      active = false;
+      if (!newPeer.destroyed) {
+        newPeer.destroy();
+      }
+    };
+  }, []);
+
+  // Initialize Phaser + enable3d once PeerJS is ready (or solo fallback)
+  useEffect(() => {
+    if (phaserInitialized || !peerReady) return;
+
+    const scene = new MainScene({
+      peerId: peerReady.id,
+      peerJsInstance: peerReady.instance,
+      serverId: peerReady.id,
+      onHudUpdate: (state) => {
+        setHudState(state);
+      },
+    });
+    mainSceneRef.current = scene;
+
+    const config = {
+      type: Phaser.WEBGL,
+      transparent: true,
+      parent: 'game-container',
+      scale: {
+        mode: Phaser.Scale.FIT,
+        autoCenter: Phaser.Scale.CENTER_BOTH,
+        width: window.innerWidth * Math.max(1, window.devicePixelRatio / 2),
+        height: window.innerHeight * Math.max(1, window.devicePixelRatio / 2),
+      },
+      scene,
+      ...Canvas({ antialias: true }),
     };
 
-    if (!peerInstance) {
-      initPeerJS();
-    }
-  }, [peerInstance]);
+    enable3d(() => {
+      const game = new Phaser.Game(config);
+      gameRef.current = game;
+      game.events.on('ready', () => {
+        const activeScene = game.scene.getScene('MainScene');
+        if (activeScene) mainSceneRef.current = activeScene;
+      });
+      return game;
+    }).withPhysics('/lib/ammo');
 
-  useEffect(() => {
-    if (!phaserInitialized && peerId && peerInstance) {
-      const config = {
-        type: Phaser.WEBGL,
-        transparent: true,
-        scale: {
-          mode: Phaser.Scale.FIT,
-          autoCenter: Phaser.Scale.CENTER_BOTH,
-          width: window.innerWidth * Math.max(1, window.devicePixelRatio / 2),
-          height: window.innerHeight * Math.max(1, window.devicePixelRatio / 2)
-        },
-        scene: new MainScene({
-          peerId: peerId,
-          peerJsInstance: peerInstance,
-          serverId: serverId
-        }),
-        ...Canvas({ antialias: false })
-      };
+    setPhaserInitialized(true);
+  }, [phaserInitialized, peerReady]);
 
-      enable3d(() => {
-        const game = new Phaser.Game(config);
-        gameRef.current = game;
-        game.events.on('ready', () => {
-          mainSceneRef.current = game.scene.getScene('MainScene');
-        });
-        return game;
-      }).withPhysics('/lib/ammo');
-
-      setPhaserInitialized(true);
-      console.log("App.js: Phaser 3D Game Initialized.");
-    }
-  }, [phaserInitialized, peerId, peerInstance, serverId]);
-
+  // Toggle help modal with 'I'
   useEffect(() => {
     const handleKeyDown = (event) => {
-      if (event.key === 'i') {
+      if (event.key === 'i' || event.key === 'I') {
         event.preventDefault();
-        setShowInstructions(prev => !prev);
+        setShowInstructions((prev) => {
+          const next = !prev;
+          if (next) {
+            mainSceneRef.current?.unlockPointer?.();
+          }
+          return next;
+        });
       }
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const handleCloseInstructions = () => {
+  const handleCloseInstructions = useCallback(() => {
     setShowInstructions(false);
-  };
+    mainSceneRef.current?.lockPointer?.();
+  }, []);
 
-  const [nostrConnectedState, setNostrConnectedState] = useState(false);
+  const handleOpenHelp = useCallback(() => {
+    mainSceneRef.current?.unlockPointer?.();
+    setShowInstructions(true);
+  }, []);
+
+  const handleConnectNostr = useCallback(() => {
+    mainSceneRef.current?.connect?.();
+  }, []);
+
+  const handleSpawnWave = useCallback(() => {
+    mainSceneRef.current?.spawnTestWave?.(3);
+  }, []);
+
+  const handleLockPointer = useCallback(() => {
+    mainSceneRef.current?.lockPointer?.();
+  }, []);
+
+  const sceneReady = Boolean(hudState?.ready);
 
   return (
-      <div
-        id="game-container"
-        ref={gameContainerRef}
-        className={`relative w-full overflow-hidden`}
-      >
-        {!phaserInitialized && (
-          <div className="loading-overlay absolute inset-0 flex flex-col justify-center items-center bg-black text-white z-[9999]">
-            <h2 className="text-3xl font-bold mb-5 text-shadow-lg" style={{textShadow: '2px 2px #ff00ff'}}>Welcome to Nostr Space</h2>
-            <p className="text-lg mb-8 text-green-300">App Loading</p>
-          </div>
-        )}
-        {showInstructions && (
-          <InstructionsModal
-            onClose={handleCloseInstructions}
-            nostrConnected={nostrConnectedState}
-          />
-        )}
-      </div>
+    <div
+      id="game-container"
+      ref={gameContainerRef}
+      className="relative h-screen w-screen overflow-hidden bg-[#030611]"
+    >
+      {(!phaserInitialized || !sceneReady) && (
+        <div className="absolute inset-0 z-[9999] flex flex-col items-center justify-center bg-[#030611] text-white">
+          <div className="mb-5 h-12 w-12 animate-spin rounded-full border-2 border-cyan-500/20 border-t-cyan-400" />
+          <h2 className="bg-gradient-to-r from-cyan-300 to-violet-300 bg-clip-text text-3xl font-extrabold tracking-tight text-transparent">
+            NostrSpace
+          </h2>
+          <p className="mt-2 text-sm text-slate-400">
+            {!phaserInitialized ? 'Initializing starship systems…' : 'Loading 3D universe & Nostr relays…'}
+          </p>
+        </div>
+      )}
+
+      {sceneReady && (
+        <GameHUD
+          hudState={hudState}
+          showInstructions={showInstructions}
+          onConnectNostr={handleConnectNostr}
+          onSpawnWave={handleSpawnWave}
+          onOpenHelp={handleOpenHelp}
+          onLockPointer={handleLockPointer}
+        />
+      )}
+
+      {showInstructions && sceneReady && (
+        <InstructionsModal
+          onClose={handleCloseInstructions}
+          onConnectNostr={handleConnectNostr}
+          nostrConnected={Boolean(hudState?.connected)}
+          connecting={Boolean(hudState?.connecting)}
+          ready={sceneReady}
+        />
+      )}
+    </div>
   );
 }
 
