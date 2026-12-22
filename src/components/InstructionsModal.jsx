@@ -82,8 +82,9 @@ export const InstructionsModal = ({
         {/* Content */}
         {activeTab === 'controls' ? (
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            <KeyRow keys={['W', 'S']} label="Thrust / Brake" />
-            <KeyRow keys={['A', 'D']} label="Strafe Left / Right" />
+            <KeyRow keys={['W', 'S']} label="Forward Thrust / Brake" />
+            <KeyRow keys={['A', 'D']} label="RCS Left / Right" />
+            <KeyRow keys={['R']} label="RCS Up Thruster" />
             <KeyRow keys={['Mouse']} label="Aim Camera (or Drag)" />
             <KeyRow keys={['Shift']} label="Afterburner Boost" />
             <KeyRow keys={['Space', 'F']} label="Fire Lasers (or Click)" />
@@ -124,10 +125,10 @@ export const InstructionsModal = ({
                   Profiles generate orbital defense stations that shoot nearby enemies. Press O to claim your coordinates.
                 </p>
               </div>
-              <div className="rounded-xl border border-amber-500/25 bg-amber-950/25 p-3">
-                <div className="font-semibold text-amber-300">Kind 7 — Reactions</div>
+              <div className="rounded-xl border border-teal-500/25 bg-teal-950/25 p-3">
+                <div className="font-semibold text-teal-300">Spherical Planets</div>
                 <p className="mt-1 text-xs text-slate-300">
-                  Launches fast red antimatter orbs toward your sector. Evade them to protect your hull!
+                  Explore Orunia, Veldor, and Lumwen with atmospheres, mountains, and radial gravity. Press B near the surface to land and walk with your blaster.
                 </p>
               </div>
               <div className="rounded-xl border border-cyan-500/25 bg-cyan-950/25 p-3">

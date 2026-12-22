@@ -1,61 +1,91 @@
 # NostrSpace
 
-**A 3D universe where all places can be yours.** Explore a 3D world shaped by Nostr events and interact with other players in real-time!
+**A 3D universe where all places can be yours.** Explore a 3D world shaped by Nostr events, land on living spherical planets, build orbital bases, and fight alongside other pilots in real-time!
 
-NostrSpace is an experimental application that transforms the decentralized activity of Nostr into a dynamic 3D environment.
-
-<br>
+NostrSpace transforms decentralized Nostr activity into a playable 3D sector powered by Three.js, Phaser/Enable3D, and PeerJS.
 
 ## Key Features
 
-*   **Nostr-Driven World Generation:**
-    *   **Profiles (Kind 0):** Each Nostr profile (`npub`) creates a unique "base" in the 3D space, with its position defined by the `npub`.
-    *   **Short Text Notes (Kind 1):** Appear as hostile ships that patrol the map. Each one locks onto the first pilot to come within its sensor range and keeps that target until the pilot dies, leaves or escapes.
-    *   **Reactions (Kind 7):** Spawn "Antimatter Particles" (fast red spheres) that kill players on contact.
-    *   **Group Channel Creation (Kind 40):** Generates "Black Holes" (large black spheres) that kill players if touched.
-*   **Real-time Multiplayer & Interaction:**
-    *   **Nostr Login:** Connect your Nostr identity to play.
-    *   **Occupy Space (Nostr):** Claim positions in the 3D world with your profile by sending a Nostr message (`Kind 30078` with tag `'nostr-space-position'`). This action is broadcast via Nostr.
-    *   **Live Player Sync (PeerJS):** See and interact with other players in real-time.
-        *   **PeerJS for Movement & Shoots:** Player movement and shooting actions are synchronized instantly between peers using PeerJS for low-latency communication.
-        *   **Nostr for Peer Discovery:** Your PeerJS ID is published to a NostrChat channel when you join. Other players find this ID via Nostr and connect directly using PeerJS.
-        *   **Shared Enemies:** The host simulates every enemy and streams them to all pilots. If the host goes quiet, each client carries on by itself.
-        *   **Dynamic Host:** The first player in a session acts as the initial host, with others connecting as clients to enable real-time multiplayer.
-*   **Bases you can walk in:** Fly up to a base and go inside. In your own, spend alloy at the six window consoles to build turrets and raise them to level 3. Alloy comes from asteroids and enemies. Turrets are stored in your claim event (`Kind 30078`, tag `'nostr-space-base'`), so every pilot sees them. Alloy stays in your browser.
-*   **The Rim:** The universe is a sphere. Near its edge space stretches, so you slow down and never quite reach it.
-*   **NostrChat Integration:**
-    *   Upon connecting, your PeerJS ID is sent to the NostrChat channel `https://www.nostrchat.io/channel/6afddc25a8ed486b0c1e6e556077a9eef3e0d7236014b891495ae20d557a2346` for peer discovery.
+### Nostr-Driven World Generation
+- **Profiles (Kind 0):** Each Nostr profile (`npub`) creates an orbital base station in 3D space with automatic turret defenses.
+- **Short Text Notes (Kind 1):** Spawn hostile interceptor ships that patrol the sector, lock onto the first pilot in sensor range, flank, evade, and search if you escape. Above planets, enemies hold safe orbit (`radius + 22`) and fire downward at grounded pilots.
+- **Claimed Bases (Kind 30078):** Claim space ahead of your ship to place or move your own base (`nostr-space-position`) and publish your turret bay upgrades (`nostr-space-base`).
+- **Black Holes (Kind 40 / 42):** Create gravitational singularities that pull ships, enemies, projectiles, and unclaimed bases into orbit and destroy anything that crosses the event horizon. Also used to coordinate PeerJS discovery.
 
-<br>
+### Spherical Planets (`nostrPlanet`-style)
+Three distinct worlds sit in the sector, each with procedural 3D noise terrain, ridged mountains, oceans, glowing Fresnel atmospheres, orbiting clouds, trees, rocks, crystals, and realistic inverse-square radial gravity:
+- **Orunia** (Meadow palette, `1.00g` gravity) — near the initial spawn sector.
+- **Veldor** (Rust palette, `1.15g` gravity, taller mountain ridges).
+- **Lumwen** (Glacier palette, `0.78g` low gravity).
+
+Fly through the atmosphere and approach the surface (`alt ≤ 11 u`) to land and step out on foot. Walk around the entire globe with great-circle movement, wade across lakes, jump under each planet's true gravity, and aim skyward with your blaster (`F` or left-click) to fight orbiting enemy ships.
+
+### Solid Physics & Combat
+- **Base, Enemy, Ship & Projectile Collisions:** Stations, asteroids, enemy ships, and the player ship all have solid collision physics (`physics.js`) so ships bounce and slide off hulls instead of passing through them.
+- **Enemy Separation:** Hostile ships separate physically from each other and from the player ship with impulse exchange.
+- **Shield Feedback:** Bolts and hard ship impacts spark against orbital defense rings without damaging a base from its own turrets.
+- **Asteroid Mining:** Shoot asteroids across 12 seeded rock fields to salvage alloy for turret upgrades.
+
+### Walkable Bases & Upgrades
+Fly near any base and press **`B`** to go inside. Inside your own base, spend salvaged alloy at the six window consoles to build and upgrade turrets up to level 3. Turret layouts are stored in your Nostr claim event (`Kind 30078`, tag `'nostr-space-base'`), so every pilot sees them. Alloy is stored locally in your browser.
+
+### Real-Time Multiplayer
+- **PeerJS Sync:** Player ship/astronaut movement and gunfire sync directly between peers.
+- **Dynamic Host Authority:** The host simulates enemies and streams snapshots to all pilots; if the host goes silent, each client seamlessly takes over its own sector.
+- **Nostr Discovery:** Your PeerJS hub ID is published to the NostrChat channel (`https://www.nostrchat.io/channel/6afddc25a8ed486b0c1e6e556077a9eef3e0d7236014b891495ae20d557a2346`).
+
+### The Rim & Tactical HUD
+- **Spacetime Rim:** The universe is a sphere (`WORLD_RADIUS = 520`). Near the edge, space stretches and slows you down so you never quite reach the boundary.
+- **3D Plane Radar:** Displays nearby bases, your home base, all 3 planets (color-coded), asteroids, black holes, remote pilots, and hostile ships (highlighting those locked onto you).
+- **Atmosphere & Ground Telemetry:** Shows planet name, gravity (`g`), atmosphere/gravity-well status, and altitude when approaching or walking on a world.
 
 ## Technologies
 
-*   **React:** Builds the decentralized application.
-*   **Groomet:** React framework for user interface development.
-*   **ThreeJS:** Renders the 3D world and player interactions.
-*   **Nostr:** Used for world generation, player login, peer discovery (PeerJS IDs), and the "Occupy Space" action.
-*   **PeerJS:** Powers real-time, peer-to-peer multiplayer for player movement and combat.
-*   **Alby:** Enables Nostr login and Bitcoin Lightning integration.
+- **React 19** + **Vite 7** + **Tailwind CSS 4**
+- **Three.js** + **Phaser 3** + **@enable3d/phaser-extension** (3D rendering & Ammo.js physics)
+- **Nostr (`nostr-tools`)** for identity, world events, base claims, and peer discovery
+- **PeerJS** for low-latency peer-to-peer multiplayer
+- **Alby / WebLN / LNC** for optional Nostr login, Lightning tips, and Taproot assets
 
-<br>
+## Controls
 
-## Testing Guide
+### In Space
+- **`W` / `Up`**: Forward main engine thrust (no reverse flight)
+- **`S` / `Down`**: Inertial retro-brakes (slows to a stop)
+- **`A` / `D`** (or Left/Right): Lateral RCS thrusters left / right
+- **`R`**: Vertical RCS thruster up (helpful for planetary liftoff)
+- **`Q` / `E`**: Roll (free 6-DOF orientation)
+- **`Shift`**: Boost
+- **`Mouse`**: Aim camera (click canvas to lock pointer)
+- **`Space` / `F` / Left-click**: Fire ship lasers
+- **`B`**: Enter nearby base, or land & walk on a planet when close to the surface (`alt ≤ 11 u`)
+- **`V`**: Inspect a nearby base
+- **`O`**: Claim the space ahead for your base (or move it there)
+- **`X`**: Call in a wave of enemy scouts
+- **`C`**: Connect to Nostr
+- **`T`**: Fetch Taproot assets (when connected)
+- **`K`**: Send a Lightning tip
+- **`I`**: Toggle help / instructions modal
 
-### Controls
+### Inside a Base
+- **`W` / `A` / `S` / `D`**: Walk
+- **`Shift`**: Run
+- **`Space`**: Jump
+- **`F`**: Build or upgrade a turret at a window console
+- **`B`**: Return to your ship
 
-*   **`C`**: Connect to Nostr
-*   **`W`**: Move Forward
-*   **`S`**: Reverse
-*   **`A`** / **`D`**: Strafe
-*   **`Shift`**: Boost
-*   **`X`**: Call in enemy scouts
-*   **`O`**: Claim the space ahead for your base, or move the base there (signs you in if needed)
-*   **Inside a base:** **`WASD`** walk, **`Space`** jump, **`F`** build or upgrade a turret
-*   **`Q`** / **`E`**: Roll. There is no up or down: the ship turns freely on every axis
-*   **`B`**: Enter or leave a base
-*   **`V`**: Inspect a nearby base
-*   **`Space`**, **`F`** or click: Shoot
-*   **`K`**: Send a donation to ⚡️purpletrout86@walletofsatoshi.com
-*   **`T`**: Fetch your Taproot Assets
-*   **`I`**: Show/Hide in-game instructions
-*   **Mouse**: Control camera direction
+### On a Planet Surface
+- **`W` / `A` / `S` / `D`**: Walk (great-circle around the globe)
+- **`Shift`**: Run
+- **`Space`**: Jump (under the planet's gravity)
+- **`F` / Left-click**: Fire blaster (aim up to hit orbiting ships)
+- **`B`**: Board your ship and lift off
+
+## Development & Tests
+
+```bash
+pnpm install
+pnpm dev
+pnpm build
+node --test "src/game/*.test.js"
+```

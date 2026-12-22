@@ -10,7 +10,6 @@ const CONTACT_STYLE = {
   base: { fill: '#a78bfa', r: 8 },
   home: { fill: '#86efac', r: 12 },
   rock: { fill: '#94806f', r: 4 },
-  antimatter: { fill: '#ff1e56', r: 8 },
 };
 
 /** Scope in the ship's own plane: the pilot in the middle, the nose pointing up. */

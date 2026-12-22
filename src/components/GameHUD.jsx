@@ -428,7 +428,10 @@ export const GameHUD = ({
           )}
           {flying && !hud.touch && (
             <div className={`hidden items-center gap-3 whitespace-nowrap px-3.5 py-1.5 text-xs text-slate-300 xl:flex ${PANEL}`}>
-              <span><Key>WASD</Key> Fly</span>
+              <span><Key>W</Key> Thrust</span>
+              <span><Key>S</Key> Brake</span>
+              <span><Key>A</Key> <Key>D</Key> Strafe</span>
+              <span><Key>R</Key> Up</span>
               <span><Key>Q</Key> <Key>E</Key> Roll</span>
               <span><Key>Shift</Key> Boost</span>
               <span><Key>Space</Key> Fire</span>

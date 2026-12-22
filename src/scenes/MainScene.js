@@ -156,7 +156,7 @@ export class MainScene extends Scene3D {
     this.seenKind1Ids = new Set();
     this.projectiles = [];
     this.particles = [];
-    this.hazards = []; // antimatter / blackholes
+    this.hazards = []; // blackholes
     this.spinningObjects = [];
     this.subscriptions = [];
     this.shipPivot = null;
@@ -825,6 +825,7 @@ export class MainScene extends Scene3D {
       o: this.input.keyboard.addKey('o'),
       x: this.input.keyboard.addKey('x'),
       q: this.input.keyboard.addKey('q'),
+      r: this.input.keyboard.addKey('r'),
       b: this.input.keyboard.addKey('b'),
       v: this.input.keyboard.addKey('v'),
       space: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE),
@@ -1072,11 +1073,6 @@ export class MainScene extends Scene3D {
         kinds: [40, 42],
         limit: 6,
       },
-      {
-        kinds: [NOSTR_CONSTANTS.KIND_REACTION],
-        since: nowSec - 30,
-        limit: 4,
-      },
     ];
 
     for (const filter of filters) {
@@ -1140,11 +1136,6 @@ export class MainScene extends Scene3D {
     }
 
     const bytesEvent = stringToBytes(data.id || data.pubkey || '00000000');
-
-    if (data.kind === NOSTR_CONSTANTS.KIND_REACTION) {
-      this.spawnAntimatter(bytesEvent);
-      return;
-    }
 
     if (data.kind === 40 || data.kind === 42) {
       this.spawnBlackHole(bytesEvent);
@@ -1627,33 +1618,6 @@ export class MainScene extends Scene3D {
         direction: { x: dir.x, y: dir.y, z: dir.z },
         origin: { x: origin.x, y: origin.y, z: origin.z },
       },
-    });
-  }
-
-  spawnAntimatter(bytesEvent) {
-    if (!this.player) return;
-    const angle = (bytesEvent[0] / 255) * Math.PI * 2;
-    const dist = 60 + (bytesEvent[1] / 255) * 40;
-    const origin = new THREE.Vector3(
-      this.player.position.x + Math.cos(angle) * dist,
-      this.player.position.y + ((bytesEvent[2] / 255) - 0.5) * 30,
-      this.player.position.z + Math.sin(angle) * dist
-    );
-
-    const mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(2.2, 16, 16),
-      new THREE.MeshBasicMaterial({ color: 0xff1e56, transparent: true, opacity: 0.88 })
-    );
-    mesh.position.copy(origin);
-    this.third.scene.add(mesh);
-
-    const dir = this.player.position.clone().sub(origin).normalize();
-    this.hazards.push({
-      type: 'antimatter',
-      mesh,
-      radius: 2.4,
-      velocity: dir.multiplyScalar(22),
-      expiresAt: performance.now() + GAME_CONSTANTS.ANTIMATTER_LIFETIME_MS,
     });
   }
 
@@ -2621,16 +2585,6 @@ export class MainScene extends Scene3D {
 
       if (h.type === 'blackhole') {
         blackHoles.push(h);
-        continue;
-      }
-
-      h.mesh.position.addScaledVector(h.velocity, dt);
-      const dist = h.mesh.position.distanceTo(this.player.position);
-      if (dist < h.radius + 1.1) {
-        this.damagePlayer(35, 'Antimatter');
-        this.spawnExplosion(h.mesh.position, 0xff1e56, 14);
-        this.third.scene.remove(h.mesh);
-        this.hazards.splice(i, 1);
       }
     }
 
@@ -2716,30 +2670,7 @@ export class MainScene extends Scene3D {
         }
       }
 
-      // 4) Pull antimatter orbs into orbit & destroy them on touching the black sphere
-      for (let k = this.hazards.length - 1; k >= 0; k -= 1) {
-        const orb = this.hazards[k];
-        if (orb.type !== 'antimatter') continue;
-        const toBh = this._tmpVecA.copy(bhPos).sub(orb.mesh.position);
-        const distSq = toBh.lengthSq();
-        const orbHitR = horizon + orb.radius;
-        if (distSq <= orbHitR * orbHitR) {
-          this.spawnExplosion(orb.mesh.position, 0xff1e56, 12);
-          this.third.scene.remove(orb.mesh);
-          this.hazards.splice(k, 1);
-        } else if (distSq < rangeSq && distSq > 0.01) {
-          const dist = Math.sqrt(distSq);
-          const falloff = Math.pow(1 - dist / range, 1.3);
-          toBh.divideScalar(dist);
-          const tangent = this._tmpVecB.crossVectors(toBh, this._tmpUp);
-          if (tangent.lengthSq() < 0.0001) tangent.set(1, 0, 0);
-          tangent.normalize();
-          orb.velocity.addScaledVector(toBh, pullStrength * 1.4 * falloff * dt);
-          orb.velocity.addScaledVector(tangent, orbitSwirl * 1.2 * falloff * dt);
-        }
-      }
-
-      // 5) Pull nearby bases into slow orbit & destroy them on touching the black sphere
+      // 4) Pull nearby bases into slow orbit & destroy them on touching the black sphere
       const baseHitR = horizon + 3.0;
       for (const pubkey of Object.keys(this.profiles)) {
         const base = this.profiles[pubkey];
@@ -3246,28 +3177,30 @@ export class MainScene extends Scene3D {
       // Keep physics box upright and non-spinning; shipPivot handles exact 3D orientation
       this.player.body.setAngularVelocity(0, 0, 0);
 
-      // 3D Flight movement
+      // Spacecraft flight: forward main engine, vertical/lateral RCS thrusters, no reverse thrust
       const right = this._tmpRight.copy(this.controls.right);
+      const shipUp = this._tmpVecA.copy(this.controls.up);
       const desired = this._tmpDesired.set(0, 0, 0);
       let strafeInput = 0;
+      const braking = held(this.keys.s, this.keys.down);
 
       if (held(this.keys.w, this.keys.up) || this.move) {
         desired.add(camDir);
       }
-      if (held(this.keys.s, this.keys.down)) {
-        desired.sub(camDir);
+      if (held(this.keys.r)) {
+        desired.addScaledVector(shipUp, 0.78);
       }
       if (held(this.keys.a, this.keys.left)) {
-        desired.sub(right);
+        desired.addScaledVector(right, -0.72);
         strafeInput -= 1;
       }
       if (held(this.keys.d, this.keys.right)) {
-        desired.add(right);
+        desired.addScaledVector(right, 0.72);
         strafeInput += 1;
       }
 
-      const boosting =
-        (held(this.keys.shift) || this.boostHeld) && desired.lengthSq() > 0 && this.boostEnergy > 1;
+      const thrusting = desired.lengthSq() > 0.01;
+      const boosting = (held(this.keys.shift) || this.boostHeld) && thrusting && this.boostEnergy > 1;
       this.isBoosting = boosting;
       if (boosting) {
         this.boostEnergy = Math.max(0, this.boostEnergy - dt * 36);
@@ -3283,13 +3216,17 @@ export class MainScene extends Scene3D {
       const ammoVel = this.player.body.ammo.getLinearVelocity();
       this._tmpVel.set(ammoVel.x(), ammoVel.y(), ammoVel.z());
 
-      if (desired.lengthSq() > 0.01) {
+      if (thrusting) {
         // Near the rim every direction feels longer, and outward endlessly so
         desired.normalize().multiplyScalar(targetSpeed * (1 - 0.45 * this.edge));
-        this._tmpVel.lerp(desired, Math.min(1, dt * 7));
+        // Smooth thruster acceleration so the ship carries momentum like a spacecraft
+        this._tmpVel.lerp(desired, Math.min(1, dt * (boosting ? 5.2 : 3.8)));
+      } else if (braking) {
+        // Retro-dampeners brake forward momentum down to zero without reversing
+        this._tmpVel.multiplyScalar(Math.pow(0.06, dt));
       } else {
-        // Gentle space damping so braking feels responsive
-        this._tmpVel.multiplyScalar(Math.pow(0.18, dt));
+        // Low-drag space inertia so the ship drifts naturally between burns
+        this._tmpVel.multiplyScalar(Math.pow(0.72, dt));
       }
 
       // Rocks are solid: take away the speed into them and ease the ship back out
@@ -3406,9 +3343,11 @@ export class MainScene extends Scene3D {
       const speedRatio = THREE.MathUtils.clamp(this.playerSpeedDisplay / baseSpeed, 0, 2.2);
       if (this.thrusterPlumes.length > 0) {
         const flicker = 0.9 + Math.random() * 0.25;
-        const plumeLength = (0.35 + speedRatio * 1.1) * (boosting ? 1.55 : 1.0) * flicker;
-        const plumeWidth = boosting ? 1.35 : 0.85 + speedRatio * 0.2;
-        const plumeColor = boosting ? 0x7df9ff : desired.lengthSq() > 0.01 ? 0x38f9d7 : 0x0ea5e9;
+        const plumeLength = braking
+          ? 0.16 * flicker
+          : (0.35 + speedRatio * 1.1) * (boosting ? 1.55 : 1.0) * flicker;
+        const plumeWidth = boosting ? 1.35 : braking ? 0.55 : 0.85 + speedRatio * 0.2;
+        const plumeColor = boosting ? 0x7df9ff : braking ? 0xfb7185 : thrusting ? 0x38f9d7 : 0x0ea5e9;
         for (let i = 0; i < this.thrusterPlumes.length; i += 1) {
           const p = this.thrusterPlumes[i];
           p.mesh.scale.set(plumeWidth, plumeWidth, plumeLength);
