@@ -132,11 +132,21 @@ function App() {
     mainSceneRef.current?.spawnTestWave?.(3);
   }, []);
 
+  const handleAction = useCallback((action) => {
+    mainSceneRef.current?.uiAction?.(action);
+  }, []);
+
   const handleLockPointer = useCallback(() => {
     mainSceneRef.current?.lockPointer?.();
   }, []);
 
   const sceneReady = Boolean(hudState?.ready);
+
+  // Menus take the controls. The first launch also undocks the ship.
+  useEffect(() => {
+    if (!sceneReady) return;
+    mainSceneRef.current?.setUiBlocked?.(showInstructions || Boolean(inspectedBase));
+  }, [sceneReady, showInstructions, inspectedBase]);
 
   return (
     <div
@@ -151,7 +161,7 @@ function App() {
             NostrSpace
           </h2>
           <p className="mt-2 text-sm text-slate-400">
-            {!phaserInitialized ? 'Initializing starship systems…' : 'Loading 3D universe & Nostr relays…'}
+            {!phaserInitialized ? 'Opening a channel to other pilots…' : 'Charting the universe from Nostr relays…'}
           </p>
         </div>
       )}
@@ -164,6 +174,7 @@ function App() {
           onSpawnWave={handleSpawnWave}
           onOpenHelp={handleOpenHelp}
           onLockPointer={handleLockPointer}
+          onAction={handleAction}
         />
       )}
 

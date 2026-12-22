@@ -13,12 +13,26 @@ export const GAME_CONSTANTS = {
     ENEMY_COLLISION_DAMAGE: 18,
     ENEMY_HP: 3,
     ENEMY_MAX_COUNT: 12,
-    ENEMY_SPEED: 16,
-    ENEMY_FIRE_RANGE: 120,
-    ENEMY_SPAWN_MIN_DIST: 45,
-    ENEMY_SPAWN_MAX_DIST: 85,
-    ENEMY_LIFETIME_MS: 60000,
+    ENEMY_SPEED: 15,
+    ENEMY_PATROL_SPEED: 10,
+    ENEMY_DETECT_RANGE: 90, // first pilot inside this range gets locked
+    ENEMY_LOSE_RANGE: 120, // a lock breaks after ENEMY_LOSE_MS beyond this range
+    ENEMY_LOSE_MS: 2500,
+    ENEMY_FIRE_RANGE: 80,
+    ENEMY_SPAWN_MIN_DIST: 105,
+    ENEMY_SPAWN_MAX_DIST: 165,
+    ENEMY_LIFETIME_MS: 180000,
+    ENEMY_SYNC_MS: 100,
+    PLAYER_SYNC_MS: 100,
+    PLAYER_STALE_MS: 5000,
+    HOST_SILENCE_MS: 4000, // clients run enemies themselves if the host goes quiet
+    RADAR_RANGE: 240,
+    WORLD_RADIUS: 520,
+    WORLD_EDGE_ZONE: 160, // space starts stretching this far from the rim
     ENEMY_FORCE: 0.08,
+    BASE_RADIUS: 6.4,
+    PLAYER_RADIUS: 1.4,
+    ENEMY_RADIUS: 3.1,
     BASE_DEFENSE_RANGE: 95,
     BASE_FIRE_COOLDOWN_MS: 1400,
     BASE_BULLET_SPEED: 92,
@@ -56,6 +70,7 @@ export const GAME_CONSTANTS = {
     KIND_ZAP: 42, // For Blackhole
     NOSTR_SPACE_TAG: 'nostr-space',
     NOSTR_SPACE_POSITION_TAG: 'nostr-space-position',
+    NOSTR_SPACE_BASE_TAG: 'nostr-space-base', // deck and modules, inside the claim event
     NOSTR_SPACE_MOVEMENT_TAG: 'nostr-space-movement', // If ephemeral events are re-enabled
     NOSTR_SPACE_SHOOT_TAG: 'nostr-space-shoot', // If ephemeral events are re-enabled
     NOSTR_ASSETS_PUBKEY: '6c0fde2a3b2e481e21bdf09b377e0c3e5391bf0353db06ab37c88945a8a77402', // Keep if LNC still checks this, otherwise remove

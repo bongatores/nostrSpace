@@ -29,7 +29,7 @@ export const InstructionsModal = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
-      <div className="relative w-full max-w-2xl overflow-hidden rounded-2xl border border-cyan-500/35 bg-slate-950/92 p-6 text-white shadow-[0_0_60px_rgba(34,211,238,0.18)] sm:p-8">
+      <div className="relative max-h-full w-full max-w-2xl overflow-y-auto rounded-2xl border border-cyan-500/35 bg-slate-950/92 p-5 text-white shadow-[0_0_60px_rgba(34,211,238,0.18)] sm:p-6">
         {/* Close button */}
         <button
           onClick={onClose}
@@ -40,9 +40,9 @@ export const InstructionsModal = ({
         </button>
 
         {/* Header */}
-        <div className="mb-6 text-center">
+        <div className="mb-4 text-center">
           <img
-            className="mx-auto mb-3 h-16 w-16 rounded-full border border-cyan-400/30 object-cover shadow-[0_0_24px_rgba(34,211,238,0.3)]"
+            className="mx-auto mb-2 h-12 w-12 rounded-full border border-cyan-400/30 object-cover shadow-[0_0_24px_rgba(34,211,238,0.3)]"
             src={logo}
             alt="NostrSpace logo"
           />
@@ -50,14 +50,13 @@ export const InstructionsModal = ({
             NostrSpace
           </h2>
           <p className="mx-auto mt-2 max-w-lg text-sm text-slate-300">
-            Intergalactic 3D combat powered by live Nostr events. Every{' '}
-            <span className="font-semibold text-rose-300">Kind 1 note</span>{' '}
-            spawns a hostile fighter that hunts you down and opens fire.
+            Every new <span className="font-semibold text-rose-300">Nostr note</span> becomes a
+            hostile fighter roaming this universe. The first pilot it finds becomes its prey.
           </p>
         </div>
 
         {/* Tabs */}
-        <div className="mb-5 flex gap-2 border-b border-white/10 pb-2">
+        <div className="mb-4 flex gap-2 border-b border-white/10 pb-2">
           <button
             onClick={() => setActiveTab('controls')}
             className={`cursor-pointer rounded-lg px-4 py-1.5 text-sm font-semibold transition ${
@@ -88,11 +87,27 @@ export const InstructionsModal = ({
             <KeyRow keys={['Mouse']} label="Aim Camera (or Drag)" />
             <KeyRow keys={['Shift']} label="Afterburner Boost" />
             <KeyRow keys={['Space', 'F']} label="Fire Lasers (or Click)" />
-            <KeyRow keys={['X']} label="Spawn Test Enemy Wave" />
-            <KeyRow keys={['C']} label="Connect Nostr Identity" />
-            <KeyRow keys={['O']} label="Occupy Base Position" />
-            <KeyRow keys={['E']} label="Inspect Nearby Base" />
-            <KeyRow keys={['I']} label="Toggle This Menu" />
+            <KeyRow keys={['X']} label="Call In Enemy Scouts" />
+            <KeyRow keys={['Q', 'E']} label="Roll Left / Right" />
+            <KeyRow keys={['O']} label="Claim Sector / Move Base" />
+            <KeyRow keys={['B']} label="Enter or Leave a Base" />
+            <KeyRow keys={['V']} label="Inspect Nearby Base" />
+            <ul className="mt-2 space-y-1.5 text-sm text-slate-300 sm:col-span-2">
+              <li>
+                <span className="font-semibold text-amber-300">Amber ring:</span> on patrol, it has
+                not seen you. <span className="font-semibold text-rose-300">Red ring:</span> locked
+                on you. <span className="font-semibold text-fuchsia-300">Pink ring:</span> chasing
+                someone else.
+              </li>
+              <li>
+                Boost away to shake a lock, or lure enemies past a base or black hole. Space
+                stretches near the rim.
+              </li>
+              <li>
+                Shoot asteroids and enemies for alloy. Walk inside your base and spend it on
+                turrets at the window consoles.
+              </li>
+            </ul>
           </div>
         ) : (
           <div className="space-y-3 text-sm text-slate-300">
@@ -100,7 +115,7 @@ export const InstructionsModal = ({
               <div className="rounded-xl border border-rose-500/25 bg-rose-950/25 p-3">
                 <div className="font-semibold text-rose-300">Kind 1 — Short Notes</div>
                 <p className="mt-1 text-xs text-slate-300">
-                  Spawns hostile interceptor ships near you that pursue, orbit, and shoot plasma bolts.
+                  Hostile ships that patrol the map, lock onto the first pilot they find, then flank and fire.
                 </p>
               </div>
               <div className="rounded-xl border border-violet-500/25 bg-violet-950/25 p-3">
@@ -130,7 +145,7 @@ export const InstructionsModal = ({
         )}
 
         {/* Action Buttons */}
-        <div className="mt-6 flex flex-col-reverse items-center justify-between gap-3 sm:flex-row">
+        <div className="mt-4 flex flex-col-reverse items-center justify-between gap-3 sm:flex-row">
           {!nostrConnected ? (
             <button
               onClick={onConnectNostr}
@@ -149,7 +164,7 @@ export const InstructionsModal = ({
             onClick={onClose}
             className="w-full cursor-pointer rounded-xl bg-gradient-to-r from-cyan-400 to-sky-500 px-7 py-2.5 text-sm font-bold text-slate-950 shadow-[0_0_24px_rgba(34,211,238,0.4)] transition hover:from-cyan-300 hover:to-sky-400 sm:w-auto"
           >
-            {ready ? 'Launch Into Space' : 'Enter Cockpit'}
+            Launch
           </button>
         </div>
       </div>

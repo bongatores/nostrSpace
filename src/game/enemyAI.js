@@ -1,0 +1,322 @@
+import { GAME_CONSTANTS as G } from './constants.js';
+import { WORLD_CENTER, clampToWorld, distanceFromCenter, limitOutwardVelocity } from './world.js';
+import { resolveSphereStatic } from './physics.js';
+
+/*
+ * Enemy behaviour. Pure logic with no rendering or networking, run only by the
+ * peer that has authority over enemies (the host, or a solo pilot).
+ *
+ *   patrol -> roams waypoints across the map, keeping clear of bases and black holes
+ *   chase  -> locked on the first pilot that came within sensor range
+ *   evade  -> badly damaged, breaks away for a moment, then comes back
+ *   search -> lost its pilot, checks the last known position before resuming patrol
+ *
+ * A locked enemy never swaps to another pilot who merely gets closer. It lets go
+ * only when its pilot dies, leaves, or stays out of range for a while.
+ */
+export const ENEMY_STATES = ['patrol', 'chase', 'evade', 'search'];
+
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+
+function randomUnit(random) {
+  const y = random() * 2 - 1;
+  const a = random() * Math.PI * 2;
+  const s = Math.sqrt(1 - y * y);
+  return { x: Math.cos(a) * s, y, z: Math.sin(a) * s };
+}
+
+function offsetFrom(origin, min, max, random) {
+  const d = randomUnit(random);
+  const r = min + random() * (max - min);
+  return { x: origin.x + d.x * r, y: origin.y + d.y * r * 0.6, z: origin.z + d.z * r };
+}
+
+function isSafeSpot(p, world) {
+  return (
+    distanceFromCenter(p) < G.WORLD_RADIUS * 0.8 &&
+    world.blackHoles.every((h) => dist(h.position, p) > h.range + 10) &&
+    world.bases.every((b) => dist(b.position, p) > G.BASE_DEFENSE_RANGE + 15)
+  );
+}
+
+function pickSafe(candidate, world, tries = 14) {
+  let p = null;
+  for (let i = 0; i < tries; i += 1) {
+    p = candidate();
+    if (isSafeSpot(p, world)) return p;
+  }
+  return clampToWorld(p, 0.8);
+}
+
+/** Spawn out of sensor range of every pilot, but near enough to one to matter. */
+export function pickSpawnPoint(world, near = null) {
+  const { random } = world;
+  const alive = world.players.filter((p) => p.alive);
+  const anchor =
+    near || alive[Math.floor(random() * alive.length)]?.position || WORLD_CENTER;
+  return pickSafe(() => {
+    let p;
+    for (let i = 0; i < 8; i += 1) {
+      p = offsetFrom(anchor, G.ENEMY_SPAWN_MIN_DIST, G.ENEMY_SPAWN_MAX_DIST, random);
+      const spot = p;
+      if (alive.every((pl) => dist(pl.position, spot) > G.ENEMY_DETECT_RANGE)) break;
+    }
+    return p;
+  }, world);
+}
+
+function pickWaypoint(enemy, world) {
+  const { random } = world;
+  const alive = world.players.filter((p) => p.alive);
+  return pickSafe(() => {
+    // Part of the traffic crosses the sectors pilots are in, the rest covers the map.
+    if (alive.length > 0 && random() < 0.4) {
+      const pilot = alive[Math.floor(random() * alive.length)];
+      return offsetFrom(pilot.position, 50, 170, random);
+    }
+    const d = randomUnit(random);
+    const r = G.WORLD_RADIUS * 0.8 * Math.cbrt(random());
+    return {
+      x: WORLD_CENTER.x + d.x * r,
+      y: WORLD_CENTER.y + d.y * r * 0.6,
+      z: WORLD_CENTER.z + d.z * r,
+    };
+  }, world);
+}
+
+export function createBrain(random = Math.random) {
+  const axis = randomUnit(random);
+  return {
+    state: 'patrol',
+    targetId: null,
+    waypoint: null,
+    waypointUntil: 0,
+    lastKnown: null,
+    lostSince: 0,
+    evadeUntil: 0,
+    hasEvaded: false,
+    searchUntil: 0,
+    attackRun: false,
+    phaseUntil: 0,
+    fireCooldown: 1,
+    orbitDist: 18 + random() * 14,
+    // Tilted orbit planes make a group surround a pilot instead of stacking up
+    orbitAxis: { x: axis.x * 0.7, y: 1, z: axis.z * 0.7 },
+    orbitDir: random() > 0.5 ? 1 : -1,
+    skill: 0.35 + random() * 0.55,
+  };
+}
+
+function lockOn(brain, pilot, now) {
+  brain.state = 'chase';
+  brain.targetId = pilot.id;
+  brain.lastKnown = { x: pilot.position.x, y: pilot.position.y, z: pilot.position.z };
+  brain.lostSince = 0;
+  brain.attackRun = false;
+  brain.phaseUntil = now + 3000;
+  brain.fireCooldown = Math.max(brain.fireCooldown, 1.1); // time to notice the warning
+}
+
+/** Being shot draws the attention of an enemy that has no target yet. */
+export function notifyHit(enemy, shooter, now) {
+  const { brain } = enemy;
+  if (brain.targetId === null && shooter?.alive) lockOn(brain, shooter, now);
+  if (enemy.hp <= 1 && !brain.hasEvaded && brain.targetId !== null) {
+    brain.hasEvaded = true;
+    brain.state = 'evade';
+    brain.evadeUntil = now + 2600;
+  }
+}
+
+function updateTarget(enemy, world, now) {
+  const { brain } = enemy;
+
+  if (brain.targetId !== null) {
+    const pilot = world.players.find((p) => p.id === brain.targetId);
+    let lost = !pilot || !pilot.alive;
+    if (!lost) {
+      if (dist(pilot.position, enemy.position) > G.ENEMY_LOSE_RANGE) {
+        if (!brain.lostSince) brain.lostSince = now;
+        lost = now - brain.lostSince > G.ENEMY_LOSE_MS;
+      } else {
+        brain.lostSince = 0;
+        Object.assign(brain.lastKnown, {
+          x: pilot.position.x,
+          y: pilot.position.y,
+          z: pilot.position.z,
+        });
+      }
+    }
+    if (!lost) return pilot;
+    brain.targetId = null;
+    brain.state = 'search';
+    brain.searchUntil = now + 7000;
+  }
+
+  // Free to engage: whoever is inside sensor range first gets the lock
+  let first = null;
+  let best = G.ENEMY_DETECT_RANGE;
+  for (const p of world.players) {
+    if (!p.alive) continue;
+    const d = dist(p.position, enemy.position);
+    if (d < best) {
+      best = d;
+      first = p;
+    }
+  }
+  if (first) lockOn(brain, first, now);
+  return first;
+}
+
+/**
+ * Advances one enemy. Mutates enemy.position, enemy.velocity and enemy.brain.
+ * Returns a normalised direction when the enemy fires this step, otherwise null.
+ */
+export function stepEnemy(enemy, world, dt, now) {
+  const { brain, position: pos, velocity: vel } = enemy;
+  const { random } = world;
+  const pilot = updateTarget(enemy, world, now);
+
+  let dx = 0;
+  let dy = 0;
+  let dz = 0;
+  let speed = G.ENEMY_PATROL_SPEED;
+  let pilotDist = Infinity;
+  const steerTo = (p, weight = 1) => {
+    const d = dist(p, pos) || 1;
+    dx += ((p.x - pos.x) / d) * weight;
+    dy += ((p.y - pos.y) / d) * weight;
+    dz += ((p.z - pos.z) / d) * weight;
+  };
+
+  if (pilot) {
+    pilotDist = dist(pilot.position, pos) || 0.001;
+    const tx = (pilot.position.x - pos.x) / pilotDist;
+    const ty = (pilot.position.y - pos.y) / pilotDist;
+    const tz = (pilot.position.z - pos.z) / pilotDist;
+
+    // Sideways direction: circles the pilot in this enemy's own tilted plane
+    const a = brain.orbitAxis;
+    let sx = ty * a.z - tz * a.y;
+    let sy = tz * a.x - tx * a.z;
+    let sz = tx * a.y - ty * a.x;
+    const sl = (Math.hypot(sx, sy, sz) || 1) * brain.orbitDir;
+    sx /= sl;
+    sy /= sl;
+    sz /= sl;
+
+    if (brain.state === 'evade' && now > brain.evadeUntil) brain.state = 'chase';
+
+    let toward;
+    let side;
+    speed = G.ENEMY_SPEED;
+    if (brain.state === 'evade') {
+      toward = -1;
+      side = Math.sin(now / 260) * 1.1; // jink while running
+      speed *= 1.25;
+    } else if (pilotDist > brain.orbitDist + 25) {
+      toward = 1;
+      side = 0.3;
+      speed *= 1.12;
+    } else {
+      if (now > brain.phaseUntil || (brain.attackRun && pilotDist < 11)) {
+        brain.attackRun = !brain.attackRun && pilotDist >= 11;
+        brain.phaseUntil = now + (brain.attackRun ? 2600 : 3500 + random() * 3500);
+        if (!brain.attackRun && random() < 0.5) brain.orbitDir *= -1;
+      }
+      if (brain.attackRun) {
+        toward = 1;
+        side = 0.25;
+        speed *= 1.2;
+      } else {
+        toward = Math.max(-1, Math.min(1, (pilotDist - brain.orbitDist) / 8));
+        side = 1;
+      }
+    }
+    dx = tx * toward + sx * side;
+    dy = ty * toward + sy * side;
+    dz = tz * toward + sz * side;
+  } else {
+    if (brain.state === 'search') {
+      if (now > brain.searchUntil || dist(brain.lastKnown, pos) < 12) {
+        brain.state = 'patrol';
+        brain.waypoint = null;
+      } else {
+        steerTo(brain.lastKnown);
+        speed = G.ENEMY_SPEED;
+      }
+    }
+    if (brain.state !== 'search') {
+      brain.state = 'patrol';
+      if (!brain.waypoint || now > brain.waypointUntil || dist(brain.waypoint, pos) < 14) {
+        brain.waypoint = pickWaypoint(enemy, world);
+        brain.waypointUntil = now + 45000;
+      }
+      steerTo(brain.waypoint);
+    }
+  }
+
+  const len = Math.hypot(dx, dy, dz) || 1;
+  dx /= len;
+  dy /= len;
+  dz /= len;
+
+  // --- Avoidance, blended on top of the goal ---
+  const avoid = (p, range, weight) => {
+    const d = dist(p, pos) || 0.001;
+    if (d >= range) return;
+    const w = weight * (1 - d / range);
+    dx += ((pos.x - p.x) / d) * w;
+    dy += ((pos.y - p.y) / d) * w;
+    dz += ((pos.z - p.z) / d) * w;
+  };
+  for (const other of world.enemies) {
+    if (other !== enemy) avoid(other.position, 13, 2);
+  }
+  // A pilot can still bait a chasing enemy closer to danger than it would roam by itself
+  for (const h of world.blackHoles) avoid(h.position, h.range * (pilot ? 0.95 : 1.3), 5);
+  for (const b of world.bases) {
+    // Always steer clear of the solid hull; patrols give the whole defence zone wide berth
+    avoid(b.position, pilot ? G.BASE_RADIUS + 10 : G.BASE_DEFENSE_RANGE + 20, pilot ? 5 : 3);
+  }
+  for (const k of world.rocks || []) avoid(k.position, k.radius + 12, 4);
+  const r = distanceFromCenter(pos);
+  if (r > G.WORLD_RADIUS * 0.85) steerTo(WORLD_CENTER, (r / G.WORLD_RADIUS - 0.85) * 12);
+
+  const dl = Math.hypot(dx, dy, dz) || 1;
+  const turn = Math.min(1, dt * (pilot ? 2.6 : 1.1));
+  vel.x += ((dx / dl) * speed - vel.x) * turn;
+  vel.y += ((dy / dl) * speed - vel.y) * turn;
+  vel.z += ((dz / dl) * speed - vel.z) * turn;
+  limitOutwardVelocity(vel, pos, speed);
+  pos.x += vel.x * dt;
+  pos.y += vel.y * dt;
+  pos.z += vel.z * dt;
+
+  // Hard physical collision with bases so enemies can never pass through stations
+  for (const b of world.bases) {
+    resolveSphereStatic(pos, vel, enemy.radius, b.position, G.BASE_RADIUS, 0.35);
+  }
+
+  // --- Weapons: lead the pilot's movement, with imperfect aim ---
+  brain.fireCooldown -= dt;
+  if (
+    !pilot ||
+    brain.state !== 'chase' ||
+    brain.fireCooldown > 0 ||
+    pilotDist > G.ENEMY_FIRE_RANGE
+  ) {
+    return null;
+  }
+  brain.fireCooldown = (brain.attackRun ? 1.1 : 2.1) + random() * 1.5;
+  const lead = (pilotDist / G.ENEMY_BULLET_SPEED) * brain.skill;
+  const spread = 0.07;
+  const ax =
+    (pilot.position.x + pilot.velocity.x * lead - pos.x) / pilotDist + (random() - 0.5) * spread;
+  const ay =
+    (pilot.position.y + pilot.velocity.y * lead - pos.y) / pilotDist + (random() - 0.5) * spread;
+  const az =
+    (pilot.position.z + pilot.velocity.z * lead - pos.z) / pilotDist + (random() - 0.5) * spread;
+  const al = Math.hypot(ax, ay, az) || 1;
+  return { x: ax / al, y: ay / al, z: az / al };
+}

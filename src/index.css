@@ -14,3 +14,13 @@ body,
 canvas {
   display: block;
 }
+
+/* enable3d gives every touch button an 80px box with a 64px letter; fit the label instead */
+span[style*="font-size: 64px"] {
+  inset: 0 !important;
+  width: auto !important;
+  height: auto !important;
+  display: grid;
+  place-items: center;
+  font: 700 16px/1 ui-sans-serif, system-ui, sans-serif !important;
+}

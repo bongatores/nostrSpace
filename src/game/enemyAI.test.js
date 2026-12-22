@@ -1,0 +1,123 @@
+// Run with: node --test "src/game/*.test.js"
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createBrain, notifyHit, pickSpawnPoint, stepEnemy } from './enemyAI.js';
+import { WORLD_CENTER as C, distanceFromCenter, edgeAmount, limitOutwardVelocity } from './world.js';
+import { GAME_CONSTANTS as G } from './constants.js';
+
+function rng(seed) {
+  let s = seed;
+  return () => {
+    s = (s * 1664525 + 1013904223) % 4294967296;
+    return s / 4294967296;
+  };
+}
+const at = (x, y = 0, z = 0) => ({ x: C.x + x, y: C.y + y, z: C.z + z });
+const pilot = (id, p) => ({ id, position: p, velocity: { x: 0, y: 0, z: 0 }, alive: true });
+const makeEnemy = (p, random) => ({
+  position: p, velocity: { x: 0, y: 0, z: 0 }, hp: 3, radius: 3.1, brain: createBrain(random),
+});
+const makeWorld = (seed, extra = {}) => ({
+  players: [], enemies: [], blackHoles: [], bases: [], random: rng(seed), ...extra,
+});
+function run(enemy, world, seconds, startMs = 0, each = () => {}) {
+  const dt = 1 / 60;
+  let now = startMs;
+  for (let i = 0; i < seconds * 60; i += 1) {
+    now += dt * 1000;
+    each(stepEnemy(enemy, world, dt, now), now);
+  }
+  return now;
+}
+
+test('the first pilot in range keeps the lock when a second one gets closer', () => {
+  const w = makeWorld(1);
+  const a = pilot('a', at(60));
+  const b = pilot('b', at(400));
+  w.players = [a, b];
+  const e = makeEnemy(at(0), w.random);
+  let now = run(e, w, 2);
+  assert.equal(e.brain.targetId, 'a');
+  b.position = { x: e.position.x + 8, y: e.position.y, z: e.position.z };
+  now = run(e, w, 3, now);
+  assert.equal(e.brain.targetId, 'a');
+  a.alive = false;
+  run(e, w, 0.1, now);
+  assert.equal(e.brain.targetId, 'b');
+});
+
+test('a pilot who gets away is searched for, then the enemy patrols again', () => {
+  const w = makeWorld(2);
+  const a = pilot('a', at(50));
+  w.players = [a];
+  const e = makeEnemy(at(0), w.random);
+  let now = run(e, w, 1);
+  a.position = at(-450);
+  now = run(e, w, 3, now);
+  assert.equal(e.brain.state, 'search');
+  a.alive = false;
+  run(e, w, 9, now);
+  assert.equal(e.brain.state, 'patrol');
+});
+
+test('patrols cover the map, never stall, and stay inside it', () => {
+  for (let seed = 1; seed <= 20; seed += 1) {
+    const w = makeWorld(seed, {
+      blackHoles: [{ position: at(-150, -100, -150), range: G.BLACKHOLE_GRAVITY_RANGE }],
+      bases: [{ position: at(-200, -120, -120) }, { position: at(200, 50, 100) }],
+    });
+    const e = makeEnemy(pickSpawnPoint(w), w.random);
+    const cells = new Set();
+    let last = { ...e.position };
+    let t = 0;
+    run(e, w, 180, 0, () => {
+      t += 1;
+      assert.ok(distanceFromCenter(e.position) < G.WORLD_RADIUS);
+      if (t % 600 === 0) {
+        const moved = Math.hypot(e.position.x - last.x, e.position.y - last.y, e.position.z - last.z);
+        assert.ok(moved > 15, `seed ${seed} moved only ${moved.toFixed(1)} in 10 s`);
+        last = { ...e.position };
+        cells.add(`${Math.round(e.position.x / 80)},${Math.round(e.position.z / 80)}`);
+      }
+    });
+    assert.ok(cells.size >= 6, `seed ${seed} visited ${cells.size} sectors`);
+  }
+});
+
+test('chasing enemies close in, keep their distance and fire', () => {
+  for (let seed = 1; seed <= 20; seed += 1) {
+    const w = makeWorld(seed);
+    w.players = [pilot('a', at(85))];
+    const e = makeEnemy(at(0), w.random);
+    let shots = 0;
+    run(e, w, 30, 0, (dir) => { if (dir) shots += 1; });
+    const d = Math.hypot(e.position.x - C.x - 85, e.position.y - C.y, e.position.z - C.z);
+    assert.ok(d < 60, `seed ${seed} ended ${d.toFixed(0)} away`);
+    assert.ok(shots >= 6, `seed ${seed} fired ${shots}`);
+  }
+});
+
+test('shooting a roaming enemy draws it; shooting a busy one does not', () => {
+  const random = rng(3);
+  const e = makeEnemy(at(0), random);
+  notifyHit(e, pilot('a', at(200)), 0);
+  assert.equal(e.brain.targetId, 'a');
+  notifyHit(e, pilot('b', at(20)), 0);
+  assert.equal(e.brain.targetId, 'a');
+});
+
+test('the rim is approached but never crossed, and turning back is free', () => {
+  const p = at(300);
+  let edge = 0;
+  for (let i = 0; i < 60 * 120; i += 1) {
+    const v = { x: 29, y: 0, z: 0 };
+    edge = limitOutwardVelocity(v, p, 29);
+    p.x += v.x / 60;
+  }
+  assert.ok(distanceFromCenter(p) < G.WORLD_RADIUS);
+  assert.ok(edge > 0.9);
+  const back = { x: -14, y: 0, z: 0 };
+  limitOutwardVelocity(back, p, 14);
+  assert.equal(back.x, -14);
+  assert.equal(edgeAmount(at(0)), 0);
+});
