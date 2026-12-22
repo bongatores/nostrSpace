@@ -35,7 +35,8 @@ function isSafeSpot(p, world) {
   return (
     distanceFromCenter(p) < G.WORLD_RADIUS * 0.8 &&
     world.blackHoles.every((h) => dist(h.position, p) > h.range + 10) &&
-    world.bases.every((b) => dist(b.position, p) > G.BASE_DEFENSE_RANGE + 15)
+    world.bases.every((b) => dist(b.position, p) > G.BASE_DEFENSE_RANGE + 15) &&
+    (world.planets || []).every((pl) => dist(pl.position, p) > pl.radius + 26)
   );
 }
 
@@ -280,6 +281,10 @@ export function stepEnemy(enemy, world, dt, now) {
     avoid(b.position, pilot ? G.BASE_RADIUS + 10 : G.BASE_DEFENSE_RANGE + 20, pilot ? 5 : 3);
   }
   for (const k of world.rocks || []) avoid(k.position, k.radius + 12, 4);
+  for (const pl of world.planets || []) {
+    // Keep ships clear of the terrain so they orbit above mountains and fire downward
+    avoid(pl.position, pl.radius + 32, 7);
+  }
   const r = distanceFromCenter(pos);
   if (r > G.WORLD_RADIUS * 0.85) steerTo(WORLD_CENTER, (r / G.WORLD_RADIUS - 0.85) * 12);
 
@@ -296,6 +301,28 @@ export function stepEnemy(enemy, world, dt, now) {
   // Hard physical collision with bases so enemies can never pass through stations
   for (const b of world.bases) {
     resolveSphereStatic(pos, vel, enemy.radius, b.position, G.BASE_RADIUS, 0.35);
+  }
+  // Keep enemies perched safely in orbit above every planet so they shoot down instead of crashing
+  for (const pl of world.planets || []) {
+    const orbitFloor = pl.radius + 22;
+    const dx = pos.x - pl.position.x;
+    const dy = pos.y - pl.position.y;
+    const dz = pos.z - pl.position.z;
+    const d = Math.hypot(dx, dy, dz) || 0.0001;
+    if (d < orbitFloor) {
+      const nx = dx / d;
+      const ny = dy / d;
+      const nz = dz / d;
+      pos.x = pl.position.x + nx * orbitFloor;
+      pos.y = pl.position.y + ny * orbitFloor;
+      pos.z = pl.position.z + nz * orbitFloor;
+      const vn = vel.x * nx + vel.y * ny + vel.z * nz;
+      if (vn < 0) {
+        vel.x -= nx * vn * 1.15;
+        vel.y -= ny * vn * 1.15;
+        vel.z -= nz * vn * 1.15;
+      }
+    }
   }
 
   // --- Weapons: lead the pilot's movement, with imperfect aim ---

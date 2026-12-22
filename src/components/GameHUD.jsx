@@ -19,6 +19,7 @@ const initialHud = {
   position: { x: 0, y: 0, z: 0 },
   nearestEnemyDist: null,
   nearestBase: null,
+  nearPlanet: null,
   hasBase: false,
   occupying: false,
   alloy: 0,
@@ -112,6 +113,7 @@ export const GameHUD = ({
 
   const active = !showInstructions && !hud.isRespawning;
   const flying = active && !hud.onFoot;
+  const aiming = active && (!hud.onFoot || hud.onFoot.kind === 'planet');
   const near = hud.nearestBase;
   const hpPct = (hud.hp / hud.maxHp) * 100;
   const hpColor = hpPct > 55 ? 'bg-emerald-400' : hpPct > 25 ? 'bg-amber-400' : 'bg-rose-500';
@@ -130,7 +132,7 @@ export const GameHUD = ({
       />
 
       {/* Reticle, with arrows toward attackers outside the view */}
-      {flying && (
+      {aiming && (
         <div className="fixed inset-0 flex items-center justify-center">
           <div className="relative h-8 w-8">
             <div className="absolute left-1/2 top-0 h-2 w-[2px] -translate-x-1/2 bg-cyan-300/80" />
@@ -166,6 +168,17 @@ export const GameHUD = ({
         {flying && hud.lockedBy > 0 && (
           <div className="rounded-lg border border-rose-400/60 bg-rose-950/80 px-3.5 py-1.5 text-sm font-semibold text-rose-100">
             {hud.lockedBy === 1 ? 'An enemy is locked on you' : `${hud.lockedBy} enemies are locked on you`}
+          </div>
+        )}
+        {flying && hud.nearPlanet && (
+          <div className="rounded-lg border border-teal-300/45 bg-slate-950/75 px-3.5 py-1.5 text-teal-100 backdrop-blur-md">
+            <div className="text-sm font-semibold">
+              {hud.nearPlanet.name} ·{' '}
+              <span className="font-mono text-teal-300">{hud.nearPlanet.gravityRatio.toFixed(2)}g</span>
+            </div>
+            <div className="text-xs text-slate-300">
+              {hud.nearPlanet.inAtmosphere ? 'In atmosphere' : 'Gravity well'} · Alt {hud.nearPlanet.altitude} u
+            </div>
           </div>
         )}
         {flying && hud.edge > 0.03 && (
@@ -322,7 +335,7 @@ export const GameHUD = ({
         </div>
       )}
 
-      {active && hud.onFoot && (
+      {active && hud.onFoot && hud.onFoot.kind !== 'planet' && (
         <div className={`fixed left-4 top-20 space-y-1 px-3.5 py-2.5 ${PANEL}`}>
           <div className="max-w-56 truncate text-sm font-semibold text-violet-100">
             {hud.onFoot.own ? 'Your base' : `${hud.onFoot.name}'s base`}
@@ -334,6 +347,16 @@ export const GameHUD = ({
         </div>
       )}
 
+      {active && hud.onFoot?.kind === 'planet' && (
+        <div className={`fixed left-4 top-20 space-y-1 px-3.5 py-2.5 ${PANEL}`}>
+          <div className="text-sm font-semibold text-teal-200">{hud.onFoot.name}</div>
+          <div className="text-xs text-slate-300">
+            Gravity <span className="font-mono text-teal-300">{hud.onFoot.gravityRatio.toFixed(2)}g</span>
+            {hud.onFoot.wet ? ' · wading' : ''}
+          </div>
+        </div>
+      )}
+
       {/* Bottom centre: the next useful thing to press */}
       {active && (
         <div
@@ -341,8 +364,27 @@ export const GameHUD = ({
             hud.touch ? 'bottom-4 portrait:bottom-64' : 'bottom-4'
           }`}
         >
-          {hud.onFoot && (
+          {hud.onFoot && hud.onFoot.kind !== 'planet' && (
             <BaseHUD foot={hud.onFoot} alloy={hud.alloy} touch={hud.touch} onAction={onAction} />
+          )}
+          {hud.onFoot?.kind === 'planet' && (
+            <div className="flex flex-col items-center gap-2">
+              <Action
+                keyName="B"
+                label="Board ship"
+                touch={hud.touch}
+                onClick={() => onAction('leave')}
+              />
+              {!hud.touch && (
+                <div className={`flex items-center gap-3 whitespace-nowrap px-3.5 py-1.5 text-xs text-slate-300 ${PANEL}`}>
+                  <span><Key>WASD</Key> Walk</span>
+                  <span><Key>Shift</Key> Run</span>
+                  <span><Key>Space</Key> Jump</span>
+                  <span><Key>F</Key> / Click Shoot</span>
+                  <span><Key>B</Key> Board ship</span>
+                </div>
+              )}
+            </div>
           )}
           {flying && (
             <div className="flex flex-wrap items-center justify-center gap-2">
@@ -352,6 +394,14 @@ export const GameHUD = ({
                   label={near.own ? 'Enter your base' : `Visit ${near.name.slice(0, 18)}'s base`}
                   touch={hud.touch}
                   onClick={() => onAction('board')}
+                />
+              )}
+              {!near && hud.nearPlanet?.canLand && (
+                <Action
+                  keyName="B"
+                  label={`Land on ${hud.nearPlanet.name}`}
+                  touch={hud.touch}
+                  onClick={() => onAction('boardPlanet')}
                 />
               )}
               {near && !near.own && (

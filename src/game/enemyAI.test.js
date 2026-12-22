@@ -121,3 +121,22 @@ test('the rim is approached but never crossed, and turning back is free', () => 
   assert.equal(back.x, -14);
   assert.equal(edgeAmount(at(0)), 0);
 });
+
+test('enemies chasing a grounded pilot stay above the planet orbit floor and shoot down', () => {
+  const planet = { position: at(0), radius: 36 };
+  const w = makeWorld(4, { planets: [planet] });
+  // Pilot stands right on the planet's north pole
+  w.players = [pilot('a', at(0, 36, 0))];
+  const e = makeEnemy(at(0, 72, 10), w.random);
+  let shots = 0;
+  run(e, w, 12, 0, (dir) => {
+    if (dir) shots += 1;
+    const d = Math.hypot(
+      e.position.x - planet.position.x,
+      e.position.y - planet.position.y,
+      e.position.z - planet.position.z
+    );
+    assert.ok(d >= planet.radius + 22 - 1e-5, `enemy dipped to ${d.toFixed(1)} above core`);
+  });
+  assert.ok(shots >= 1, 'enemy orbiting above planet should shoot down at the pilot');
+});

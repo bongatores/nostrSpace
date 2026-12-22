@@ -49,6 +49,17 @@ export const Radar = ({ contacts, rim, label, className }) => (
             </g>
           );
         }
+        if (c.type === 'planet') {
+          const k = Math.min(1, (RANGE - 20) / (Math.hypot(c.x, c.y) || 1));
+          const x = c.x * k;
+          const y = -c.y * k;
+          return (
+            <g key={c.id} transform={`translate(${x} ${y})`}>
+              <circle r="18" fill={c.color || '#5eead4'} fillOpacity="0.18" stroke={c.color || '#5eead4'} strokeWidth="2.5" />
+              <circle r="9" fill={c.color || '#5eead4'} />
+            </g>
+          );
+        }
         const style = CONTACT_STYLE[c.type];
         // Friends beyond the scope stay pinned to its edge
         const k = Math.min(1, (RANGE - 16) / (Math.hypot(c.x, c.y) || 1));

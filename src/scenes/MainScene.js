@@ -31,8 +31,18 @@ import { BaseView, TURRET_RING, buildAstronaut } from '../game/BaseView';
 import { BaseWalk } from '../game/BaseWalk';
 import { FlightRig } from '../game/FlightRig';
 import { HomeBase } from '../game/HomeBase';
+import { PlanetSystem } from '../game/PlanetView';
+import { PlanetWalk } from '../game/PlanetWalk';
 import { SpacetimeWarp } from '../game/SpacetimeWarp';
 import { hitSphere, resolveSpherePair, resolveSphereStatic } from '../game/physics';
+import {
+  PLANET_DEFS,
+  PLANET_LAND_ALTITUDE,
+  applyPlanetGravity,
+  gravityAt,
+  planetSurfaceRadius,
+  resolvePlanetCollision,
+} from '../game/planets';
 import {
   WORLD_CENTER,
   clampToWorld,
@@ -171,6 +181,7 @@ export class MainScene extends Scene3D {
     this.invulnUntil = 0;
     this.lastFireTime = 0;
     this.lastBaseBumpAt = 0;
+    this.lastPlanetBumpAt = 0;
     this.lastMoveSyncTime = 0;
     this.lastHudPush = 0;
     this.pointerLocked = false;
@@ -188,6 +199,8 @@ export class MainScene extends Scene3D {
     this.nearestEnemyDist = null;
     this.home = new HomeBase();
     this.walk = new BaseWalk(this.home);
+    this.planetWalk = new PlanetWalk();
+    this.nearPlanet = null;
     this.claimStamps = Object.create(null); // newest claim seen per pilot
     this.touchRoll = 0;
     this.publishLayoutAt = 0;
@@ -300,7 +313,12 @@ export class MainScene extends Scene3D {
       hasBase: Boolean(this.ownBase()?.userData.claimed),
       occupying: this.occupying,
       alloy: this.home.alloy,
-      onFoot: this.walk.active ? this.walk.hudState() : null,
+      onFoot: this.planetWalk.active
+        ? this.planetWalk.hudState()
+        : this.walk.active
+        ? this.walk.hudState()
+        : null,
+      nearPlanet: this.nearPlanet,
       pilotCount: this.remotePilots.size + 1,
       edge: this.edge,
       dilation: dilationFactor(this.edge),
@@ -348,6 +366,17 @@ export class MainScene extends Scene3D {
     for (const [pubkey, base] of Object.entries(this.profiles)) {
       const home = pubkey === this.nostrPubKey && base.userData.claimed;
       add(pubkey, home ? 'home' : 'base', base.position, home ? Infinity : range);
+    }
+    for (const def of PLANET_DEFS) {
+      d.set(def.position.x - p.x, def.position.y - p.y, def.position.z - p.z);
+      contacts.push({
+        id: `planet_${def.id}`,
+        type: 'planet',
+        color: def.palette.radar,
+        x: Math.round(d.dot(right)),
+        y: Math.round(d.dot(forward)),
+        dy: Math.round(d.dot(up)),
+      });
     }
     this.hazards.forEach((h, i) => add(`h${i}`, h.type, h.mesh.position));
     for (const pilot of this.remotePilots.values()) {
@@ -622,6 +651,7 @@ export class MainScene extends Scene3D {
     await this.loadSkybox();
     this.createStarfield();
     this.warp = new SpacetimeWarp(this.third);
+    this.planets = new PlanetSystem(this.third.scene);
     this.asteroids = new Asteroids(this.third.scene);
     this.subscribeNostrEvents();
 
@@ -1015,6 +1045,7 @@ export class MainScene extends Scene3D {
     this.damageFlashAt = Date.now();
 
     if (this.hp <= 0) {
+      if (this.planetWalk.active) this.planetWalk.leave(this.third.scene);
       this.triggerPlayerDeath(sourceLabel);
     }
     this.pushHudState(true);
@@ -1554,17 +1585,31 @@ export class MainScene extends Scene3D {
   }
 
   shoot() {
-    if (!this.player || !this.third?.camera || this.uiBlocked || this.isRespawning || this.walk.active) return;
+    if (
+      !this.player ||
+      !this.third?.camera ||
+      this.uiBlocked ||
+      this.isRespawning ||
+      this.walk.active
+    ) return;
     const now = performance.now();
     if (now - this.lastFireTime < GAME_CONSTANTS.PLAYER_FIRE_COOLDOWN_MS) return;
     this.lastFireTime = now;
 
-    const dir = new THREE.Vector3();
-    this.third.camera.getWorldDirection(dir);
-    dir.normalize();
-
-    // Spawn slightly in front of the player ship so it never obscures the camera
-    const origin = this.player.position.clone().addScaledVector(dir, 2.2);
+    let origin;
+    let dir;
+    if (this.planetWalk.active) {
+      const shot = this.planetWalk.getShootData(this.third.camera);
+      origin = shot.origin;
+      dir = shot.direction;
+      this.planetWalk.triggerRecoil();
+    } else {
+      dir = new THREE.Vector3();
+      this.third.camera.getWorldDirection(dir);
+      dir.normalize();
+      // Spawn slightly in front of the player ship so it never obscures the camera
+      origin = this.player.position.clone().addScaledVector(dir, 2.2);
+    }
 
     this.spawnProjectile({
       owner: 'player',
@@ -1928,11 +1973,12 @@ export class MainScene extends Scene3D {
 
   /** Everything the enemy brains may know about the world this frame. */
   aiWorld() {
+    const onPlanet = this.planetWalk.active;
     const players = [
       {
         id: this.netId,
-        position: this.player.position,
-        velocity: this.playerVelocity,
+        position: onPlanet ? this.planetWalk.worldPos : this.player.position,
+        velocity: onPlanet ? this.planetWalk.worldVel : this.playerVelocity,
         alive: !this.isRespawning && !this.docked && !this.walk.active,
       },
     ];
@@ -1951,6 +1997,7 @@ export class MainScene extends Scene3D {
         .filter((h) => h.type === 'blackhole')
         .map((h) => ({ position: h.mesh.position, range: h.gravityRange })),
       bases: Object.values(this.profiles),
+      planets: PLANET_DEFS,
       rocks: this.asteroids ? this.asteroids.rocks.filter((r) => r.hp > 0) : [],
       random: Math.random,
     };
@@ -2198,6 +2245,9 @@ export class MainScene extends Scene3D {
           this.removeEnemy(id);
           continue;
         }
+        for (const def of PLANET_DEFS) {
+          resolvePlanetCollision(mesh.position, enemy.velocity, enemy.radius, def, 0.35);
+        }
         for (const p of world.players) {
           if (!p.alive) continue;
           const isLocal = p.id === this.netId;
@@ -2418,8 +2468,28 @@ export class MainScene extends Scene3D {
 
       // Bolts crawl through stretched space just like ships do
       const stretch = edgeAmount(p.mesh.position);
+      for (const def of PLANET_DEFS) {
+        applyPlanetGravity(p.mesh.position, p.velocity, def, dt * 0.65);
+      }
       p.mesh.position.addScaledVector(p.velocity, dt * (1 - 0.8 * stretch));
       p.mesh.scale.z = 1 + stretch * 2.5;
+
+      // Bolts stop on planetary mountains and oceans
+      let hitPlanet = false;
+      for (const def of PLANET_DEFS) {
+        const dx = p.mesh.position.x - def.position.x;
+        const dy = p.mesh.position.y - def.position.y;
+        const dz = p.mesh.position.z - def.position.z;
+        const dist = Math.hypot(dx, dy, dz) || 1;
+        if (dist <= planetSurfaceRadius(def, { x: dx / dist, y: dy / dist, z: dz / dist })) {
+          hitPlanet = true;
+          this.spawnExplosion(p.mesh.position, def.palette.sand, 4);
+          this.third.scene.remove(p.mesh);
+          this.projectiles.splice(i, 1);
+          break;
+        }
+      }
+      if (hitPlanet) continue;
 
       const rock = this.asteroids?.at(p.mesh.position, 0.3);
       if (rock) {
@@ -2487,8 +2557,9 @@ export class MainScene extends Scene3D {
           this.projectiles.splice(i, 1);
         }
       } else if (this.player) {
-        // Enemy or remote peer bolt hitting player
-        if (p.mesh.position.distanceToSquared(this.player.position) <= 2.3 * 2.3) {
+        // Enemy or remote peer bolt hitting player (ship or astronaut on a planet)
+        const targetPos = this.planetWalk.active ? this.planetWalk.worldPos : this.player.position;
+        if (p.mesh.position.distanceToSquared(targetPos) <= 2.3 * 2.3) {
           this.damagePlayer(p.damage, p.owner === 'enemy' ? 'enemy laser' : 'player fire');
           this.spawnExplosion(p.mesh.position, 0xff3b5c, 6);
           this.third.scene.remove(p.mesh);
@@ -2575,7 +2646,7 @@ export class MainScene extends Scene3D {
       const rangeSq = range * range;
 
       // 1) Pull player into orbital swirl; touching the black sphere destroys player immediately
-      if (!this.isRespawning && !this.docked && !this.walk.active && this.player.body) {
+      if (!this.isRespawning && !this.docked && !this.walk.active && !this.planetWalk.active && this.player.body) {
         const toBh = this._tmpVecA.copy(bhPos).sub(this.player.position);
         const distSq = toBh.lengthSq();
         const playerHitR = horizon + 1.1;
@@ -2930,10 +3001,96 @@ export class MainScene extends Scene3D {
     this.updateWorld(dt, now);
   }
 
+  // --- On foot on a planet ---
+
+  landOnPlanet() {
+    if (!this.nearPlanet?.canLand || this.planetWalk.active || this.walk.active) return;
+    const def = PLANET_DEFS.find((p) => p.id === this.nearPlanet.id);
+    if (!def) return;
+    this.planetWalk.enter(def, this.player.position, hueOf(this.netId), this.third.scene);
+    // Keep the ship visibly parked right where the pilot stepped out!
+    this.player.body.setVelocity(0, 0, 0);
+    this.playerVelocity.set(0, 0, 0);
+    this.isBoosting = false;
+    this.playerSpeedDisplay = 0;
+    this.takeMouse();
+    this.emitToast(`Landed on ${def.name} · ${def.gravityRatio.toFixed(2)}g gravity`, 'success');
+    this.pushHudState(true);
+  }
+
+  leavePlanet() {
+    if (!this.planetWalk.active) return;
+    const up = this.planetWalk.up.clone();
+    const def = this.planetWalk.planet;
+    this.planetWalk.leave(this.third.scene);
+    // Lift the ship cleanly slightly above the surface for smooth takeoff
+    const surfR = planetSurfaceRadius(def, up) + 3.2;
+    const launchPos = {
+      x: def.position.x + up.x * surfR,
+      y: def.position.y + up.y * surfR,
+      z: def.position.z + up.z * surfR,
+    };
+    this.syncPlayerBody(launchPos, { x: up.x * 4, y: up.y * 4, z: up.z * 4 });
+    this.takeMouse();
+    this.invulnUntil = Date.now() + GAME_CONSTANTS.PLAYER_RESPAWN_INVULN_MS;
+    this.pushHudState(true);
+  }
+
+  updateOnPlanet(dt, now, held, pressed) {
+    const { planetWalk, keys } = this;
+    const axis = (plus, minus) => (plus ? 1 : 0) - (minus ? 1 : 0);
+    let x = axis(held(keys.d, keys.right), held(keys.a, keys.left));
+    let z = axis(held(keys.w, keys.up), held(keys.s, keys.down));
+    if (isTouchDevice) {
+      if (!this.uiBlocked) {
+        planetWalk.look(this.moveRight * 3, 0);
+        z = THREE.MathUtils.clamp(this.moveTop / 2, -1, 1) || (this.move ? 1 : 0);
+        x = 0;
+      }
+    } else {
+      planetWalk.look(this.moveRight, -this.moveTop);
+      this.moveRight = 0;
+      this.moveTop = 0;
+    }
+
+    if (pressed(keys.b)) {
+      this.leavePlanet();
+      return;
+    }
+
+    if (held(keys.f)) {
+      this.shoot();
+    }
+
+    planetWalk.update(dt, {
+      x,
+      z,
+      run: held(keys.shift) || this.boostHeld,
+      jump: held(keys.space),
+    });
+    planetWalk.updateCamera(this.third.camera);
+
+    this.player.body.setVelocity(0, 0, 0);
+    this.player.body.setAngularVelocity(0, 0, 0);
+    const cam = this.third.camera;
+    if (Math.abs(cam.fov - 62) > 0.05) {
+      cam.fov = THREE.MathUtils.lerp(cam.fov, 62, Math.min(1, dt * 6));
+      cam.updateProjectionMatrix();
+    }
+    this.boostEnergy = Math.min(100, this.boostEnergy + dt * 22);
+    this.skybox?.position.copy(cam.position);
+    this.updateWorld(dt, now);
+  }
+
   /** Buttons in the HUD. */
   uiAction(action) {
     if (this.uiBlocked || this.isRespawning) return;
+    if (this.planetWalk.active) {
+      if (action === 'leave') this.leavePlanet();
+      return;
+    }
     if (this.walk.active) this.footAction(action);
+    else if (action === 'boardPlanet') this.landOnPlanet();
     else if (action === 'board') this.boardBase();
     else if (action === 'inspect') this.inspectNearestBase();
     else if (action === 'claim') this.occupy();
@@ -3064,6 +3221,10 @@ export class MainScene extends Scene3D {
         this.updateOnFoot(dt, now, held, pressed);
         return;
       }
+      if (this.planetWalk.active) {
+        this.updateOnPlanet(dt, now, held, pressed);
+        return;
+      }
 
       const turnInput = this.moveRight;
       const rollInput =
@@ -3174,8 +3335,45 @@ export class MainScene extends Scene3D {
         }
       }
 
+      // Realistic spherical gravity & mountain/ocean collisions for all 3 planets
+      let closestPlanet = null;
+      let hitAnyPlanet = false;
+      for (const def of PLANET_DEFS) {
+        const gInfo = applyPlanetGravity(this.player.position, this._tmpVel, def, dt);
+        if (gInfo.inGravity && (!closestPlanet || gInfo.altitude < closestPlanet.altitude)) {
+          closestPlanet = {
+            id: def.id,
+            name: def.name,
+            altitude: Math.max(0, Math.round(gInfo.altitude)),
+            inAtmosphere: gInfo.inAtmosphere,
+            gravityRatio: def.gravityRatio,
+            canLand: gInfo.altitude <= PLANET_LAND_ALTITUDE,
+            color: def.palette.radar,
+          };
+        }
+        const pHit = resolvePlanetCollision(
+          this.player.position,
+          this._tmpVel,
+          GAME_CONSTANTS.PLAYER_RADIUS,
+          def,
+          0.22
+        );
+        if (pHit) {
+          hitAnyPlanet = true;
+          if (pHit.impactSpeed > 6 && now - this.lastPlanetBumpAt > 260) {
+            this.lastPlanetBumpAt = now;
+            this.spawnExplosion(
+              this._tmpVecA.set(pHit.contact.x, pHit.contact.y, pHit.contact.z),
+              pHit.wet ? def.palette.water : def.palette.sand,
+              6
+            );
+          }
+        }
+      }
+      this.nearPlanet = closestPlanet;
+
       this.edge = limitOutwardVelocity(this._tmpVel, this.player.position, targetSpeed);
-      if (hitAnyBase) {
+      if (hitAnyBase || hitAnyPlanet) {
         this.syncPlayerBody(this.player.position, this._tmpVel);
       } else {
         this.player.body.setVelocity(this._tmpVel.x, this._tmpVel.y, this._tmpVel.z);
@@ -3291,7 +3489,8 @@ export class MainScene extends Scene3D {
         this.inspectNearestBase();
       }
       if (pressed(this.keys.b)) {
-        this.boardBase();
+        if (this.nearestBase) this.boardBase();
+        else if (this.nearPlanet?.canLand) this.landOnPlanet();
       }
 
       // Taproot assets
@@ -3326,6 +3525,7 @@ export class MainScene extends Scene3D {
       this.publishLayoutAt = 0;
       this.publishBase();
     }
+    this.planets?.update(dt, this.player?.position);
     this.asteroids?.update(
       now,
       this.player.position,
