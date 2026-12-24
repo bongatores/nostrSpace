@@ -46,6 +46,7 @@ export const GAME_CONSTANTS = {
     INITIAL_SPAWN_Z: 400,
     SKYBOX_RADIUS: 1000,
     MAX_PROFILES: 60,
+    MAX_LOBBY_PLAYERS: 20,
     PEER_MSG_MOVEMENT: "movement",
     PEER_MSG_SHOOT: "shoot",
     PEER_MSG_NEW_CONNECTION: "newConnection",
@@ -68,6 +69,7 @@ export const GAME_CONSTANTS = {
     KIND_LONG_FORM: 30023,
     KIND_CUSTOM_APP_DATA: 30078,
     NOSTR_SPACE_TAG: 'nostr-space',
+    NOSTR_SPACE_LOBBY_TAG: 'nostr-space-lobby',
     NOSTR_SPACE_POSITION_TAG: 'nostr-space-position',
     NOSTR_SPACE_BASE_TAG: 'nostr-space-base', // deck and modules, inside the claim event
     NOSTR_SPACE_PLANET_BASE_D: 'NostrSpacePlanetBase',

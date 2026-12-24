@@ -362,6 +362,7 @@ function buildPlanetDefs() {
         systemId: sys.id,
         sunPosition: { ...sys.position },
         orbitRadius,
+        initialOrbitAngle: orbitAngle,
         orbitAngle,
         orbitY,
         orbitSpeed,
@@ -455,17 +456,33 @@ export function planetLocalToWorldDir(def, dir) {
   };
 }
 
+let planetOrbitTime = 0;
+
+/** Returns the current deterministic galaxy orbital clock in seconds. */
+export function getPlanetOrbitTime() {
+  return planetOrbitTime;
+}
+
+/**
+ * Synchronizes every planet's orbital position and axial spin deterministically
+ * from a single elapsed world time in seconds.
+ */
+export function syncPlanetOrbitsToTime(elapsedSec) {
+  planetOrbitTime = Math.max(0, Number(elapsedSec) || 0);
+  for (const def of PLANET_DEFS) {
+    def.orbitAngle = def.initialOrbitAngle + def.orbitSpeed * planetOrbitTime;
+    def.position.x = def.sunPosition.x + Math.cos(def.orbitAngle) * def.orbitRadius;
+    def.position.y = def.sunPosition.y + def.orbitY;
+    def.position.z = def.sunPosition.z + Math.sin(def.orbitAngle) * def.orbitRadius;
+    def.spinAngle = def.spinSpeed * planetOrbitTime;
+  }
+}
+
 /**
  * Advances every planet's orbital position around its parent star and its axial spin.
  */
 export function updatePlanetOrbits(dt) {
-  for (const def of PLANET_DEFS) {
-    def.orbitAngle += def.orbitSpeed * dt;
-    def.position.x = def.sunPosition.x + Math.cos(def.orbitAngle) * def.orbitRadius;
-    def.position.y = def.sunPosition.y + def.orbitY;
-    def.position.z = def.sunPosition.z + Math.sin(def.orbitAngle) * def.orbitRadius;
-    def.spinAngle += def.spinSpeed * dt;
-  }
+  syncPlanetOrbitsToTime(planetOrbitTime + dt);
 }
 
 /**

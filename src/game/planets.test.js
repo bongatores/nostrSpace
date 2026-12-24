@@ -6,6 +6,7 @@ import {
   PLANET_DEFS,
   PLANET_PALETTES,
   applyPlanetGravity,
+  getPlanetOrbitTime,
   glideOnSphere,
   gravityAt,
   planetGround,
@@ -13,6 +14,7 @@ import {
   planetLocalToWorldDir,
   planetSurfaceRadius,
   resolvePlanetCollision,
+  syncPlanetOrbitsToTime,
   tangentOnSphere,
   anyTangent,
   rng,
@@ -226,6 +228,7 @@ test('updatePlanetOrbits preserves orbitRadius around sunPosition and advances u
       def.position.y = orig.y;
       def.position.z = orig.z;
     }
+    syncPlanetOrbitsToTime(0);
   }
 });
 
@@ -258,5 +261,71 @@ test('gravityAt and resolvePlanetCollision sample terrain in the rotating planet
     assert.ok(Math.abs(d - (expectedR + 0.38)) < 1e-6);
   } finally {
     def.spinAngle = origSpin;
+  }
+});
+
+test('syncPlanetOrbitsToTime deterministically computes identical planet positions and spinAngles regardless of step size', () => {
+  try {
+    syncPlanetOrbitsToTime(0);
+    assert.equal(getPlanetOrbitTime(), 0);
+
+    // Direct jump to t = 123.45
+    syncPlanetOrbitsToTime(123.45);
+    assert.equal(getPlanetOrbitTime(), 123.45);
+    const directSnapshot = PLANET_DEFS.map((def) => ({
+      orbitAngle: def.orbitAngle,
+      spinAngle: def.spinAngle,
+      x: def.position.x,
+      y: def.position.y,
+      z: def.position.z,
+    }));
+
+    // Step in coarse increments (3 * 41.15 = 123.45)
+    syncPlanetOrbitsToTime(0);
+    for (let i = 0; i < 3; i += 1) {
+      updatePlanetOrbits(41.15);
+    }
+    assert.ok(Math.abs(getPlanetOrbitTime() - 123.45) < 1e-12);
+    for (let i = 0; i < PLANET_DEFS.length; i += 1) {
+      const def = PLANET_DEFS[i];
+      const expected = directSnapshot[i];
+      assert.ok(Math.abs(def.orbitAngle - expected.orbitAngle) < 1e-12);
+      assert.ok(Math.abs(def.spinAngle - expected.spinAngle) < 1e-12);
+      assert.ok(Math.abs(def.position.x - expected.x) < 1e-10);
+      assert.ok(Math.abs(def.position.y - expected.y) < 1e-10);
+      assert.ok(Math.abs(def.position.z - expected.z) < 1e-10);
+    }
+
+    // Step in fine increments (12345 * 0.01 = 123.45)
+    syncPlanetOrbitsToTime(0);
+    for (let i = 0; i < 12345; i += 1) {
+      updatePlanetOrbits(0.01);
+    }
+    assert.ok(Math.abs(getPlanetOrbitTime() - 123.45) < 1e-10);
+    for (let i = 0; i < PLANET_DEFS.length; i += 1) {
+      const def = PLANET_DEFS[i];
+      const expected = directSnapshot[i];
+      assert.ok(Math.abs(def.orbitAngle - expected.orbitAngle) < 1e-10);
+      assert.ok(Math.abs(def.spinAngle - expected.spinAngle) < 1e-10);
+      assert.ok(Math.abs(def.position.x - expected.x) < 1e-8);
+      assert.ok(Math.abs(def.position.y - expected.y) < 1e-8);
+      assert.ok(Math.abs(def.position.z - expected.z) < 1e-8);
+    }
+
+    // Jumping directly from a completely different time still yields the exact same state
+    syncPlanetOrbitsToTime(9876.5);
+    syncPlanetOrbitsToTime(123.45);
+    assert.equal(getPlanetOrbitTime(), 123.45);
+    for (let i = 0; i < PLANET_DEFS.length; i += 1) {
+      const def = PLANET_DEFS[i];
+      const expected = directSnapshot[i];
+      assert.equal(def.orbitAngle, expected.orbitAngle);
+      assert.equal(def.spinAngle, expected.spinAngle);
+      assert.equal(def.position.x, expected.x);
+      assert.equal(def.position.y, expected.y);
+      assert.equal(def.position.z, expected.z);
+    }
+  } finally {
+    syncPlanetOrbitsToTime(0);
   }
 });
