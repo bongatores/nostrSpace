@@ -44,6 +44,7 @@ import {
   gravityAt,
   planetSurfaceRadius,
   resolvePlanetCollision,
+  worldDirToPlanetLocal,
 } from '../game/planets';
 import {
   WORLD_CENTER,
@@ -251,7 +252,7 @@ export class MainScene extends Scene3D {
     this._baseBoltGeo.rotateX(Math.PI / 2);
     this._baseBoltMat = new THREE.MeshBasicMaterial({ color: 0xc084fc });
 
-    this._enemyRingGeo = new THREE.RingGeometry(0.68, 0.80, 24);
+    this._enemyRingGeo = new THREE.RingGeometry(1.28, 1.5, 24);
     this._aimHelper = new THREE.Object3D();
     this._particleGeo = new THREE.SphereGeometry(0.14, 5, 5);
   }
@@ -2052,7 +2053,7 @@ export class MainScene extends Scene3D {
   createEnemy({ id, author, note, position, hp }) {
     const ship = new THREE.Group();
     const model = this.shipEnemyObj.scene.clone();
-    model.scale.set(0.11, 0.11, 0.11);
+    model.scale.set(0.22, 0.22, 0.22);
     ship.add(model);
 
     // Beacon ring: its colour tells pilots what the ship is up to
@@ -2066,8 +2067,8 @@ export class MainScene extends Scene3D {
     ship.add(beaconRing);
 
     const labelSprite = new FLAT.TextSprite(new FLAT.TextTexture(author, { color: '#ff8fa3' }));
-    labelSprite.setScale(0.0012);
-    labelSprite.position.y = 0.9;
+    labelSprite.setScale(0.002);
+    labelSprite.position.y = 1.6;
     ship.add(labelSprite);
 
     ship.position.set(position.x, position.y, position.z);
@@ -2086,7 +2087,7 @@ export class MainScene extends Scene3D {
       beaconRing,
       ringMat,
       hp,
-      radius: 3.1,
+      radius: GAME_CONSTANTS.ENEMY_RADIUS,
       hitFlashUntil: 0,
       ramReadyAt: 0,
       expiresAt: performance.now() + GAME_CONSTANTS.ENEMY_LIFETIME_MS,
@@ -2518,7 +2519,8 @@ export class MainScene extends Scene3D {
         const dy = p.mesh.position.y - def.position.y;
         const dz = p.mesh.position.z - def.position.z;
         const dist = Math.hypot(dx, dy, dz) || 1;
-        if (dist <= planetSurfaceRadius(def, { x: dx / dist, y: dy / dist, z: dz / dist })) {
+        const localDir = worldDirToPlanetLocal(def, { x: dx / dist, y: dy / dist, z: dz / dist });
+        if (dist <= planetSurfaceRadius(def, localDir)) {
           hitPlanet = true;
           this.spawnExplosion(p.mesh.position, def.palette.sand, 4);
           this.third.scene.remove(p.mesh);

@@ -138,8 +138,8 @@ export class PlanetWalk {
     camera.getWorldDirection(direction).normalize();
     const origin = this.worldPos
       .clone()
-      .addScaledVector(this._worldUp, 0.65)
-      .addScaledVector(direction, 0.6);
+      .addScaledVector(this._worldUp, 0.92)
+      .addScaledVector(direction, 0.55);
     return { origin, direction };
   }
 

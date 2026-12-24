@@ -168,22 +168,11 @@ function computeLocalSunDir(def, fallbackDir, out) {
   return out.copy(fallbackDir).normalize();
 }
 
-/** Builds a single nostrPlanet-style world with mountains, ocean, atmosphere, rings, and lazy surface details. */
-export function buildPlanetObject(def, sunDir) {
+function buildTerrainGeo(def, detail) {
   const pal = def.palette;
   const R = def.radius;
   const hScale = def.radius / 26;
-  const propScale = def.radius / 32;
-  const group = new THREE.Group();
-  group.position.set(def.position.x, def.position.y, def.position.z);
-
-  // Rotating surface container: terrain, ocean, and lazy surface props spin around the planet axis
-  const spinGroup = new THREE.Group();
-  spinGroup.rotation.y = def.spinAngle || 0;
-  group.add(spinGroup);
-
-  // 1) Fast, crisp low-poly spherical terrain mesh with scaled vertex-color elevation bands
-  const geo = new THREE.IcosahedronGeometry(1, 8);
+  const geo = new THREE.IcosahedronGeometry(1, detail);
   const posAttr = geo.attributes.position;
   const colors = new Float32Array(posAttr.count * 3);
   const q = new THREE.Vector3();
@@ -231,15 +220,33 @@ export function buildPlanetObject(def, sunDir) {
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
+  return geo;
+}
 
+/** Builds a single nostrPlanet-style world with mountains, ocean, atmosphere, rings, and lazy surface details. */
+export function buildPlanetObject(def, sunDir) {
+  const pal = def.palette;
+  const R = def.radius;
+  const hScale = def.radius / 26;
+  const propScale = def.radius / 32;
+  const group = new THREE.Group();
+  group.position.set(def.position.x, def.position.y, def.position.z);
+
+  // Rotating surface container: terrain, ocean, and lazy surface props spin around the planet axis
+  const spinGroup = new THREE.Group();
+  spinGroup.rotation.y = def.spinAngle || 0;
+  group.add(spinGroup);
+
+  // 1) Fast low-poly terrain mesh for orbital view; lazily swapped to hi-res (detail 32) on approach
   const groundMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.9,
     metalness: 0.05,
     flatShading: true,
   });
-  const ground = new THREE.Mesh(geo, groundMat);
+  const ground = new THREE.Mesh(buildTerrainGeo(def, 8), groundMat);
   spinGroup.add(ground);
+  let hiResGround = null;
 
   // 2) Ocean sphere (shared unit geometry scaled per planet; magma glow on volcanic worlds)
   const isVolcanic =
@@ -440,6 +447,18 @@ export function buildPlanetObject(def, sunDir) {
       computeLocalSunDir(def, sunDir, _sunTmp);
       atmoMat.uniforms.uSun.value.copy(_sunTmp);
       innerAtmoMat.uniforms.uSun.value.copy(_sunTmp);
+
+      // Lazily swap in high-resolution terrain (detail 32) on approach so walking matches mountains exactly
+      const wantHiRes = playerDist < def.atmoRadius * 1.65;
+      if (wantHiRes && !hiResGround) {
+        hiResGround = new THREE.Mesh(buildTerrainGeo(def, 32), groundMat);
+        spinGroup.add(hiResGround);
+      }
+      if (hiResGround) {
+        const useHi = wantHiRes || (hiResGround.visible && playerDist < def.atmoRadius * 1.85);
+        hiResGround.visible = useHi;
+        ground.visible = !useHi;
+      }
 
       const inDetailRange = playerDist < DETAIL_RANGE;
       if (inDetailRange && !detailGroup) {
