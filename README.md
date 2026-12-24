@@ -10,21 +10,27 @@ NostrSpace transforms decentralized Nostr activity into a playable 3D sector pow
 - **Profiles (Kind 0):** Each Nostr profile (`npub`) creates an orbital base station in 3D space with automatic turret defenses.
 - **Short Text Notes (Kind 1):** Spawn hostile interceptor ships that patrol the sector, lock onto the first pilot in sensor range, flank, evade, and search if you escape. Above planets, enemies hold safe orbit (`radius + 22`) and fire downward at grounded pilots.
 - **Claimed Bases (Kind 30078):** Claim space ahead of your ship to place or move your own base (`nostr-space-position`) and publish your turret bay upgrades (`nostr-space-base`).
-- **Black Holes (Kind 40 / 42):** Create gravitational singularities that pull ships, enemies, projectiles, and unclaimed bases into orbit and destroy anything that crosses the event horizon. Also used to coordinate PeerJS discovery.
+- **Peer Discovery (Kind 42):** Coordinates PeerJS multiplayer hub discovery via the NostrChat channel (`nostr-space`).
+
+### 3-Arm Spiral Galaxy, Singularities & Distant Galaxies
+- **Living Spiral Galaxy:** A deterministic 3-arm grand spiral galaxy (`WORLD_RADIUS = 1100`) with 9,000 swirling stars, volumetric nebula clouds, and 14 spectral star systems (`O`, `B`, `G`, `K`, `M`, `P`) with glowing coronas, orbital rings, intense stellar heat zones that damage your hull up close, and fatal star collisions.
+- **Galactic Core & Rogue Black Holes:** Permanent cosmic singularities anchor the galaxy — the supermassive **Cypher Core** at the galactic center and three rogue black holes (**Erebus Singularity**, **Vesper Rift**, and **Relay Maw**) in the spiral gaps. Each features a swirling relativistic accretion disk (radiating intense accretion heat that damages nearby hulls), billboarded gravitational lensing with an Einstein photon ring, Keplerian captured stellar streams, and gravity wells that pull ships, enemies, projectiles, and unclaimed bases into orbit and destroy anything crossing the event horizon.
+- **Distant Galaxies Background:** A procedural deep-space sky dome with multi-scale twinkling stars, a cosmic dust band, and 24 tilted distant extragalactic objects (logarithmic spirals, barred spirals, edge-on disk galaxies with dark dust lanes, and golden ellipticals) hanging across the horizon.
 
 ### Spherical Planets (`nostrPlanet`-style)
-Three distinct worlds sit in the sector, each with procedural 3D noise terrain, ridged mountains, oceans, glowing Fresnel atmospheres, orbiting clouds, trees, rocks, crystals, and realistic inverse-square radial gravity:
-- **Orunia** (Meadow palette, `1.00g` gravity) — near the initial spawn sector.
-- **Veldor** (Rust palette, `1.15g` gravity, taller mountain ridges).
-- **Lumwen** (Glacier palette, `0.78g` low gravity).
+**56 walkable planets** across **7 distinct biomes** (Meadow, Rust, Glacier, Volcanic, Amethyst, Oceanic, and Desert) orbit the galaxy's **14 spectral star systems**—four worlds per system, complete with procedural 3D noise terrain, ridged mountains, oceans (or glowing magma seas on volcanic worlds), parent-star-aligned Fresnel atmospheres, planetary rings, orbiting clouds, trees, rocks, crystals, and realistic inverse-square radial gravity. The starting **Solis Prime** system features:
+- **Orunia** (Meadow biome, `1.00g` gravity) — right near the initial spawn sector.
+- **Veldor** (Rust biome, `1.15g` gravity, taller mountain ridges).
+- **Lumwen** (Glacier biome, `0.78g` low gravity).
+- Plus **Pyraxis** and 52 other worlds scattered across the remaining 13 star systems.
 
 Fly through the atmosphere and approach the surface (`alt ≤ 11 u`) to land and step out on foot. Walk around the entire globe with great-circle movement, wade across lakes, jump under each planet's true gravity, and aim skyward with your blaster (`F` or left-click) to fight orbiting enemy ships.
 
 ### Solid Physics & Combat
-- **Base, Enemy, Ship & Projectile Collisions:** Stations, asteroids, enemy ships, and the player ship all have solid collision physics (`physics.js`) so ships bounce and slide off hulls instead of passing through them.
+- **Base, Enemy, Ship & Projectile Collisions:** Stations, enemy ships, and the player ship all have solid collision physics (`physics.js`) so ships bounce and slide off hulls instead of passing through them. Crashing directly into an asteroid or star is fatal.
 - **Enemy Separation:** Hostile ships separate physically from each other and from the player ship with impulse exchange.
 - **Shield Feedback:** Bolts and hard ship impacts spark against orbital defense rings without damaging a base from its own turrets.
-- **Asteroid Mining:** Shoot asteroids across 12 seeded rock fields to salvage alloy for turret upgrades.
+- **Orbiting Asteroids & Mining:** Asteroids orbit stars and black holes across the galaxy and shatter on colliding with each other, planets, stars, or black holes. Shoot them to salvage alloy for turret upgrades—just don't collide with them.
 
 ### Walkable Bases & Upgrades
 Fly near any base and press **`B`** to go inside. Inside your own base, spend salvaged alloy at the six window consoles to build and upgrade turrets up to level 3. Turret layouts are stored in your Nostr claim event (`Kind 30078`, tag `'nostr-space-base'`), so every pilot sees them. Alloy is stored locally in your browser.
@@ -35,8 +41,8 @@ Fly near any base and press **`B`** to go inside. Inside your own base, spend sa
 - **Nostr Discovery:** Your PeerJS hub ID is published to the NostrChat channel (`https://www.nostrchat.io/channel/6afddc25a8ed486b0c1e6e556077a9eef3e0d7236014b891495ae20d557a2346`).
 
 ### The Rim & Tactical HUD
-- **Spacetime Rim:** The universe is a sphere (`WORLD_RADIUS = 520`). Near the edge, space stretches and slows you down so you never quite reach the boundary.
-- **3D Plane Radar:** Displays nearby bases, your home base, all 3 planets (color-coded), asteroids, black holes, remote pilots, and hostile ships (highlighting those locked onto you).
+- **Spacetime Rim:** The universe is a sphere (`WORLD_RADIUS = 1100`). Near the edge, space stretches and slows you down so you never quite reach the boundary.
+- **3D Plane Radar:** Displays nearby bases, your home base, nearby planets (color-coded, or the nearest world if none are in range), spectral star systems, asteroids, core and rogue black holes (with gravity-well rings), remote pilots, and hostile ships (highlighting those locked onto you).
 - **Atmosphere & Ground Telemetry:** Shows planet name, gravity (`g`), atmosphere/gravity-well status, and altitude when approaching or walking on a world.
 
 ## Technologies

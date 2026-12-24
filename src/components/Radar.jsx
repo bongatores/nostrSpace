@@ -41,10 +41,23 @@ export const Radar = ({ contacts, rim, label, className }) => (
       )}
       {contacts.map((c) => {
         if (c.type === 'blackhole') {
+          const gravR = c.range || GAME_CONSTANTS.BLACKHOLE_GRAVITY_RANGE;
+          const stroke = c.isCore ? '#f59e0b' : '#a855f7';
+          const fill = c.isCore ? '#f59e0b' : '#7c3aed';
+          const coreR = c.isCore ? 15 : 11;
           return (
             <g key={c.id} transform={`translate(${c.x} ${-c.y})`}>
-              <circle r={GAME_CONSTANTS.BLACKHOLE_GRAVITY_RANGE} fill="#7c3aed" fillOpacity="0.14" />
-              <circle r="13" fill="#000" stroke="#a855f7" strokeWidth="4" />
+              <circle r={gravR} fill={fill} fillOpacity={c.isCore ? '0.16' : '0.14'} />
+              <circle r={coreR} fill="#000" stroke={stroke} strokeWidth="4" />
+            </g>
+          );
+        }
+        if (c.type === 'star') {
+          const col = c.color || '#fde68a';
+          return (
+            <g key={c.id} transform={`translate(${c.x} ${-c.y})`}>
+              <circle r="13" fill={col} fillOpacity="0.28" />
+              <circle r="7" fill={col} />
             </g>
           );
         }

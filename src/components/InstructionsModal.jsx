@@ -105,8 +105,14 @@ export const InstructionsModal = ({
                 stretches near the rim.
               </li>
               <li>
-                Shoot asteroids and enemies for alloy. Walk inside your base and spend it on
-                turrets at the window consoles.
+                Shoot orbiting asteroids and enemies for alloy, then walk inside your base to spend
+                it on turrets at the window consoles. Watch out—crashing into an asteroid or star is
+                fatal, and asteroids shatter on colliding with each other, planets, stars, or black
+                holes.
+              </li>
+              <li>
+                Approaching too close to stars or black holes damages your hull from intense heat—pull
+                away before you overheat.
               </li>
             </ul>
           </div>
@@ -128,13 +134,13 @@ export const InstructionsModal = ({
               <div className="rounded-xl border border-teal-500/25 bg-teal-950/25 p-3">
                 <div className="font-semibold text-teal-300">Spherical Planets</div>
                 <p className="mt-1 text-xs text-slate-300">
-                  Explore Orunia, Veldor, and Lumwen with atmospheres, mountains, and radial gravity. Press B near the surface to land and walk with your blaster.
+                  Explore 56 walkable planets across 7 biomes orbiting 14 spectral star systems—including Orunia, Veldor, and Lumwen in Solis Prime. Press B near any surface to land and walk with your blaster.
                 </p>
               </div>
-              <div className="rounded-xl border border-cyan-500/25 bg-cyan-950/25 p-3">
-                <div className="font-semibold text-cyan-300">Kind 40/42 — Black Holes</div>
+              <div className="rounded-xl border border-amber-500/25 bg-amber-950/25 p-3">
+                <div className="font-semibold text-amber-300">Spiral Galaxy &amp; Singularities</div>
                 <p className="mt-1 text-xs text-slate-300">
-                  Generates massive singularities with glowing rings. Also coordinates PeerJS multiplayer.
+                  Navigate a 3-arm spiral galaxy anchored by Cypher Core and rogue black holes with gravitational lensing, spectral star systems, orbiting asteroid belts, and distant galaxies on the horizon. Keep a safe distance—stellar and accretion heat damage your hull, and crashing into a star or asteroid is fatal.
                 </p>
               </div>
             </div>
