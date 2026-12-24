@@ -8,10 +8,10 @@ NostrSpace transforms decentralized Nostr activity into a playable 3D sector pow
 
 ### Nostr-Driven World Generation
 - **Profiles (Kind 0):** Each Nostr profile (`npub`) creates an orbital base station in 3D space with automatic turret defenses.
-- **Short Text Notes (Kind 1):** Spawn hostile interceptor ships that patrol the sector, lock onto the first pilot in sensor range, flank, evade, and search if you escape. Above planets, enemies hold safe orbit (`radius + 22`) and fire downward at grounded pilots—and when walking on a planet, incoming Kind 1 notes also spawn hostile surface wildlife.
-- **Planetary Wildlife (Kind 6, Kind 7, Kind 9735 & Kind 1):** Live Nostr activity populates planetary surfaces with biome-specific procedural 3D fauna across all 7 biomes:
-  - **Kind 6 (Reposts) & Kind 1 (Notes):** Spawn hostile predators that pursue nearby pilots and deal melee damage.
-  - **Kind 7 (Reactions):** Spawn passive grazers that roam the terrain.
+- **Short Text Notes (Kind 1):** Spawn hostile interceptor ships that patrol the sector, lock onto the first pilot in sensor range, flank, evade, and search if you escape. Above planets, enemies hold safe orbit (`radius + 22`) and fire downward at grounded pilots.
+- **Planetary Wildlife (Kind 30023, Kind 1984 & Kind 9735):** Dedicated low-volume Nostr events populate planetary surfaces with biome-specific procedural 3D fauna across all 7 biomes (with spawn & post-kill cooldowns so cleared areas stay calm):
+  - **Kind 1984 (Reports):** Spawn hostile predators that pursue nearby pilots and deal melee damage.
+  - **Kind 30023 (Long-Form Articles):** Spawn passive grazers that roam the terrain.
   - **Kind 9735 (Zaps):** Spawn rare golden creatures with an emissive aura and higher alloy rewards.
   - All creatures—passive, golden, and hostile—can be targeted with your blaster to salvage alloy and score points.
 - **Claimed Space & Planetary Bases (Kind 30078):** Claim space ahead of your ship to place or move your orbital space base (`nostr-space-position` / `nostr-space-base`), and claim ground on any planet to build or relocate an independent planetary outpost (`d: 'NostrSpacePlanetBase'`).

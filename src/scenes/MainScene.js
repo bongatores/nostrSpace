@@ -1199,12 +1199,12 @@ export class MainScene extends Scene3D {
       },
       {
         kinds: [
-          NOSTR_CONSTANTS.KIND_REACTION,
-          NOSTR_CONSTANTS.KIND_REPOST,
+          NOSTR_CONSTANTS.KIND_LONG_FORM,
+          NOSTR_CONSTANTS.KIND_REPORT,
           NOSTR_CONSTANTS.KIND_ZAP_RECEIPT,
         ],
-        since: nowSec - 120,
-        limit: 18,
+        since: nowSec - 1800,
+        limit: 12,
       },
       {
         kinds: [NOSTR_CONSTANTS.KIND_METADATA_PROFILE],
@@ -1225,11 +1225,10 @@ export class MainScene extends Scene3D {
   async handleEventsEmited(data) {
     if (!data || !this.ready) return;
 
-    // Buffer live Nostr actions (notes, reposts, reactions, zaps) for planetary wildlife
+    // Buffer dedicated planetary wildlife Nostr events (Kind 30023 articles, Kind 1984 reports, Kind 9735 zaps)
     if (
-      data.kind === NOSTR_CONSTANTS.KIND_SHORT_TEXT_NOTE ||
-      data.kind === NOSTR_CONSTANTS.KIND_REPOST ||
-      data.kind === NOSTR_CONSTANTS.KIND_REACTION ||
+      data.kind === NOSTR_CONSTANTS.KIND_LONG_FORM ||
+      data.kind === NOSTR_CONSTANTS.KIND_REPORT ||
       data.kind === NOSTR_CONSTANTS.KIND_ZAP_RECEIPT
     ) {
       this.recentNostrActions.push({
@@ -1237,15 +1236,13 @@ export class MainScene extends Scene3D {
         id: data.id,
         pubkey: data.pubkey,
       });
-      if (this.recentNostrActions.length > 24) {
+      if (this.recentNostrActions.length > 16) {
         this.recentNostrActions.shift();
       }
       if (this.planetWalk.active) {
         this.wildlife?.spawnFromNostrEvent(data, this.planetWalk.up);
       }
-      if (data.kind !== NOSTR_CONSTANTS.KIND_SHORT_TEXT_NOTE) {
-        return;
-      }
+      return;
     }
 
     // Kind 1: Short Text Notes -> Spawn pursuing enemy spaceship that shoots at player!
@@ -2957,12 +2954,41 @@ export class MainScene extends Scene3D {
       }
 
       // Bolts crawl through stretched space just like ships do
+      const prevPos = this._tmpVecC.copy(p.mesh.position);
       const stretch = edgeAmount(p.mesh.position);
       for (const def of PLANET_DEFS) {
         applyPlanetGravity(p.mesh.position, p.velocity, def, dt * 0.65);
       }
       p.mesh.position.addScaledVector(p.velocity, dt * (1 - 0.8 * stretch));
       p.mesh.scale.z = 1 + stretch * 2.5;
+
+      // Swept segment check against planetary wildlife BEFORE terrain so creatures on slopes are hit cleanly
+      if (p.owner === 'player' || p.owner === 'base') {
+        const critter = this.wildlife?.hitTestSegment(prevPos, p.mesh.position, 0.75);
+        if (critter && (p.owner === 'player' || (p.owner === 'base' && critter.hostile))) {
+          const res = this.wildlife.damageCreature(critter, p.damage, now);
+          this.third.scene.remove(p.mesh);
+          this.projectiles.splice(i, 1);
+          if (res) {
+            this.spawnExplosion(
+              res.position,
+              res.killed ? (critter.hostile ? 0xfb4d6d : 0xfacc15) : 0x38f9d7,
+              res.killed ? 14 : 5
+            );
+            if (p.owner === 'player') {
+              this.hitMarkerAt = Date.now();
+              if (res.killed) {
+                this.score += res.score;
+                this.kills += 1;
+                this.home.collect(res.alloy);
+                this.emitToast(`Eliminated ${res.name} (+${res.alloy} alloy)`, 'success');
+              }
+              this.pushHudState(true);
+            }
+          }
+          continue;
+        }
+      }
 
       // Bolts stop on planetary mountains and oceans
       let hitPlanet = false;
@@ -3015,31 +3041,6 @@ export class MainScene extends Scene3D {
       }
 
       if (p.owner === 'player' || p.owner === 'base') {
-        const critter = this.wildlife?.hitTest(p.mesh.position, 0.45);
-        if (critter && (p.owner === 'player' || (p.owner === 'base' && critter.hostile))) {
-          const res = this.wildlife.damageCreature(critter, p.damage, now);
-          this.third.scene.remove(p.mesh);
-          this.projectiles.splice(i, 1);
-          if (res) {
-            this.spawnExplosion(
-              res.position,
-              res.killed ? (critter.hostile ? 0xfb4d6d : 0xfacc15) : 0x38f9d7,
-              res.killed ? 14 : 5
-            );
-            if (p.owner === 'player') {
-              this.hitMarkerAt = Date.now();
-              if (res.killed) {
-                this.score += res.score;
-                this.kills += 1;
-                this.home.collect(res.alloy);
-                this.emitToast(`Eliminated ${res.name} (+${res.alloy} alloy)`, 'success');
-              }
-              this.pushHudState(true);
-            }
-          }
-          continue;
-        }
-
         let hit = false;
         const fromBase = p.owner === 'base';
         for (const [id, enemy] of this.enemies.entries()) {

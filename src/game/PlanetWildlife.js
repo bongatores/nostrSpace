@@ -43,13 +43,13 @@ const GEO = {
 
 /**
  * Pure helper classifying a Nostr event ({ kind, id, pubkey }) into wildlife stats.
- * - Kind 6 (Repost) / Kind 1 (Note) -> hostile predator
- * - Kind 9735 (Zap) -> rare golden creature
- * - Kind 7 (Reaction) / other -> passive grazer
+ * - Kind 1984 (NIP-56 Report) -> hostile predator
+ * - Kind 9735 (NIP-57 Zap Receipt) -> rare golden creature
+ * - Kind 30023 (NIP-23 Long-Form Article) / other -> passive grazer
  */
 export function classifyNostrWildlife(event) {
   const kind = event?.kind;
-  if (kind === 6 || kind === 1) {
+  if (kind === 1984) {
     return {
       hostile: true,
       rare: false,
@@ -763,7 +763,10 @@ export class PlanetWildlifeManager {
     this.scene = scene;
     this.planet = null;
     this.creatures = [];
-    this.maxCreatures = 12;
+    this.maxCreatures = 7;
+    this.spawnCooldownMs = 15000;
+    this.postKillCooldownMs = 22000;
+    this._nextSpawnAt = 0;
     this._seenIds = new Set();
     this._nextSeq = 1;
   }
@@ -777,29 +780,33 @@ export class PlanetWildlifeManager {
 
     this.clear();
     this.planet = planetDef;
+    const now = performance.now();
 
-    // Seed up to 6 creatures from buffered real Nostr actions (newest first)
+    // Seed up to 4 creatures from buffered dedicated wildlife Nostr events (newest first)
     let seeded = 0;
     if (Array.isArray(recentNostrActions) && recentNostrActions.length > 0) {
-      const start = Math.max(0, recentNostrActions.length - 6);
-      for (let i = recentNostrActions.length - 1; i >= start && seeded < 6; i -= 1) {
-        const spawned = this.spawnFromNostrEvent(recentNostrActions[i], playerLocalUp);
+      const start = Math.max(0, recentNostrActions.length - 4);
+      for (let i = recentNostrActions.length - 1; i >= start && seeded < 4; i -= 1) {
+        const spawned = this.spawnFromNostrEvent(recentNostrActions[i], playerLocalUp, true);
         if (spawned) seeded += 1;
       }
     }
 
     // Ensure every planet feels inhabited even offline / before relays finish connecting
     for (let i = 0; seeded < 4 && i < 8; i += 1) {
-      const kind = i % 2 === 0 ? 7 : 6;
-      const fallbackEvent = { kind, id: `${planetDef.id}${i}` };
-      if (this.spawnFromNostrEvent(fallbackEvent, playerLocalUp)) {
+      const kind = i % 2 === 0 ? 30023 : 1984;
+      const fallbackEvent = { kind, id: `${planetDef.id}-${i}` };
+      if (this.spawnFromNostrEvent(fallbackEvent, playerLocalUp, true)) {
         seeded += 1;
       }
     }
+    this._nextSpawnAt = now + this.spawnCooldownMs;
   }
 
-  spawnFromNostrEvent(event, playerLocalUp = null) {
+  spawnFromNostrEvent(event, playerLocalUp = null, force = false) {
     if (!this.planet || this.creatures.length >= this.maxCreatures) return null;
+    const now = performance.now();
+    if (!force && now < this._nextSpawnAt) return null;
 
     const eventId = event?.id != null && event.id !== '' ? String(event.id) : null;
     if (eventId && this._seenIds.has(eventId)) return null;
@@ -862,6 +869,7 @@ export class PlanetWildlifeManager {
     };
 
     if (eventId) this._seenIds.add(eventId);
+    if (!force) this._nextSpawnAt = now + this.spawnCooldownMs;
     this._syncCreatureTransform(creature, 0);
     this.scene?.add(creature.mesh);
     this.creatures.push(creature);
@@ -1172,19 +1180,47 @@ export class PlanetWildlifeManager {
     }
   }
 
-  hitTest(point, radius = 0.45) {
-    if (!point) return null;
+  /** Swept line-segment hit test against each creature's torso center (prevents bullet tunneling). */
+  hitTestSegment(a, b, radius = 0.75) {
+    if (!a || !b) return null;
+    const abx = b.x - a.x;
+    const aby = b.y - a.y;
+    const abz = b.z - a.z;
+    const abLenSq = abx * abx + aby * aby + abz * abz;
+
+    let best = null;
+    let bestT = Infinity;
+
     for (let i = 0; i < this.creatures.length; i += 1) {
       const c = this.creatures[i];
+      const lift = c.hitRadius * 0.75;
+      const cx = c.worldPos.x + c.worldUp.x * lift;
+      const cy = c.worldPos.y + c.worldUp.y * lift;
+      const cz = c.worldPos.z + c.worldUp.z * lift;
+
+      let t = 0;
+      if (abLenSq > 1e-8) {
+        t = ((cx - a.x) * abx + (cy - a.y) * aby + (cz - a.z) * abz) / abLenSq;
+        if (t < 0) t = 0;
+        else if (t > 1) t = 1;
+      }
+      const px = a.x + abx * t;
+      const py = a.y + aby * t;
+      const pz = a.z + abz * t;
+      const dx = cx - px;
+      const dy = cy - py;
+      const dz = cz - pz;
       const maxDist = c.hitRadius + radius;
-      const dx = c.worldPos.x - point.x;
-      const dy = c.worldPos.y - point.y;
-      const dz = c.worldPos.z - point.z;
-      if (dx * dx + dy * dy + dz * dz <= maxDist * maxDist) {
-        return c;
+      if (dx * dx + dy * dy + dz * dz <= maxDist * maxDist && t < bestT) {
+        best = c;
+        bestT = t;
       }
     }
-    return null;
+    return best;
+  }
+
+  hitTest(point, radius = 0.75) {
+    return this.hitTestSegment(point, point, radius);
   }
 
   damageCreature(creature, amount, now = performance.now()) {
@@ -1210,6 +1246,8 @@ export class PlanetWildlifeManager {
       this.scene?.remove(creature.mesh);
       disposeCreatureMaterials(creature);
       this.creatures.splice(idx, 1);
+      // Grace period after a kill so cleared areas stay calm
+      this._nextSpawnAt = Math.max(this._nextSpawnAt, now + this.postKillCooldownMs);
       return result;
     }
 

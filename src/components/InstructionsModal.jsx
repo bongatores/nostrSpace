@@ -135,9 +135,9 @@ export const InstructionsModal = ({
                 </p>
               </div>
               <div className="rounded-xl border border-emerald-500/25 bg-emerald-950/25 p-3">
-                <div className="font-semibold text-emerald-300">Kind 6, 7 &amp; 9735 — Planetary Wildlife</div>
+                <div className="font-semibold text-emerald-300">Kind 30023, 1984 &amp; 9735 — Planetary Wildlife</div>
                 <p className="mt-1 text-xs text-slate-300">
-                  Nostr reposts (Kind 6), reactions (Kind 7), and zaps (Kind 9735) spawn biome-specific hostile and passive creatures on planets—all killable for alloy!
+                  Long-form articles (Kind 30023) spawn passive wildlife, reports (Kind 1984) spawn hostile predators, and zaps (Kind 9735) spawn golden fauna—all killable for alloy!
                 </p>
               </div>
               <div className="rounded-xl border border-teal-500/25 bg-teal-950/25 p-3">
