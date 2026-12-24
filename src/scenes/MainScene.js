@@ -34,6 +34,7 @@ import { GalaxyView } from '../game/GalaxyView';
 import { GALAXY_LAYOUT, PLAYER_SPAWN } from '../game/galaxy';
 import { HomeBase } from '../game/HomeBase';
 import { PlanetBaseView } from '../game/PlanetBaseView';
+import { PlanetTurret } from '../game/PlanetTurret';
 import { PlanetSystem } from '../game/PlanetView';
 import { PlanetWalk } from '../game/PlanetWalk';
 import { PlanetWildlifeManager } from '../game/PlanetWildlife';
@@ -210,6 +211,8 @@ export class MainScene extends Scene3D {
     this.home = new HomeBase();
     this.walk = new BaseWalk(this.home);
     this.planetWalk = new PlanetWalk();
+    this.planetTurret = new PlanetTurret();
+    this.mouseFireHeld = false;
     this.planetBases = new Map();
     this.planetBaseStamps = Object.create(null);
     this.recentNostrActions = [];
@@ -248,6 +251,7 @@ export class MainScene extends Scene3D {
     this._tmpRight = new THREE.Vector3();
     this._tmpUp = new THREE.Vector3(0, 1, 0);
     this._tmpDesired = new THREE.Vector3();
+    this._tmpCritterAim = new THREE.Vector3();
     this._tmpVel = new THREE.Vector3();
     this._tmpMatrix = new THREE.Matrix4();
     this._tmpQuat = new THREE.Quaternion();
@@ -308,7 +312,15 @@ export class MainScene extends Scene3D {
     }
 
     let onFoot = null;
-    if (this.planetWalk.active) {
+    if (this.planetTurret.active) {
+      const ownTurret = Boolean(this.planetTurret.base?.isOwn);
+      const nextUpg = ownTurret ? this.home.nextPlanetUpgrade() : null;
+      onFoot = {
+        ...this.planetTurret.hudState(),
+        wildlife: this.wildlife ? this.wildlife.getCounts() : { total: 0, hostile: 0, passive: 0 },
+        planetBaseNextCost: nextUpg ? nextUpg.cost : null,
+      };
+    } else if (this.planetWalk.active) {
       const baseHud = this.planetWalk.hudState();
       const shipDist = Math.round(this.planetWalk.distanceToParkedShip());
       const ownPb = this.ownPlanetBase(this.planetWalk.planet?.id);
@@ -323,6 +335,7 @@ export class MainScene extends Scene3D {
         canBoardShip: shipDist <= 8.5,
         hasPlanetBase: Boolean(ownPb),
         nearOwnPlanetBase,
+        nearPlanetBase: Boolean(this.nearestPlanetBase(9.5)),
         planetBaseTurrets: ownPb ? ownPb.activeTurretCount() : 0,
         planetBaseNextCost: nextUpg ? nextUpg.cost : null,
         wildlife: this.wildlife
@@ -763,6 +776,7 @@ export class MainScene extends Scene3D {
       }
     }
     this.subscriptions = [];
+    this.planetTurret?.leave(this.third?.scene);
     this.wildlife?.clear();
     if (this.planetBases) {
       for (const pb of this.planetBases.values()) {
@@ -793,6 +807,7 @@ export class MainScene extends Scene3D {
       this._onPointerLockChange = () => {
         this.pointerLocked = document.pointerLockElement === this.game.canvas;
         this.isDragging = false;
+        if (!this.pointerLocked) this.mouseFireHeld = false;
         // Browsers report the jump to the locked position as one huge movement
         this.ignoreMouseUntil = performance.now() + 120;
         this.pushHudState(true);
@@ -803,6 +818,7 @@ export class MainScene extends Scene3D {
       this._onMouseDown = (e) => {
         if (e.button !== 0) return;
         if (document.pointerLockElement === this.game.canvas) {
+          this.mouseFireHeld = true;
           this.shoot();
         } else {
           this.lockPointer();
@@ -828,6 +844,7 @@ export class MainScene extends Scene3D {
       };
       this._onMouseUp = () => {
         this.isDragging = false;
+        this.mouseFireHeld = false;
       };
 
       this.game.canvas.addEventListener('mousedown', this._onMouseDown);
@@ -1129,6 +1146,7 @@ export class MainScene extends Scene3D {
 
   triggerPlayerDeath(sourceLabel = 'Enemy fire') {
     if (this.isRespawning || !this.player) return;
+    this.planetTurret?.leave(this.third.scene);
     this.isRespawning = true;
     this.respawnTimer = this.respawnDuration;
     this.respawnCause = sourceLabel;
@@ -1562,8 +1580,9 @@ export class MainScene extends Scene3D {
       this.emitToast('Build a planetary base on this planet first [O].', 'warning');
       return;
     }
+    const inOwnTurret = this.planetTurret.active && this.planetTurret.base?.isOwn;
     const dist = pb.getWorldPosition(this._tmpVecA).distanceTo(this.planetWalk.worldPos);
-    if (dist >= 10) {
+    if (!inOwnTurret && dist >= 10) {
       this.emitToast('Walk closer to your planetary base to upgrade turrets.', 'warning');
       return;
     }
@@ -1598,51 +1617,80 @@ export class MainScene extends Scene3D {
     if (!this.planetBases || this.planetBases.size === 0) return;
     for (const pb of this.planetBases.values()) {
       pb.syncToPlanet();
-      if (pb.activeTurretCount() <= 0) continue;
+      const turretCount = pb.activeTurretCount();
+      if (turretCount <= 0) continue;
       if (now - (pb.lastShotAt || 0) < pb.fireCooldownMs()) continue;
 
       const origin = pb.getTurretOrigin(this._tmpVecA);
-      let targetPos = null;
-      let bestDistSq = Infinity;
 
-      // 1) Defend against hostile planetary wildlife on this planet (< 38u)
+      // 1) Find nearest hostile planetary wildlife on this planet (< 52u)
+      let nearestCritter = null;
+      let critterDistSq = 52 * 52;
       if (this.wildlife?.planet?.id === pb.planetDef.id) {
         const hostiles = this.wildlife.getHostiles();
-        const maxRangeSq = 38 * 38;
         for (let i = 0; i < hostiles.length; i += 1) {
           const dSq = origin.distanceToSquared(hostiles[i].worldPos);
-          if (dSq < maxRangeSq && dSq < bestDistSq) {
-            bestDistSq = dSq;
-            targetPos = hostiles[i].worldPos;
+          if (dSq < critterDistSq) {
+            critterDistSq = dSq;
+            nearestCritter = hostiles[i];
           }
         }
       }
 
-      // 2) Otherwise fire at nearest enemy ship overhead (< 90u)
-      if (!targetPos && this.enemies.size > 0) {
-        const maxRangeSq = 90 * 90;
+      // 2) Find nearest enemy ship in the sky (< 180u)
+      let nearestEnemy = null;
+      let enemyDistSq = 180 * 180;
+      if (this.enemies.size > 0) {
         for (const enemy of this.enemies.values()) {
           const dSq = origin.distanceToSquared(enemy.mesh.position);
-          if (dSq < maxRangeSq && dSq < bestDistSq) {
-            bestDistSq = dSq;
-            targetPos = enemy.mesh.position;
+          if (dSq < enemyDistSq) {
+            enemyDistSq = dSq;
+            nearestEnemy = enemy;
           }
         }
       }
 
-      if (!targetPos) continue;
+      if (!nearestCritter && !nearestEnemy) continue;
       pb.lastShotAt = now;
-      const shotDir = this._tmpVecB.copy(targetPos).sub(origin).normalize();
-      this.spawnProjectile({
-        owner: 'base',
-        sourceName: `${pb.ownerName}'s Outpost`,
-        sourceBase: pb,
-        origin: origin.clone().addScaledVector(shotDir, 1.2),
-        direction: shotDir,
-        speed: GAME_CONSTANTS.BASE_BULLET_SPEED,
-        damage: GAME_CONSTANTS.BASE_BULLET_DAMAGE,
-        lifetimeMs: 2200,
-      });
+
+      const fireAt = (targetPos) => {
+        const shotDir = this._tmpVecB.copy(targetPos).sub(origin).normalize();
+        this.spawnProjectile({
+          owner: 'base',
+          sourceName: `${pb.ownerName}'s Outpost`,
+          sourceBase: pb,
+          origin: origin.clone().addScaledVector(shotDir, 1.2),
+          direction: shotDir,
+          speed: 125,
+          damage: GAME_CONSTANTS.BASE_BULLET_DAMAGE,
+          lifetimeMs: 2600,
+          noGravity: true,
+        });
+      };
+
+      const critterAim = nearestCritter
+        ? this._tmpCritterAim
+            .copy(nearestCritter.worldPos)
+            .addScaledVector(nearestCritter.worldUp, 0.45)
+        : null;
+
+      let enemyAim = null;
+      if (nearestEnemy) {
+        const dist = Math.sqrt(enemyDistSq);
+        const leadT = Math.min(1.2, dist / 125) * 0.65;
+        enemyAim = this._tmpDesired
+          .copy(nearestEnemy.mesh.position)
+          .addScaledVector(nearestEnemy.velocity, leadT);
+      }
+
+      if (turretCount >= 2 && critterAim && enemyAim) {
+        fireAt(critterAim);
+        fireAt(enemyAim);
+      } else if (critterAim && (!enemyAim || critterDistSq <= enemyDistSq)) {
+        fireAt(critterAim);
+      } else if (enemyAim) {
+        fireAt(enemyAim);
+      }
     }
   }
 
@@ -1935,7 +1983,7 @@ export class MainScene extends Scene3D {
     mesh.quaternion.slerp(this._aimHelper.quaternion, Math.min(1, amount));
   }
 
-  spawnProjectile({ owner, origin, direction, speed, damage, lifetimeMs, sourceName = null, sourceBase = null }) {
+  spawnProjectile({ owner, origin, direction, speed, damage, lifetimeMs, sourceName = null, sourceBase = null, noGravity = false }) {
     const isPlayer = owner === 'player';
     const isBase = owner === 'base';
     const geo = isPlayer
@@ -1962,6 +2010,7 @@ export class MainScene extends Scene3D {
       mesh,
       velocity,
       damage,
+      noGravity,
       expiresAt: performance.now() + lifetimeMs,
     });
   }
@@ -2007,12 +2056,19 @@ export class MainScene extends Scene3D {
       this.walk.active
     ) return;
     const now = performance.now();
-    if (now - this.lastFireTime < GAME_CONSTANTS.PLAYER_FIRE_COOLDOWN_MS) return;
+    const cooldown = this.planetTurret.active ? 95 : GAME_CONSTANTS.PLAYER_FIRE_COOLDOWN_MS;
+    if (now - this.lastFireTime < cooldown) return;
     this.lastFireTime = now;
 
     let origin;
     let dir;
-    if (this.planetWalk.active) {
+    let speed = GAME_CONSTANTS.BULLET_SPEED;
+    if (this.planetTurret.active) {
+      const shot = this.planetTurret.fire(this.third.camera);
+      origin = shot.origin;
+      dir = shot.direction;
+      speed = 175;
+    } else if (this.planetWalk.active) {
       const shot = this.planetWalk.getShootData(this.third.camera);
       origin = shot.origin;
       dir = shot.direction;
@@ -2029,9 +2085,11 @@ export class MainScene extends Scene3D {
       owner: 'player',
       origin,
       direction: dir,
-      speed: GAME_CONSTANTS.BULLET_SPEED,
+      speed,
       damage: 1,
       lifetimeMs: GAME_CONSTANTS.BULLET_LIFETIME_MS,
+      // Surface shots fly straight so they land exactly on the crosshair
+      noGravity: this.planetWalk.active,
     });
 
     this.broadcastPeerMessage({
@@ -2956,8 +3014,10 @@ export class MainScene extends Scene3D {
       // Bolts crawl through stretched space just like ships do
       const prevPos = this._tmpVecC.copy(p.mesh.position);
       const stretch = edgeAmount(p.mesh.position);
-      for (const def of PLANET_DEFS) {
-        applyPlanetGravity(p.mesh.position, p.velocity, def, dt * 0.65);
+      if (!p.noGravity) {
+        for (const def of PLANET_DEFS) {
+          applyPlanetGravity(p.mesh.position, p.velocity, def, dt * 0.65);
+        }
       }
       p.mesh.position.addScaledVector(p.velocity, dt * (1 - 0.8 * stretch));
       p.mesh.scale.z = 1 + stretch * 2.5;
@@ -3604,8 +3664,81 @@ export class MainScene extends Scene3D {
     this.pushHudState(true);
   }
 
+  nearestPlanetBase(maxDist = 9.5) {
+    if (!this.planetWalk.active || !this.planetWalk.planet || !this.planetBases) return null;
+    const planetId = this.planetWalk.planet.id;
+    let closest = null;
+    let bestDistSq = maxDist * maxDist;
+    for (const pb of this.planetBases.values()) {
+      if (pb.planetDef?.id !== planetId) continue;
+      const dSq = pb.getWorldPosition(this._tmpVecA).distanceToSquared(this.planetWalk.worldPos);
+      if (dSq <= bestDistSq) {
+        bestDistSq = dSq;
+        closest = pb;
+      }
+    }
+    return closest;
+  }
+
+  enterPlanetBase() {
+    if (!this.planetWalk.active || this.planetTurret.active) return;
+    const pb = this.nearestPlanetBase(9.5);
+    if (!pb) return;
+    if (this.planetWalk.body?.root) this.planetWalk.body.root.visible = false;
+    this.planetTurret.enter(pb, this.third.camera, this.third.scene);
+    this.takeMouse();
+    this.emitToast(
+      `Manning ${pb.isOwn ? 'your outpost' : `${pb.ownerName}'s outpost`} machine gun! Hold [F]/Click to fire, [E] to exit.`,
+      'info'
+    );
+    this.pushHudState(true);
+  }
+
+  exitPlanetBase() {
+    if (!this.planetTurret.active) return;
+    this.planetTurret.leave(this.third.scene);
+    if (this.planetWalk.body?.root) this.planetWalk.body.root.visible = true;
+    this.pushHudState(true);
+  }
+
   updateOnPlanet(dt, now, held, pressed) {
     const { planetWalk, keys } = this;
+
+    if (this.planetTurret.active) {
+      if (!this.uiBlocked) {
+        this.planetTurret.look(this.moveRight, -this.moveTop);
+      }
+      this.moveRight = 0;
+      this.moveTop = 0;
+
+      if (pressed(keys.e) || pressed(keys.b)) {
+        this.exitPlanetBase();
+        return;
+      }
+      if (pressed(keys.u) && this.planetTurret.base?.isOwn) {
+        this.upgradeOwnPlanetBase();
+      }
+      if (held(keys.f) || this.mouseFireHeld) {
+        this.shoot();
+      }
+
+      this.player.body.setVelocity(0, 0, 0);
+      this.player.body.setAngularVelocity(0, 0, 0);
+      const cam = this.third.camera;
+      if (Math.abs(cam.fov - 62) > 0.05) {
+        cam.fov = THREE.MathUtils.lerp(cam.fov, 62, Math.min(1, dt * 6));
+        cam.updateProjectionMatrix();
+      }
+      this.boostEnergy = Math.min(100, this.boostEnergy + dt * 22);
+      this.updateWorld(dt, now);
+      if (this.planetTurret.active) {
+        const parked = planetWalk.getParkedShipTransform(this._tmpVecA, this._tmpQuat);
+        this.syncParkedShipTransform(parked.position, parked.quaternion);
+        this.planetTurret.update(dt, this.third.camera);
+      }
+      return;
+    }
+
     const axis = (plus, minus) => (plus ? 1 : 0) - (minus ? 1 : 0);
     let x = axis(held(keys.d, keys.right), held(keys.a, keys.left));
     let z = axis(held(keys.w, keys.up), held(keys.s, keys.down));
@@ -3621,6 +3754,11 @@ export class MainScene extends Scene3D {
       this.moveTop = 0;
     }
 
+    if (pressed(keys.e)) {
+      this.enterPlanetBase();
+      if (this.planetTurret.active) return;
+    }
+
     if (pressed(keys.b)) {
       this.leavePlanet();
       return;
@@ -3634,7 +3772,7 @@ export class MainScene extends Scene3D {
       this.upgradeOwnPlanetBase();
     }
 
-    if (held(keys.f)) {
+    if (held(keys.f) || this.mouseFireHeld) {
       this.shoot();
     }
 
@@ -3667,7 +3805,9 @@ export class MainScene extends Scene3D {
   uiAction(action) {
     if (this.uiBlocked || this.isRespawning) return;
     if (this.planetWalk.active) {
-      if (action === 'leave') this.leavePlanet();
+      if (action === 'enterPlanetBase') this.enterPlanetBase();
+      else if (action === 'exitPlanetBase') this.exitPlanetBase();
+      else if (action === 'leave') this.leavePlanet();
       else if (action === 'claimPlanetBase') this.occupyPlanetBase();
       else if (action === 'upgradePlanetBase') this.upgradeOwnPlanetBase();
       return;
@@ -4191,7 +4331,7 @@ export class MainScene extends Scene3D {
     if (this.planetWalk.active) {
       this.wildlife?.update(dt, now, {
         playerPos: this.planetWalk.worldPos,
-        playerAlive: !this.isRespawning,
+        playerAlive: !this.isRespawning && !this.planetTurret.active,
         onPlayerBite: (dmg, name) => this.damagePlayer(dmg, name),
       });
     }

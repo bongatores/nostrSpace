@@ -113,7 +113,7 @@ export const GameHUD = ({
 
   const active = !showInstructions && !hud.isRespawning;
   const flying = active && !hud.onFoot;
-  const aiming = active && (!hud.onFoot || hud.onFoot.kind === 'planet');
+  const aiming = active && (!hud.onFoot || hud.onFoot.kind === 'planet' || hud.onFoot.kind === 'planetTurret');
   const near = hud.nearestBase;
   const hpPct = (hud.hp / hud.maxHp) * 100;
   const hpColor = hpPct > 55 ? 'bg-emerald-400' : hpPct > 25 ? 'bg-amber-400' : 'bg-rose-500';
@@ -335,7 +335,7 @@ export const GameHUD = ({
         </div>
       )}
 
-      {active && hud.onFoot && hud.onFoot.kind !== 'planet' && (
+      {active && hud.onFoot && hud.onFoot.kind !== 'planet' && hud.onFoot.kind !== 'planetTurret' && (
         <div className={`fixed left-4 top-20 space-y-1 px-3.5 py-2.5 ${PANEL}`}>
           <div className="max-w-56 truncate text-sm font-semibold text-violet-100">
             {hud.onFoot.own ? 'Your base' : `${hud.onFoot.name}'s base`}
@@ -374,6 +374,29 @@ export const GameHUD = ({
         </div>
       )}
 
+      {active && hud.onFoot?.kind === 'planetTurret' && (
+        <div className={`fixed left-4 top-20 w-56 space-y-1.5 px-3.5 py-2.5 ${PANEL}`}>
+          <div className="text-sm font-semibold text-emerald-300">
+            {hud.onFoot.name} · Machine Gun
+          </div>
+          <div className="text-xs text-slate-300">
+            Inside {hud.onFoot.own ? 'your outpost' : `${hud.onFoot.ownerName || 'Pilot'}'s outpost`} · Armored
+          </div>
+          <Alloy amount={hud.alloy} />
+          <Meter label="Hull" value={hud.hp} pct={hpPct} color={hpColor} />
+          {hud.onFoot.wildlife && (
+            <div className="text-xs text-slate-300">
+              Wildlife:{' '}
+              <span className="font-mono text-rose-300">
+                {hud.onFoot.wildlife.hostile ?? hud.onFoot.wildlife.hostiles ?? 0}
+              </span>{' '}
+              {(hud.onFoot.wildlife.hostile ?? hud.onFoot.wildlife.hostiles ?? 0) === 1 ? 'hostile' : 'hostiles'} ·{' '}
+              <span className="font-mono text-emerald-300">{hud.onFoot.wildlife.passive ?? 0}</span> passive
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Bottom centre: the next useful thing to press */}
       {active && (
         <div
@@ -381,8 +404,37 @@ export const GameHUD = ({
             hud.touch ? 'bottom-4 portrait:bottom-64' : 'bottom-4'
           }`}
         >
-          {hud.onFoot && hud.onFoot.kind !== 'planet' && (
+          {hud.onFoot && hud.onFoot.kind !== 'planet' && hud.onFoot.kind !== 'planetTurret' && (
             <BaseHUD foot={hud.onFoot} alloy={hud.alloy} touch={hud.touch} onAction={onAction} />
+          )}
+          {hud.onFoot?.kind === 'planetTurret' && (
+            <div className="flex flex-col items-center gap-2">
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Action
+                  keyName="E"
+                  label="Exit base"
+                  touch={hud.touch}
+                  onClick={() => onAction('exitPlanetBase')}
+                />
+                {hud.onFoot.own && hud.onFoot.planetBaseNextCost != null && (
+                  <Action
+                    keyName="U"
+                    label={`Upgrade turret (${hud.onFoot.planetBaseNextCost} alloy)`}
+                    touch={hud.touch}
+                    disabled={hud.alloy < hud.onFoot.planetBaseNextCost}
+                    onClick={() => onAction('upgradePlanetBase')}
+                  />
+                )}
+              </div>
+              {!hud.touch && (
+                <div className={`flex items-center gap-3 whitespace-nowrap px-3.5 py-1.5 text-xs text-slate-300 ${PANEL}`}>
+                  <span><Key>Mouse</Key> Aim</span>
+                  <span>Hold <Key>F</Key> / Click Rapid Fire</span>
+                  <span><Key>U</Key> Upgrade</span>
+                  <span><Key>E</Key> Exit base</span>
+                </div>
+              )}
+            </div>
           )}
           {hud.onFoot?.kind === 'planet' && (
             <div className="flex flex-col items-center gap-2">
@@ -405,6 +457,14 @@ export const GameHUD = ({
                   touch={hud.touch}
                   onClick={() => onAction('claimPlanetBase')}
                 />
+                {hud.onFoot.nearPlanetBase && (
+                  <Action
+                    keyName="E"
+                    label="Enter base · Machine gun"
+                    touch={hud.touch}
+                    onClick={() => onAction('enterPlanetBase')}
+                  />
+                )}
                 {hud.onFoot.nearOwnPlanetBase && hud.onFoot.planetBaseNextCost != null && (
                   <Action
                     keyName="U"
@@ -422,6 +482,7 @@ export const GameHUD = ({
                   <span><Key>Space</Key> Jump</span>
                   <span><Key>F</Key> / Click Shoot</span>
                   <span><Key>O</Key> Base</span>
+                  {hud.onFoot.nearPlanetBase && <span><Key>E</Key> Base gun</span>}
                   <span><Key>U</Key> Upgrade</span>
                   <span><Key>B</Key> Board (near ship)</span>
                 </div>

@@ -39,7 +39,7 @@ Fly through the atmosphere to experience **atmospheric re-entry** visuals as you
 
 ### Walkable Orbiting Bases & Planetary Bases
 - **Orbital Space Bases:** Orbital bases revolve in non-crossing orbital shells around their nearest planet, star, or black hole, spaced cleanly outside planetary atmospheres and landing zones. Fly near any base and press **`B`** to go inside. Inside your own base, spend salvaged alloy at the six window consoles to build and upgrade turrets up to level 3. Turret layouts are stored in your Nostr claim event (`Kind 30078`, tag `'nostr-space-base'`), so every pilot sees them. Alloy is stored locally in your browser.
-- **Planetary Bases:** Every pilot can also build an independent planetary outpost (`Kind 30078`, `d: 'NostrSpacePlanetBase'`) on any walkable planet without replacing their orbital space base. Press **`O`** while walking on a planet surface to build or relocate your planetary base at your current spot, and press **`U`** when standing near your outpost to spend alloy upgrading its surface defense turrets (which fire at nearby hostile wildlife and threats).
+- **Planetary Bases:** Every pilot can also build an independent planetary outpost (`Kind 30078`, `d: 'NostrSpacePlanetBase'`) on any walkable planet without replacing their orbital space base. Press **`O`** while walking on a planet surface to build or relocate your planetary base at your current spot, and press **`U`** when standing near your outpost to spend alloy upgrading its surface defense turrets (which automatically defend against **both** hostile surface wildlife and enemy ships in the sky). You can also press **`E`** near any planetary base to enter its cupola and fire the **first-person mounted machine gun**.
 - **Smart Planetary / Space Respawn:** If you are destroyed while fighting on a planet (or in space), respawn routes intelligently—returning you to your planetary base if you have one on that world, or to your orbital space base / nearest safe sector when in space.
 
 ### Real-Time Multiplayer
@@ -94,6 +94,7 @@ Fly through the atmosphere to experience **atmospheric re-entry** visuals as you
 - **`F` / Left-click**: Fire blaster (aim up at orbiting ships or shoot planetary wildlife for alloy)
 - **`O`**: Build or move your planetary base (`d: 'NostrSpacePlanetBase'`) at your current location
 - **`U`**: Upgrade defense turrets when standing near your planetary base
+- **`E`**: Enter any nearby planetary base cupola to operate its **first-person mounted machine gun** (hold **`F`** or left-click for rapid fire; press **`E`** again to exit)
 - **`B`**: Board your parked ship and lift off (must be near your ship)
 
 ## Development & Tests

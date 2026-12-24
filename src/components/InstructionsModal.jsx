@@ -92,6 +92,7 @@ export const InstructionsModal = ({
             <KeyRow keys={['Q', 'E']} label="Roll Left / Right" />
             <KeyRow keys={['O']} label="Claim Space / Build or Move Planet Base" />
             <KeyRow keys={['U']} label="Upgrade Planet Base Turret (On Foot)" />
+            <KeyRow keys={['E']} label="Enter/Exit Planet Base Machine Gun (On Foot)" />
             <KeyRow keys={['B']} label="Enter/Leave Base or Board Nearby Ship" />
             <KeyRow keys={['V']} label="Inspect Nearby Base" />
             <ul className="mt-2 space-y-1.5 text-sm text-slate-300 sm:col-span-2">
@@ -109,9 +110,11 @@ export const InstructionsModal = ({
                 Shoot orbiting asteroids, hostile ships, and planetary wildlife for alloy. Walk
                 inside your orbital base to build turrets at window consoles, or press O on a planet
                 surface to build/move a planetary outpost and U nearby to upgrade its defense
-                turrets. Return near your parked ship and press B to board and lift off. Watch
-                out—crashing into an asteroid or star is fatal, and asteroids shatter on colliding
-                with each other, planets, stars, or black holes.
+                turrets—which automatically defend against both hostile surface wildlife and enemy
+                ships in the sky. Press E near any planetary base to enter its cupola and fire the
+                first-person mounted machine gun. Return near your parked ship and press B to board
+                and lift off. Watch out—crashing into an asteroid or star is fatal, and asteroids
+                shatter on colliding with each other, planets, stars, or black holes.
               </li>
               <li>
                 Approaching too close to stars or black holes damages your hull from intense heat—pull
@@ -131,7 +134,7 @@ export const InstructionsModal = ({
               <div className="rounded-xl border border-violet-500/25 bg-violet-950/25 p-3">
                 <div className="font-semibold text-violet-300">Kind 0 &amp; 30078 — Space &amp; Planet Bases</div>
                 <p className="mt-1 text-xs text-slate-300">
-                  Own both an orbital space base and an upgradable planetary outpost with defense turrets and planetary respawn. Press O in space or on foot to claim, and U on a planet to upgrade turrets.
+                  Own both an orbital space base and an upgradable planetary outpost with defense turrets that automatically defend against both hostile surface wildlife and enemy ships in the sky, plus planetary respawn. Press O in space or on foot to claim, U on a planet to upgrade turrets, and E near any planetary base to enter its cupola and fire the first-person mounted machine gun.
                 </p>
               </div>
               <div className="rounded-xl border border-emerald-500/25 bg-emerald-950/25 p-3">
