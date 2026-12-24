@@ -86,7 +86,7 @@ const SKY_DOME_VERT = /* glsl */ `
     vDir = normalize(position);
     vec4 clip = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
     // Pin just inside far plane so sky never clips regardless of camera.far
-    gl_Position = vec4(clip.xy, clip.w * 0.9999, clip.w);
+    gl_Position = vec4(clip.xy, clip.w * 0.999999, clip.w);
   }
 `;
 
@@ -194,9 +194,7 @@ const DISTANT_GALAXY_VERT = /* glsl */ `
   varying vec2 vUv;
   void main() {
     vUv = uv;
-    vec4 clip = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    // Keep strictly behind world objects and strictly in front of sky dome (0.9999)
-    gl_Position = vec4(clip.xy, clip.w * 0.999, clip.w);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `;
 
@@ -607,17 +605,22 @@ export class GalaxyView {
       vertexShader: SKY_DOME_VERT,
       fragmentShader: SKY_DOME_FRAG,
     });
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(3400, 32, 20), this.skyDomeMat);
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(5200, 32, 20), this.skyDomeMat);
     dome.name = 'galaxy-sky-dome';
     dome.frustumCulled = false;
     dome.renderOrder = -1000;
     this.skyGroup.add(dome);
 
-    // 2. Distant extragalactic layer sorted farthest-to-nearest for clean overlap
+    // 2. Distant extragalactic layer placed strictly beyond the galaxy diameter (4200..4700 > 2200)
+    // and sorted farthest-to-nearest so depth testing keeps galaxies behind all world objects.
     const galaxies = [...(this.layout.distantGalaxies || [])].sort(
       (a, b) => (b.distance || 1800) - (a.distance || 1800)
     );
     const sharedQuadGeo = new THREE.PlaneGeometry(1, 1);
+    const rawDists = galaxies.map((dg) => (Number.isFinite(dg.distance) ? dg.distance : 1850));
+    const minRawDist = rawDists.length ? Math.min(...rawDists) : 1850;
+    const maxRawDist = rawDists.length ? Math.max(...rawDists) : 1850;
+    const rawDistSpan = maxRawDist - minRawDist;
 
     galaxies.forEach((dg, idx) => {
       const type = Number.isFinite(dg.type) ? dg.type : 0;
@@ -626,8 +629,11 @@ export class GalaxyView {
         .set(dg.dir?.x || 0, dg.dir?.y || 0, dg.dir?.z || -1)
         .normalize()
         .clone();
-      const distance = Number.isFinite(dg.distance) ? dg.distance : 1850;
-      const quadSize = (Number.isFinite(dg.size) ? dg.size : 220) * 1.35;
+      const rawDist = rawDists[idx];
+      const distT = rawDistSpan > 1e-3 ? (rawDist - minRawDist) / rawDistSpan : 0.5;
+      const targetDist = 4200 + distT * 500;
+      const rawQuadSize = (Number.isFinite(dg.size) ? dg.size : 220) * 1.35;
+      const quadSize = rawQuadSize * (targetDist / Math.max(1, rawDist));
 
       const mat = new THREE.ShaderMaterial({
         transparent: true,
@@ -652,7 +658,7 @@ export class GalaxyView {
 
       const mesh = new THREE.Mesh(sharedQuadGeo, mat);
       mesh.name = dg.id || `distant-galaxy-${idx}`;
-      mesh.position.copy(dir).multiplyScalar(distance);
+      mesh.position.copy(dir).multiplyScalar(targetDist);
       mesh.scale.set(quadSize, quadSize, 1);
       mesh.lookAt(0, 0, 0);
       mesh.rotateZ(Number.isFinite(dg.roll) ? dg.roll : 0);

@@ -6,6 +6,7 @@ import {
   planetHeight,
   rng,
   unitOnSphere,
+  updatePlanetOrbits,
 } from './planets';
 
 const DETAIL_RANGE = 150;
@@ -13,6 +14,8 @@ const DETAIL_RANGE = 150;
 const _X = new THREE.Vector3();
 const _Z = new THREE.Vector3();
 const _m4 = new THREE.Matrix4();
+const _sunTmp = new THREE.Vector3();
+const _zenithDeep = new THREE.Color(0x0c1a40);
 
 function standMatrix(p, f, h, s, out = new THREE.Matrix4()) {
   const pv = new THREE.Vector3(p.x, p.y, p.z);
@@ -67,11 +70,103 @@ function buildCloudGeo() {
 // Shared unit geometries created once for all 56 planets
 const sharedOceanGeo = new THREE.IcosahedronGeometry(1, 10);
 const sharedAtmoGeo = new THREE.IcosahedronGeometry(1, 10);
-const sharedHazeGeo = new THREE.IcosahedronGeometry(1, 8);
 const sharedTreeGeo = buildTreeGeo();
 const sharedRockGeo = buildRockGeo();
 const sharedCrystalGeo = buildCrystalGeo();
 const sharedCloudGeo = buildCloudGeo();
+
+const INNER_ATMO_VERT = /* glsl */ `
+  varying vec3 vDir;
+  varying vec3 vWorldPos;
+  varying vec3 vLocalUp;
+
+  void main() {
+    vDir = normalize(position);
+    vec4 worldPos = modelMatrix * vec4(position, 1.0);
+    vec3 planetCenter = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    vWorldPos = worldPos.xyz;
+    vec3 upVec = cameraPosition - planetCenter;
+    vLocalUp = upVec / max(length(upVec), 0.0001);
+    gl_Position = projectionMatrix * viewMatrix * worldPos;
+  }
+`;
+
+const INNER_ATMO_FRAG = /* glsl */ `
+  varying vec3 vDir;
+  varying vec3 vWorldPos;
+  varying vec3 vLocalUp;
+
+  uniform vec3 uSun;
+  uniform vec3 uHorizon;
+  uniform vec3 uZenith;
+  uniform float uInside;
+
+  void main() {
+    if (uInside <= 0.005) discard;
+
+    vec3 rayVec = vWorldPos - cameraPosition;
+    vec3 ray = rayVec / max(length(rayVec), 0.0001);
+    vec3 localUp = vLocalUp / max(length(vLocalUp), 0.0001);
+    vec3 sunDir = uSun / max(length(uSun), 0.0001);
+
+    // Observer solar elevation (+1 noon, 0 sunrise/sunset, -1 midnight)
+    float sunElev = dot(localUp, sunDir);
+    // Pixel view elevation (0 at horizon, +1 straight overhead at zenith)
+    float skyElev = max(0.0, dot(ray, localUp));
+    float horizonBase = clamp(1.0 - skyElev, 0.0, 1.0);
+    float horizonBand = pow(max(horizonBase, 0.0001), 2.2);
+
+    float dayAmt = smoothstep(-0.22, 0.32, sunElev);
+    float twX = (sunElev + 0.02) * 5.2;
+    float twilight = exp(-(twX * twX));
+
+    // Branchless pow(..., 16.0) for the solar aureole around the real parent star
+    float sunAlign = max(0.0, dot(ray, sunDir));
+    float s2 = sunAlign * sunAlign;
+    float s4 = s2 * s2;
+    float s8 = s4 * s4;
+    float sunSpot = s8 * s8 * smoothstep(-0.18, 0.12, sunElev);
+
+    // Subtle day-side limb modulation from the sky dome normal itself
+    float limbScatter = 0.85 + 0.15 * smoothstep(-0.3, 0.7, dot(normalize(vDir), sunDir));
+    float sunSide = 0.25 + 0.75 * smoothstep(-0.35, 0.85, dot(ray, sunDir));
+
+    vec3 dayCol = mix(uZenith, uHorizon, horizonBand) * limbScatter
+                + mix(uHorizon, vec3(1.0, 0.96, 0.85), 0.55) * sunSpot * 0.65;
+    vec3 nightCol = mix(vec3(0.006, 0.012, 0.035), vec3(0.02, 0.04, 0.11), horizonBand);
+    vec3 twilightCol = vec3(1.0, 0.48, 0.20) * (0.45 + 0.55 * sunSide) * (0.28 + 0.72 * horizonBand);
+
+    vec3 skyCol = mix(nightCol, dayCol, dayAmt);
+    skyCol += twilightCol * twilight * (0.35 + 0.85 * horizonBand) * 0.85;
+
+    // Semi-transparent zenith lets the real galaxy, stars, planets & black holes show overhead
+    float dayAlpha = mix(0.22, 0.62, horizonBand) + sunSpot * 0.25;
+    float twilightAlpha = mix(0.16, 0.56, horizonBand) + twilight * horizonBand * 0.2;
+    float nightAlpha = mix(0.03, 0.20, horizonBand);
+
+    float baseAlpha = mix(nightAlpha, dayAlpha, dayAmt);
+    float alpha = mix(baseAlpha, twilightAlpha, twilight);
+    alpha = clamp(alpha, 0.0, 0.90) * uInside;
+
+    gl_FragColor = vec4(skyCol, alpha);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+function computeLocalSunDir(def, fallbackDir, out) {
+  if (def.sunPosition) {
+    out.set(
+      def.sunPosition.x - def.position.x,
+      def.sunPosition.y - def.position.y,
+      def.sunPosition.z - def.position.z
+    );
+    if (out.lengthSq() > 1e-6) {
+      return out.normalize();
+    }
+  }
+  return out.copy(fallbackDir).normalize();
+}
 
 /** Builds a single nostrPlanet-style world with mountains, ocean, atmosphere, rings, and lazy surface details. */
 export function buildPlanetObject(def, sunDir) {
@@ -81,6 +176,11 @@ export function buildPlanetObject(def, sunDir) {
   const propScale = def.radius / 32;
   const group = new THREE.Group();
   group.position.set(def.position.x, def.position.y, def.position.z);
+
+  // Rotating surface container: terrain, ocean, and lazy surface props spin around the planet axis
+  const spinGroup = new THREE.Group();
+  spinGroup.rotation.y = def.spinAngle || 0;
+  group.add(spinGroup);
 
   // 1) Fast, crisp low-poly spherical terrain mesh with scaled vertex-color elevation bands
   const geo = new THREE.IcosahedronGeometry(1, 7);
@@ -139,7 +239,7 @@ export function buildPlanetObject(def, sunDir) {
     flatShading: true,
   });
   const ground = new THREE.Mesh(geo, groundMat);
-  group.add(ground);
+  spinGroup.add(ground);
 
   // 2) Ocean sphere (shared unit geometry scaled per planet; magma glow on volcanic worlds)
   const isVolcanic =
@@ -155,16 +255,12 @@ export function buildPlanetObject(def, sunDir) {
   });
   const waterMesh = new THREE.Mesh(sharedOceanGeo, waterMat);
   waterMesh.scale.setScalar(R + def.water);
-  group.add(waterMesh);
+  spinGroup.add(waterMesh);
 
   // 3) Glowing Fresnel atmosphere shell aligned toward the planet's parent star
-  const localSunDir = def.sunPosition
-    ? new THREE.Vector3(
-        def.sunPosition.x - def.position.x,
-        def.sunPosition.y - def.position.y,
-        def.sunPosition.z - def.position.z
-      ).normalize()
-    : sunDir.clone();
+  const localSunDir = computeLocalSunDir(def, sunDir, new THREE.Vector3());
+  const horizonColor = new THREE.Color(pal.horizon);
+  const zenithColor = horizonColor.clone().lerp(_zenithDeep, 0.58);
 
   const atmoMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -172,7 +268,7 @@ export function buildPlanetObject(def, sunDir) {
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     uniforms: {
-      c: { value: new THREE.Color(pal.horizon) },
+      c: { value: horizonColor },
       uSun: { value: localSunDir },
       k: { value: 1.05 },
     },
@@ -194,7 +290,7 @@ export function buildPlanetObject(def, sunDir) {
       uniform vec3 c;
       uniform float k;
       void main() {
-        float fresnel = max(0.0, -dot(vNormal, vEye));
+        float fresnel = max(0.0001, -dot(vNormal, vEye));
         float twilight = 1.0 - abs(vSun * 2.0 - 1.0);
         vec3 col = mix(c, vec3(1.0, 0.52, 0.28), twilight * 0.52);
         float alpha = pow(fresnel, 2.4) * 1.15 * k * (0.28 + 0.72 * vSun);
@@ -206,17 +302,24 @@ export function buildPlanetObject(def, sunDir) {
   atmo.scale.setScalar(def.atmoRadius);
   group.add(atmo);
 
-  // Subtle inner atmosphere haze visible from inside the shell
-  const innerAtmoMat = new THREE.MeshBasicMaterial({
-    color: pal.horizon,
-    side: THREE.FrontSide,
+  // Stellar-Conquest-style inner atmospheric sky dome (envelops horizon, keeps zenith translucent)
+  const innerAtmoMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
     transparent: true,
-    opacity: 0.08,
     depthWrite: false,
-    blending: THREE.AdditiveBlending,
+    blending: THREE.NormalBlending,
+    uniforms: {
+      uSun: { value: localSunDir.clone() },
+      uHorizon: { value: horizonColor.clone() },
+      uZenith: { value: zenithColor },
+      uInside: { value: 0.0 },
+    },
+    vertexShader: INNER_ATMO_VERT,
+    fragmentShader: INNER_ATMO_FRAG,
   });
-  const innerAtmo = new THREE.Mesh(sharedHazeGeo, innerAtmoMat);
-  innerAtmo.scale.setScalar(def.atmoRadius * 0.99);
+  const innerAtmo = new THREE.Mesh(sharedAtmoGeo, innerAtmoMat);
+  innerAtmo.scale.setScalar(def.atmoRadius * 0.985);
+  innerAtmo.visible = false;
   group.add(innerAtmo);
 
   // 4) Optional planetary rings
@@ -239,6 +342,7 @@ export function buildPlanetObject(def, sunDir) {
   let detailGroup = null;
   let clouds = null;
   let cloudData = null;
+  let label = null;
 
   const buildDetails = () => {
     detailGroup = new THREE.Group();
@@ -311,22 +415,32 @@ export function buildPlanetObject(def, sunDir) {
     clouds.instanceMatrix.needsUpdate = true;
     detailGroup.add(clouds);
 
-    const label = new FLAT.TextSprite(
-      new FLAT.TextTexture(`${def.name} · ${def.gravityRatio.toFixed(2)}g`, { color: pal.radar })
-    );
-    label.position.y = def.atmoRadius + 2.8;
-    label.setScale(0.014);
-    detailGroup.add(label);
+    spinGroup.add(detailGroup);
 
-    group.add(detailGroup);
+    if (!label) {
+      label = new FLAT.TextSprite(
+        new FLAT.TextTexture(`${def.name} · ${def.gravityRatio.toFixed(2)}g`, { color: pal.radar })
+      );
+      label.position.y = def.atmoRadius + 2.8;
+      label.setScale(0.014);
+      group.add(label);
+    }
   };
 
   return {
     def,
     group,
+    spinGroup,
     atmoMat,
     innerAtmoMat,
     update(dt, playerDist) {
+      // Sync orbital position, axial spin, and starward light direction each frame
+      group.position.set(def.position.x, def.position.y, def.position.z);
+      spinGroup.rotation.y = def.spinAngle || 0;
+      computeLocalSunDir(def, sunDir, _sunTmp);
+      atmoMat.uniforms.uSun.value.copy(_sunTmp);
+      innerAtmoMat.uniforms.uSun.value.copy(_sunTmp);
+
       const inDetailRange = playerDist < DETAIL_RANGE;
       if (inDetailRange && !detailGroup) {
         buildDetails();
@@ -343,11 +457,22 @@ export function buildPlanetObject(def, sunDir) {
           clouds.instanceMatrix.needsUpdate = true;
         }
       }
+      if (label) {
+        label.visible = inDetailRange;
+      }
 
-      // Boost inner haze softly when inside the atmosphere
-      const inside = playerDist < def.atmoRadius;
-      innerAtmoMat.opacity = inside ? 0.14 : 0.06;
-      atmoMat.uniforms.k.value = inside ? 0.72 : 1.05;
+      // Smoothly engage the inner sky dome from outer atmosphere entry down to the surface
+      const fadeOuter = def.atmoRadius * 1.45;
+      const fadeInner = def.radius + 4;
+      const insideT = THREE.MathUtils.clamp(
+        (fadeOuter - playerDist) / Math.max(0.001, fadeOuter - fadeInner),
+        0,
+        1
+      );
+      const inside = insideT * insideT * (3 - 2 * insideT);
+      innerAtmoMat.uniforms.uInside.value = inside;
+      innerAtmo.visible = inside > 0.005;
+      atmoMat.uniforms.k.value = THREE.MathUtils.lerp(1.05, 0.72, inside);
     },
   };
 }
@@ -368,6 +493,7 @@ export class PlanetSystem {
   }
 
   update(dt, playerPos) {
+    updatePlanetOrbits(dt);
     for (const item of this.items) {
       const d = playerPos
         ? Math.hypot(
