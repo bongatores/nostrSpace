@@ -348,12 +348,29 @@ export const GameHUD = ({
       )}
 
       {active && hud.onFoot?.kind === 'planet' && (
-        <div className={`fixed left-4 top-20 space-y-1 px-3.5 py-2.5 ${PANEL}`}>
+        <div className={`fixed left-4 top-20 w-56 space-y-1.5 px-3.5 py-2.5 ${PANEL}`}>
           <div className="text-sm font-semibold text-teal-200">{hud.onFoot.name}</div>
           <div className="text-xs text-slate-300">
             Gravity <span className="font-mono text-teal-300">{hud.onFoot.gravityRatio.toFixed(2)}g</span>
             {hud.onFoot.wet ? ' · wading' : ''}
           </div>
+          <Alloy amount={hud.alloy} />
+          <Meter label="Hull" value={hud.hp} pct={hpPct} color={hpColor} />
+          {hud.onFoot.wildlife && (
+            <div className="text-xs text-slate-300">
+              Wildlife:{' '}
+              <span className="font-mono text-rose-300">
+                {hud.onFoot.wildlife.hostile ?? hud.onFoot.wildlife.hostiles ?? 0}
+              </span>{' '}
+              {(hud.onFoot.wildlife.hostile ?? hud.onFoot.wildlife.hostiles ?? 0) === 1 ? 'hostile' : 'hostiles'} ·{' '}
+              <span className="font-mono text-emerald-300">{hud.onFoot.wildlife.passive ?? 0}</span> passive
+            </div>
+          )}
+          {(hud.onFoot.canBoardShip || hud.onFoot.shipDist != null) && (
+            <div className={`text-xs ${hud.onFoot.canBoardShip ? 'font-medium text-emerald-300' : 'text-slate-300'}`}>
+              {hud.onFoot.canBoardShip ? 'Ship ready nearby' : `Ship ${hud.onFoot.shipDist} u away`}
+            </div>
+          )}
         </div>
       )}
 
@@ -369,19 +386,44 @@ export const GameHUD = ({
           )}
           {hud.onFoot?.kind === 'planet' && (
             <div className="flex flex-col items-center gap-2">
-              <Action
-                keyName="B"
-                label="Board ship"
-                touch={hud.touch}
-                onClick={() => onAction('leave')}
-              />
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {hud.onFoot.canBoardShip ? (
+                  <Action
+                    keyName="B"
+                    label="Board ship"
+                    touch={hud.touch}
+                    onClick={() => onAction('leave')}
+                  />
+                ) : (
+                  <div className={`px-3 py-1.5 text-xs text-slate-300 ${PANEL}`}>
+                    Walk to your ship ({hud.onFoot.shipDist ?? 0} u) to fly
+                  </div>
+                )}
+                <Action
+                  keyName="O"
+                  label={hud.onFoot.hasPlanetBase ? 'Move planet base' : 'Build planet base'}
+                  touch={hud.touch}
+                  onClick={() => onAction('claimPlanetBase')}
+                />
+                {hud.onFoot.nearOwnPlanetBase && hud.onFoot.planetBaseNextCost != null && (
+                  <Action
+                    keyName="U"
+                    label={`Upgrade turret (${hud.onFoot.planetBaseNextCost} alloy)`}
+                    touch={hud.touch}
+                    disabled={hud.alloy < hud.onFoot.planetBaseNextCost}
+                    onClick={() => onAction('upgradePlanetBase')}
+                  />
+                )}
+              </div>
               {!hud.touch && (
                 <div className={`flex items-center gap-3 whitespace-nowrap px-3.5 py-1.5 text-xs text-slate-300 ${PANEL}`}>
                   <span><Key>WASD</Key> Walk</span>
                   <span><Key>Shift</Key> Run</span>
                   <span><Key>Space</Key> Jump</span>
                   <span><Key>F</Key> / Click Shoot</span>
-                  <span><Key>B</Key> Board ship</span>
+                  <span><Key>O</Key> Base</span>
+                  <span><Key>U</Key> Upgrade</span>
+                  <span><Key>B</Key> Board (near ship)</span>
                 </div>
               )}
             </div>

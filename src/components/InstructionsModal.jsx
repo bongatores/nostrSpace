@@ -90,8 +90,9 @@ export const InstructionsModal = ({
             <KeyRow keys={['Space', 'F']} label="Fire Lasers (or Click)" />
             <KeyRow keys={['X']} label="Call In Enemy Scouts" />
             <KeyRow keys={['Q', 'E']} label="Roll Left / Right" />
-            <KeyRow keys={['O']} label="Claim Sector / Move Base" />
-            <KeyRow keys={['B']} label="Enter or Leave a Base" />
+            <KeyRow keys={['O']} label="Claim Space / Build or Move Planet Base" />
+            <KeyRow keys={['U']} label="Upgrade Planet Base Turret (On Foot)" />
+            <KeyRow keys={['B']} label="Enter/Leave Base or Board Nearby Ship" />
             <KeyRow keys={['V']} label="Inspect Nearby Base" />
             <ul className="mt-2 space-y-1.5 text-sm text-slate-300 sm:col-span-2">
               <li>
@@ -105,10 +106,12 @@ export const InstructionsModal = ({
                 stretches near the rim.
               </li>
               <li>
-                Shoot orbiting asteroids and enemies for alloy, then walk inside your base to spend
-                it on turrets at the window consoles. Watch out—crashing into an asteroid or star is
-                fatal, and asteroids shatter on colliding with each other, planets, stars, or black
-                holes.
+                Shoot orbiting asteroids, hostile ships, and planetary wildlife for alloy. Walk
+                inside your orbital base to build turrets at window consoles, or press O on a planet
+                surface to build/move a planetary outpost and U nearby to upgrade its defense
+                turrets. Return near your parked ship and press B to board and lift off. Watch
+                out—crashing into an asteroid or star is fatal, and asteroids shatter on colliding
+                with each other, planets, stars, or black holes.
               </li>
               <li>
                 Approaching too close to stars or black holes damages your hull from intense heat—pull
@@ -122,22 +125,28 @@ export const InstructionsModal = ({
               <div className="rounded-xl border border-rose-500/25 bg-rose-950/25 p-3">
                 <div className="font-semibold text-rose-300">Kind 1 — Short Notes</div>
                 <p className="mt-1 text-xs text-slate-300">
-                  Hostile ships that patrol the map, lock onto the first pilot they find, then flank and fire.
+                  Hostile ships that patrol the map, lock onto the first pilot they find, then flank and fire—and spawn hostile creatures when you are on a planet.
                 </p>
               </div>
               <div className="rounded-xl border border-violet-500/25 bg-violet-950/25 p-3">
-                <div className="font-semibold text-violet-300">Kind 0 &amp; 30078 — Bases</div>
+                <div className="font-semibold text-violet-300">Kind 0 &amp; 30078 — Space &amp; Planet Bases</div>
                 <p className="mt-1 text-xs text-slate-300">
-                  Profiles generate orbital defense stations that shoot nearby enemies. Press O to claim your coordinates.
+                  Own both an orbital space base and an upgradable planetary outpost with defense turrets and planetary respawn. Press O in space or on foot to claim, and U on a planet to upgrade turrets.
+                </p>
+              </div>
+              <div className="rounded-xl border border-emerald-500/25 bg-emerald-950/25 p-3">
+                <div className="font-semibold text-emerald-300">Kind 6, 7 &amp; 9735 — Planetary Wildlife</div>
+                <p className="mt-1 text-xs text-slate-300">
+                  Nostr reposts (Kind 6), reactions (Kind 7), and zaps (Kind 9735) spawn biome-specific hostile and passive creatures on planets—all killable for alloy!
                 </p>
               </div>
               <div className="rounded-xl border border-teal-500/25 bg-teal-950/25 p-3">
                 <div className="font-semibold text-teal-300">Spherical Planets</div>
                 <p className="mt-1 text-xs text-slate-300">
-                  Explore 56 walkable planets across 7 biomes orbiting 14 spectral star systems—including Orunia, Veldor, and Lumwen in Solis Prime. Press B near any surface to land and walk with your blaster.
+                  Explore 56 walkable planets across 7 biomes orbiting 14 spectral star systems—including Orunia, Veldor, and Lumwen in Solis Prime. Press B near any surface to land with atmospheric re-entry and walk with your blaster; walk back near your parked ship and press B to board.
                 </p>
               </div>
-              <div className="rounded-xl border border-amber-500/25 bg-amber-950/25 p-3">
+              <div className="rounded-xl border border-amber-500/25 bg-amber-950/25 p-3 sm:col-span-2">
                 <div className="font-semibold text-amber-300">Spiral Galaxy &amp; Singularities</div>
                 <p className="mt-1 text-xs text-slate-300">
                   Navigate a 3-arm spiral galaxy anchored by Cypher Core and rogue black holes with gravitational lensing, spectral star systems, orbiting asteroid belts, and distant galaxies on the horizon. Keep a safe distance—stellar and accretion heat damage your hull, and crashing into a star or asteroid is fatal.

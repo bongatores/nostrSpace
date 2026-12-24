@@ -8,8 +8,13 @@ NostrSpace transforms decentralized Nostr activity into a playable 3D sector pow
 
 ### Nostr-Driven World Generation
 - **Profiles (Kind 0):** Each Nostr profile (`npub`) creates an orbital base station in 3D space with automatic turret defenses.
-- **Short Text Notes (Kind 1):** Spawn hostile interceptor ships that patrol the sector, lock onto the first pilot in sensor range, flank, evade, and search if you escape. Above planets, enemies hold safe orbit (`radius + 22`) and fire downward at grounded pilots.
-- **Claimed Bases (Kind 30078):** Claim space ahead of your ship to place or move your own base (`nostr-space-position`) and publish your turret bay upgrades (`nostr-space-base`).
+- **Short Text Notes (Kind 1):** Spawn hostile interceptor ships that patrol the sector, lock onto the first pilot in sensor range, flank, evade, and search if you escape. Above planets, enemies hold safe orbit (`radius + 22`) and fire downward at grounded pilots—and when walking on a planet, incoming Kind 1 notes also spawn hostile surface wildlife.
+- **Planetary Wildlife (Kind 6, Kind 7, Kind 9735 & Kind 1):** Live Nostr activity populates planetary surfaces with biome-specific procedural 3D fauna across all 7 biomes:
+  - **Kind 6 (Reposts) & Kind 1 (Notes):** Spawn hostile predators that pursue nearby pilots and deal melee damage.
+  - **Kind 7 (Reactions):** Spawn passive grazers that roam the terrain.
+  - **Kind 9735 (Zaps):** Spawn rare golden creatures with an emissive aura and higher alloy rewards.
+  - All creatures—passive, golden, and hostile—can be targeted with your blaster to salvage alloy and score points.
+- **Claimed Space & Planetary Bases (Kind 30078):** Claim space ahead of your ship to place or move your orbital space base (`nostr-space-position` / `nostr-space-base`), and claim ground on any planet to build or relocate an independent planetary outpost (`d: 'NostrSpacePlanetBase'`).
 - **Peer Discovery (Kind 42):** Coordinates PeerJS multiplayer hub discovery via the NostrChat channel (`nostr-space`).
 
 ### 3-Arm Spiral Galaxy, Singularities & Distant Galaxies
@@ -24,7 +29,7 @@ NostrSpace transforms decentralized Nostr activity into a playable 3D sector pow
 - **Lumwen** (Glacier biome, `0.78g` low gravity).
 - Plus **Pyraxis** and 52 other worlds scattered across the remaining 13 star systems.
 
-Fly through the atmosphere and approach the surface (`alt ≤ 9 u`) to land and step out on foot. Walk around the entire globe with great-circle movement (or stand still and watch the sun rise and set as your planet rotates), wade across lakes, jump under each planet's true gravity, and aim skyward with your blaster (`F` or left-click) to fight orbiting enemy ships.
+Fly through the atmosphere to experience **atmospheric re-entry** visuals as you descend toward a world (`alt ≤ 9 u`), then press **`B`** to make a grounded ship landing and step out on foot beside your parked ship. Walk around the entire globe with great-circle movement (or stand still and watch the sun rise and set as your planet rotates), wade across lakes, jump under each planet's true gravity, and aim skyward with your blaster (`F` or left-click) to fight orbiting enemy ships or hunt planetary wildlife for alloy. When you are ready to fly again, walk back to your parked ship and press **`B`** (proximity-to-ship boarding) to climb aboard and lift off.
 
 ### Solid Physics & Combat
 - **Base, Enemy, Ship & Projectile Collisions:** Stations, enemy ships, and the player ship all have solid collision physics (`physics.js`) so ships bounce and slide off hulls instead of passing through them. Crashing directly into an asteroid or star is fatal.
@@ -32,8 +37,10 @@ Fly through the atmosphere and approach the surface (`alt ≤ 9 u`) to land and 
 - **Shield Feedback:** Bolts and hard ship impacts spark against orbital defense rings without damaging a base from its own turrets.
 - **Orbiting Asteroids & Mining:** Asteroids orbit stars and black holes across the galaxy and shatter on colliding with each other, planets, stars, or black holes. Shoot them to salvage alloy for turret upgrades—just don't collide with them.
 
-### Walkable Orbiting Bases & Upgrades
-Orbital bases revolve in non-crossing orbital shells around their nearest planet, star, or black hole, spaced cleanly outside planetary atmospheres and landing zones. Fly near any base and press **`B`** to go inside. Inside your own base, spend salvaged alloy at the six window consoles to build and upgrade turrets up to level 3. Turret layouts are stored in your Nostr claim event (`Kind 30078`, tag `'nostr-space-base'`), so every pilot sees them. Alloy is stored locally in your browser.
+### Walkable Orbiting Bases & Planetary Bases
+- **Orbital Space Bases:** Orbital bases revolve in non-crossing orbital shells around their nearest planet, star, or black hole, spaced cleanly outside planetary atmospheres and landing zones. Fly near any base and press **`B`** to go inside. Inside your own base, spend salvaged alloy at the six window consoles to build and upgrade turrets up to level 3. Turret layouts are stored in your Nostr claim event (`Kind 30078`, tag `'nostr-space-base'`), so every pilot sees them. Alloy is stored locally in your browser.
+- **Planetary Bases:** Every pilot can also build an independent planetary outpost (`Kind 30078`, `d: 'NostrSpacePlanetBase'`) on any walkable planet without replacing their orbital space base. Press **`O`** while walking on a planet surface to build or relocate your planetary base at your current spot, and press **`U`** when standing near your outpost to spend alloy upgrading its surface defense turrets (which fire at nearby hostile wildlife and threats).
+- **Smart Planetary / Space Respawn:** If you are destroyed while fighting on a planet (or in space), respawn routes intelligently—returning you to your planetary base if you have one on that world, or to your orbital space base / nearest safe sector when in space.
 
 ### Real-Time Multiplayer
 - **PeerJS Sync:** Player ship/astronaut movement and gunfire sync directly between peers.
@@ -84,8 +91,10 @@ Orbital bases revolve in non-crossing orbital shells around their nearest planet
 - **`W` / `A` / `S` / `D`**: Walk (great-circle around the globe)
 - **`Shift`**: Run
 - **`Space`**: Jump (under the planet's gravity)
-- **`F` / Left-click**: Fire blaster (aim up to hit orbiting ships)
-- **`B`**: Board your ship and lift off
+- **`F` / Left-click**: Fire blaster (aim up at orbiting ships or shoot planetary wildlife for alloy)
+- **`O`**: Build or move your planetary base (`d: 'NostrSpacePlanetBase'`) at your current location
+- **`U`**: Upgrade defense turrets when standing near your planetary base
+- **`B`**: Board your parked ship and lift off (must be near your ship)
 
 ## Development & Tests
 

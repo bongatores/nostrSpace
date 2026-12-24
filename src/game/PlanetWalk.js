@@ -15,6 +15,8 @@ import {
 
 const _X = new THREE.Vector3();
 const _Z = new THREE.Vector3();
+const _pUp = new THREE.Vector3();
+const _pFwd = new THREE.Vector3();
 const _basis = new THREE.Matrix4();
 
 /**
@@ -32,7 +34,10 @@ export class PlanetWalk {
     this.up = new THREE.Vector3(0, 1, 0); // unit vector in the planet's local rotating frame
     this.forward = new THREE.Vector3(0, 0, 1); // tangent facing direction in planet-local frame
     this.parkedLocalDir = new THREE.Vector3(0, 1, 0);
-    this.parkedAlt = 0.8;
+    this.parkedLocalFwd = new THREE.Vector3(0, 0, 1);
+    this.parkedAlt = 0.24;
+    this._parkedWorldPos = new THREE.Vector3();
+    this.landingBeacon = null;
     this._worldUp = new THREE.Vector3(0, 1, 0);
     this._worldForward = new THREE.Vector3(0, 0, 1);
     this.altitude = 0; // height above local ground
@@ -49,34 +54,19 @@ export class PlanetWalk {
     this._look = new THREE.Vector3();
   }
 
-  enter(planetDef, shipPos, hue, scene) {
-    this.active = true;
-    this.planet = planetDef;
-    const dx = shipPos.x - planetDef.position.x;
-    const dy = shipPos.y - planetDef.position.y;
-    const dz = shipPos.z - planetDef.position.z;
-    const dist = Math.hypot(dx, dy, dz);
-    const worldUp =
-      dist > 0.01
-        ? { x: dx / dist, y: dy / dist, z: dz / dist }
-        : { x: 0, y: 1, z: 0 };
-    const loc = worldDirToPlanetLocal(planetDef, worldUp);
-    this.up.set(loc.x, loc.y, loc.z).normalize();
-
-    this.parkedLocalDir.copy(this.up);
-    this.parkedAlt = Math.max(0.5, dist - (planetDef.radius + planetGround(planetDef, loc)));
-
-    const t = anyTangent(this.up);
-    this.forward.set(t.x, t.y, t.z);
-    // Step slightly out from the parked ship so you don't spawn inside it
-    glideOnSphere(this.up, this.forward, 2.0, planetDef.radius);
-    tangentOnSphere(this.up, this.forward);
-
-    this.altitude = 0;
-    this.vy = 0;
-    this.pitch = 0.24;
-    this.speed = 0;
-    this.wet = planetWet(planetDef, this.up);
+  _buildAstronautAndBeacon(hue, scene) {
+    if (this.body) {
+      scene.remove(this.body.root);
+      this.body = null;
+    }
+    if (this.landingBeacon) {
+      scene.remove(this.landingBeacon);
+      this.landingBeacon.traverse((obj) => {
+        obj.geometry?.dispose?.();
+        obj.material?.dispose?.();
+      });
+      this.landingBeacon = null;
+    }
 
     this.body = buildAstronaut(hue);
     this.body.root.scale.setScalar(0.55);
@@ -95,16 +85,115 @@ export class PlanetWalk {
     this.blaster = blaster;
     this.recoil = 0;
     scene.add(this.body.root);
+
+    // Glowing cyan landing beacon ring + vertical beam so the parked ship is always visible
+    const beacon = new THREE.Group();
+    const ringGeo = new THREE.TorusGeometry(0.9, 0.045, 8, 24);
+    ringGeo.rotateX(Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x38f9d7,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.position.y = 0.06;
+    beacon.add(ring);
+
+    const beamGeo = new THREE.CylinderGeometry(0.05, 0.14, 3.2, 8);
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: 0x38f9d7,
+      transparent: true,
+      opacity: 0.22,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const beam = new THREE.Mesh(beamGeo, beamMat);
+    beam.position.y = 1.6;
+    beacon.add(beam);
+
+    this.landingBeacon = beacon;
+    scene.add(beacon);
+
     this.syncTransform();
+    this.getParkedShipTransform();
+  }
+
+  enter(planetDef, shipPos, hue, scene) {
+    this.active = true;
+    this.planet = planetDef;
+    const dx = shipPos.x - planetDef.position.x;
+    const dy = shipPos.y - planetDef.position.y;
+    const dz = shipPos.z - planetDef.position.z;
+    const dist = Math.hypot(dx, dy, dz);
+    const worldUp =
+      dist > 0.01
+        ? { x: dx / dist, y: dy / dist, z: dz / dist }
+        : { x: 0, y: 1, z: 0 };
+    const loc = worldDirToPlanetLocal(planetDef, worldUp);
+    this.up.set(loc.x, loc.y, loc.z).normalize();
+
+    const t = anyTangent(this.up);
+    this.forward.set(t.x, t.y, t.z);
+
+    this.parkedLocalDir.copy(this.up);
+    this.parkedLocalFwd.copy(this.forward);
+    this.parkedAlt = 0.24;
+
+    // Step out from the parked ship so you don't spawn inside it
+    glideOnSphere(this.up, this.forward, 2.8, planetDef.radius);
+    tangentOnSphere(this.up, this.forward);
+
+    this.altitude = 0;
+    this.vy = 0;
+    this.pitch = 0.24;
+    this.speed = 0;
+    this.wet = planetWet(planetDef, this.up);
+
+    this._buildAstronautAndBeacon(hue, scene);
+  }
+
+  enterAtSpot(planetDef, astronautLocalDir, shipLocalDir, hue, scene) {
+    this.active = true;
+    this.planet = planetDef;
+
+    this.up.set(astronautLocalDir.x, astronautLocalDir.y, astronautLocalDir.z).normalize();
+    this.parkedLocalDir.set(shipLocalDir.x, shipLocalDir.y, shipLocalDir.z).normalize();
+
+    const tShip = anyTangent(this.parkedLocalDir);
+    this.parkedLocalFwd.set(tShip.x, tShip.y, tShip.z);
+    this.parkedAlt = 0.24;
+
+    const tAst = anyTangent(this.up);
+    this.forward.set(tAst.x, tAst.y, tAst.z);
+    tangentOnSphere(this.up, this.forward);
+
+    this.altitude = 0;
+    this.vy = 0;
+    this.pitch = 0.24;
+    this.speed = 0;
+    this.wet = planetWet(planetDef, this.up);
+
+    this._buildAstronautAndBeacon(hue, scene);
   }
 
   leave(scene) {
     if (!this.active) return;
     if (this.body) scene.remove(this.body.root);
+    if (this.landingBeacon) {
+      scene.remove(this.landingBeacon);
+      this.landingBeacon.traverse((obj) => {
+        obj.geometry?.dispose?.();
+        obj.material?.dispose?.();
+      });
+    }
     this.active = false;
     this.planet = null;
     this.body = null;
     this.blaster = null;
+    this.landingBeacon = null;
     this.recoil = 0;
   }
 
@@ -112,17 +201,49 @@ export class PlanetWalk {
     this.recoil = 1;
   }
 
+  /** Computes the parked ship's upright ground-level world position & quaternion and syncs the beacon. */
+  getParkedShipTransform(posOut = new THREE.Vector3(), quatOut = new THREE.Quaternion()) {
+    if (!this.planet) return { position: posOut, quaternion: quatOut };
+    const wUp = planetLocalToWorldDir(this.planet, this.parkedLocalDir);
+    const wFwd = planetLocalToWorldDir(this.planet, this.parkedLocalFwd);
+    _pUp.set(wUp.x, wUp.y, wUp.z).normalize();
+    _pFwd.set(wFwd.x, wFwd.y, wFwd.z).normalize();
+
+    const groundR = this.planet.radius + planetGround(this.planet, this.parkedLocalDir);
+    const rad = groundR + this.parkedAlt;
+    posOut.set(
+      this.planet.position.x + _pUp.x * rad,
+      this.planet.position.y + _pUp.y * rad,
+      this.planet.position.z + _pUp.z * rad
+    );
+
+    _X.crossVectors(_pUp, _pFwd).normalize();
+    _Z.crossVectors(_X, _pUp).normalize();
+    _basis.makeBasis(_X, _pUp, _Z);
+    quatOut.setFromRotationMatrix(_basis);
+
+    this._parkedWorldPos.copy(posOut);
+    if (this.landingBeacon) {
+      this.landingBeacon.position.set(
+        this.planet.position.x + _pUp.x * groundR,
+        this.planet.position.y + _pUp.y * groundR,
+        this.planet.position.z + _pUp.z * groundR
+      );
+      this.landingBeacon.quaternion.copy(quatOut);
+    }
+
+    return { position: posOut, quaternion: quatOut };
+  }
+
   /** Returns the parked ship's world position as the planet spins and orbits. */
   getParkedShipWorldPos(out = new THREE.Vector3()) {
-    if (!this.planet) return out;
-    const wDir = planetLocalToWorldDir(this.planet, this.parkedLocalDir);
-    const rad =
-      this.planet.radius + planetGround(this.planet, this.parkedLocalDir) + this.parkedAlt;
-    return out.set(
-      this.planet.position.x + wDir.x * rad,
-      this.planet.position.y + wDir.y * rad,
-      this.planet.position.z + wDir.z * rad
-    );
+    return this.getParkedShipTransform(out).position;
+  }
+
+  /** Distance from the astronaut to the parked ship. */
+  distanceToParkedShip() {
+    if (!this.planet) return Infinity;
+    return this.worldPos.distanceTo(this._parkedWorldPos);
   }
 
   /** Returns the astronaut's current radial up vector in world space. */
