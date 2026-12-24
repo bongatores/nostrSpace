@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as B from './base.js';
+import { HomeBase } from './HomeBase.js';
 
 test('turret bays survive the trip through Nostr', () => {
   const bays = [3, 0, 1, 2, 0, 0];
@@ -24,4 +25,93 @@ test('a new pilot can afford a turret, and levels always help', () => {
   assert.ok(B.STARTING_ALLOY >= B.nextCost(0));
   assert.equal(B.nextCost(B.MAX_LEVEL), null);
   assert.ok(B.fireInterval(3) < B.fireInterval(2) && B.fireInterval(2) < B.fireInterval(1));
+});
+
+test('HomeBase stores space base and planetary base independently and persists both', () => {
+  const store = new Map();
+  const prevStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+  };
+
+  try {
+    const home = new HomeBase();
+    home.open('pubkey-abc');
+    home.place = { x: 10, y: 20, z: 30 };
+    home.collect(200);
+
+    // Upgrade space base bay 0 to level 1
+    assert.equal(home.upgrade(0), null);
+    assert.deepEqual(home.bays, [1, 0, 0, 0, 0, 0]);
+    assert.equal(home.planetBase, null);
+    assert.equal(home.nextPlanetUpgrade(), null);
+
+    // Establish planetary base with default bays -> [1, 0, 0, 0, 0, 0]
+    home.setPlanetBase('orunia', { x: 0, y: 1, z: 0 });
+    assert.deepEqual(home.planetBase, {
+      planetId: 'orunia',
+      dir: { x: 0, y: 1, z: 0 },
+      bays: [1, 0, 0, 0, 0, 0],
+      createdAt: 0,
+      unpublished: true,
+    });
+    // Space base remained untouched
+    assert.deepEqual(home.bays, [1, 0, 0, 0, 0, 0]);
+    assert.deepEqual(home.place, { x: 10, y: 20, z: 30 });
+
+    // Upgrade planetary turret -> bay 1 goes 0 -> 1 (cost 20)
+    const alloyBefore = home.alloy;
+    const res = home.upgradePlanetTurret();
+    assert.deepEqual(res, { ok: true, bay: 1, level: 1, cost: B.TURRET_COST[0] });
+    assert.equal(home.alloy, alloyBefore - B.TURRET_COST[0]);
+    assert.deepEqual(home.planetBase.bays, [1, 1, 0, 0, 0, 0]);
+    assert.equal(home.planetBase.unpublished, true);
+    // Space base bays still untouched
+    assert.deepEqual(home.bays, [1, 0, 0, 0, 0, 0]);
+
+    // Updating planet location with bays = null preserves existing planet bays
+    home.setPlanetBase('veldor', { x: 1, y: 0, z: 0 }, null, 1700000000, false);
+    assert.deepEqual(home.planetBase.bays, [1, 1, 0, 0, 0, 0]);
+    assert.equal(home.planetBase.planetId, 'veldor');
+    assert.equal(home.planetBase.unpublished, false);
+
+    // Reload from localStorage into a fresh HomeBase instance
+    const reloaded = new HomeBase();
+    reloaded.open('pubkey-abc');
+    assert.deepEqual(reloaded.bays, [1, 0, 0, 0, 0, 0]);
+    assert.deepEqual(reloaded.place, { x: 10, y: 20, z: 30 });
+    assert.deepEqual(reloaded.planetBase, {
+      planetId: 'veldor',
+      dir: { x: 1, y: 0, z: 0 },
+      bays: [1, 1, 0, 0, 0, 0],
+      createdAt: 1700000000,
+      unpublished: false,
+    });
+  } finally {
+    if (prevStorage === undefined) {
+      delete globalThis.localStorage;
+    } else {
+      globalThis.localStorage = prevStorage;
+    }
+  }
+});
+
+test('upgradePlanetTurret checks alloy and max level cleanly', () => {
+  const home = new HomeBase();
+  home.alloy = 10;
+  home.setPlanetBase('orunia', { x: 0, y: 0, z: 1 });
+
+  // Needs 20 alloy to upgrade bay 1 from 0 -> 1, has 10
+  const poor = home.upgradePlanetTurret();
+  assert.equal(poor.ok, false);
+  assert.match(poor.reason, /Need 10 more alloy/);
+  assert.deepEqual(home.planetBase.bays, [1, 0, 0, 0, 0, 0]);
+
+  // Max out all 6 bays at level 3
+  home.alloy = 500;
+  home.setPlanetBase('orunia', { x: 0, y: 0, z: 1 }, [3, 3, 3, 3, 3, 3]);
+  assert.equal(home.nextPlanetUpgrade(), null);
+  const maxed = home.upgradePlanetTurret();
+  assert.deepEqual(maxed, { ok: false, reason: 'All planetary turrets are at max level' });
 });

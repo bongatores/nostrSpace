@@ -63,10 +63,16 @@ export const GAME_CONSTANTS = {
     KIND_ENTERED_GAME: 42,
     KIND_SHORT_TEXT_NOTE: 1,
     KIND_METADATA_PROFILE: 0,
+    KIND_REPOST: 6,
+    KIND_REACTION: 7,
+    KIND_ZAP_RECEIPT: 9735,
     KIND_CUSTOM_APP_DATA: 30078,
     NOSTR_SPACE_TAG: 'nostr-space',
     NOSTR_SPACE_POSITION_TAG: 'nostr-space-position',
     NOSTR_SPACE_BASE_TAG: 'nostr-space-base', // deck and modules, inside the claim event
+    NOSTR_SPACE_PLANET_BASE_D: 'NostrSpacePlanetBase',
+    NOSTR_SPACE_PLANET_TAG: 'nostr-space-planet',
+    NOSTR_SPACE_PLANET_DIR_TAG: 'nostr-space-planet-dir',
     NOSTR_SPACE_MOVEMENT_TAG: 'nostr-space-movement', // If ephemeral events are re-enabled
     NOSTR_SPACE_SHOOT_TAG: 'nostr-space-shoot', // If ephemeral events are re-enabled
     NOSTR_ASSETS_PUBKEY: '6c0fde2a3b2e481e21bdf09b377e0c3e5391bf0353db06ab37c88945a8a77402', // Keep if LNC still checks this, otherwise remove

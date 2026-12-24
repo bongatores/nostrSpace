@@ -1,4 +1,4 @@
-import { STARTING_ALLOY, emptyBays, nextCost, parseTurrets, serializeTurrets } from './base';
+import { MAX_LEVEL, STARTING_ALLOY, emptyBays, nextCost, parseTurrets, serializeTurrets } from './base.js';
 
 /*
  * This pilot's own base. The turrets also travel in the Nostr claim event.
@@ -16,6 +16,7 @@ export class HomeBase {
     this.place = null; // { x, y, z }
     this.createdAt = 0; // of the newest claim event this reflects
     this.unpublished = false;
+    this.planetBase = null; // { planetId, dir: { x, y, z }, bays: number[], createdAt, unpublished }
   }
 
   get key() {
@@ -44,6 +45,22 @@ export class HomeBase {
     this.place = saved.place || null;
     this.createdAt = saved.createdAt || 0;
     this.unpublished = Boolean(saved.unpublished);
+    if (saved.planetBase && saved.planetBase.planetId && saved.planetBase.dir) {
+      const d = saved.planetBase.dir;
+      this.planetBase = {
+        planetId: String(saved.planetBase.planetId),
+        dir: { x: Number(d.x) || 0, y: Number(d.y) || 0, z: Number(d.z) || 0 },
+        bays: saved.planetBase.turrets
+          ? parseTurrets(saved.planetBase.turrets)
+          : Array.isArray(saved.planetBase.bays)
+          ? parseTurrets(serializeTurrets(saved.planetBase.bays))
+          : [1, 0, 0, 0, 0, 0],
+        createdAt: saved.planetBase.createdAt || 0,
+        unpublished: Boolean(saved.planetBase.unpublished),
+      };
+    } else {
+      this.planetBase = null;
+    }
   }
 
   save() {
@@ -57,6 +74,15 @@ export class HomeBase {
           place: this.place,
           createdAt: this.createdAt,
           unpublished: this.unpublished,
+          planetBase: this.planetBase
+            ? {
+                planetId: this.planetBase.planetId,
+                dir: this.planetBase.dir,
+                turrets: serializeTurrets(this.planetBase.bays),
+                createdAt: this.planetBase.createdAt || 0,
+                unpublished: Boolean(this.planetBase.unpublished),
+              }
+            : null,
         })
       );
     } catch {
@@ -79,5 +105,54 @@ export class HomeBase {
     this.unpublished = true;
     this.save();
     return null;
+  }
+
+  /** Creates or updates this pilot's planetary outpost independently of their space base. */
+  setPlanetBase(planetId, dir, bays = null, createdAt = 0, unpublished = true) {
+    const resolvedBays = Array.isArray(bays)
+      ? parseTurrets(serializeTurrets(bays))
+      : this.planetBase?.bays
+      ? [...this.planetBase.bays]
+      : [1, 0, 0, 0, 0, 0];
+    this.planetBase = {
+      planetId,
+      dir: { x: dir.x, y: dir.y, z: dir.z },
+      bays: resolvedBays,
+      createdAt,
+      unpublished,
+    };
+    this.save();
+  }
+
+  /** Returns the lowest-level planetary turret bay eligible for upgrade, or null. */
+  nextPlanetUpgrade() {
+    if (!this.planetBase) return null;
+    let bestBay = -1;
+    let bestLevel = MAX_LEVEL;
+    for (let i = 0; i < this.planetBase.bays.length; i += 1) {
+      const level = this.planetBase.bays[i];
+      if (level < bestLevel) {
+        bestLevel = level;
+        bestBay = i;
+      }
+    }
+    if (bestBay < 0) return null;
+    const cost = nextCost(bestLevel);
+    return cost === null ? null : { bay: bestBay, level: bestLevel, cost };
+  }
+
+  /** Upgrades the lowest-level planetary defense turret using alloy. */
+  upgradePlanetTurret() {
+    const next = this.nextPlanetUpgrade();
+    if (!next) return { ok: false, reason: 'All planetary turrets are at max level' };
+    const { bay, cost } = next;
+    if (this.alloy < cost) {
+      return { ok: false, reason: `Need ${cost - this.alloy} more alloy to upgrade turret` };
+    }
+    this.alloy -= cost;
+    this.planetBase.bays[bay] += 1;
+    this.planetBase.unpublished = true;
+    this.save();
+    return { ok: true, bay, level: this.planetBase.bays[bay], cost };
   }
 }
