@@ -1,6 +1,7 @@
 import { THREE } from '@enable3d/phaser-extension';
 import { GAME_CONSTANTS as G } from './constants';
 import { WORLD_CENTER } from './world';
+import { GALAXY_LAYOUT } from './galaxy';
 
 /*
  * Rock fields to mine for alloy. Their places come from a fixed seed, so every
@@ -9,6 +10,18 @@ import { WORLD_CENTER } from './world';
 const FIELDS = 12;
 const PER_FIELD = 9;
 const REGROW_MS = 90000;
+
+const _mat4 = new THREE.Matrix4();
+const _scale = new THREE.Vector3();
+const _spinQuat = new THREE.Quaternion();
+const _mid = new THREE.Vector3();
+
+function distSq(a, b) {
+  const dx = a.x - b.x;
+  const dy = a.y - b.y;
+  const dz = a.z - b.z;
+  return dx * dx + dy * dy + dz * dz;
+}
 
 function seeded(seed) {
   let s = seed >>> 0;
@@ -40,6 +53,20 @@ function rockGeometry(random) {
 export class Asteroids {
   constructor(scene) {
     const random = seeded(7331);
+    const attractors = [
+      ...(GALAXY_LAYOUT.blackHoles || []).map((bh) => ({
+        pos: new THREE.Vector3(bh.position.x, bh.position.y, bh.position.z),
+        minSafe: bh.horizonRadius + 24,
+        isBh: true,
+        bh,
+      })),
+      ...(GALAXY_LAYOUT.systems || []).map((sys) => ({
+        pos: new THREE.Vector3(sys.position.x, sys.position.y, sys.position.z),
+        minSafe: sys.sunRadius + 18,
+        isBh: false,
+      })),
+    ];
+
     this.rocks = [];
     for (let f = 0; f < FIELDS; f += 1) {
       const center = new THREE.Vector3();
@@ -55,19 +82,76 @@ export class Asteroids {
       }
       for (let i = 0; i < PER_FIELD; i += 1) {
         const radius = 1.8 + random() ** 2 * 4.5;
-        this.rocks.push({
-          position: new THREE.Vector3(random() - 0.5, (random() - 0.5) * 0.6, random() - 0.5)
-            .multiplyScalar(70)
-            .add(center)
-            .add(WORLD_CENTER),
+        const seedPos = new THREE.Vector3(random() - 0.5, (random() - 0.5) * 0.6, random() - 0.5)
+          .multiplyScalar(70)
+          .add(center)
+          .add(WORLD_CENTER);
+
+        // Find nearest black hole or star attractor
+        let nearest = attractors[0];
+        let bestDistSq = Infinity;
+        for (let k = 0; k < attractors.length; k += 1) {
+          const d2 = seedPos.distanceToSquared(attractors[k].pos);
+          if (d2 < bestDistSq) {
+            bestDistSq = d2;
+            nearest = attractors[k];
+          }
+        }
+
+        const orbitCenter = nearest ? nearest.pos.clone() : new THREE.Vector3().copy(WORLD_CENTER);
+        const minSafe = nearest ? nearest.minSafe : 38;
+        const rawRadius = Math.sqrt(bestDistSq);
+        const orbitRadius = Math.min(minSafe + 165, Math.max(minSafe + 16, rawRadius));
+        const orbitEcc = 0.02 + random() * 0.14;
+        const orbitAngle = random() * Math.PI * 2;
+        const orbitSpeed =
+          ((2.6 + random() * 2.8) / Math.pow(orbitRadius, 0.72)) * (random() < 0.85 ? 1 : -1);
+
+        // Slightly tilted orbital axis (up to ~0.35 rad from +Y) and orthogonal basis
+        const tilt = random() * 0.35;
+        const tiltPhi = random() * Math.PI * 2;
+        const orbitAxis = new THREE.Vector3(
+          Math.sin(tilt) * Math.cos(tiltPhi),
+          Math.cos(tilt),
+          Math.sin(tilt) * Math.sin(tiltPhi)
+        ).normalize();
+        const ref =
+          Math.abs(orbitAxis.x) < 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1);
+        const basisU = new THREE.Vector3().crossVectors(orbitAxis, ref).normalize();
+        const basisV = new THREE.Vector3().crossVectors(orbitAxis, basisU).normalize();
+
+        const spinAxis = new THREE.Vector3(
+          random() - 0.5,
+          random() - 0.5,
+          random() - 0.5
+        );
+        if (spinAxis.lengthSq() < 1e-6) spinAxis.set(0, 1, 0);
+        else spinAxis.normalize();
+        const spinSpeed = 0.2 + random() * 0.7;
+
+        const maxHp = Math.round(2 + radius);
+        const rock = {
+          position: new THREE.Vector3(),
           radius,
-          maxHp: Math.round(2 + radius),
-          hp: Math.round(2 + radius),
+          maxHp,
+          hp: maxHp,
           regrowAt: 0,
           quaternion: new THREE.Quaternion().setFromEuler(
             new THREE.Euler(random() * 6, random() * 6, random() * 6)
           ),
-        });
+          orbitCenter,
+          orbitRadius,
+          orbitEcc,
+          orbitAngle,
+          orbitSpeed,
+          orbitAxis,
+          basisU,
+          basisV,
+          spinAxis,
+          spinSpeed,
+        };
+        this._setOrbitPosition(rock);
+        this.rocks.push(rock);
       }
     }
 
@@ -85,18 +169,27 @@ export class Asteroids {
     this.mesh.frustumCulled = false;
     this.rocks.forEach((r, i) => {
       r.index = i;
-      this.draw(r);
+      this.draw(r, false);
     });
+    this.mesh.instanceMatrix.needsUpdate = true;
     scene.add(this.mesh);
   }
 
-  draw(rock) {
+  _setOrbitPosition(rock) {
+    const cosA = Math.cos(rock.orbitAngle) * rock.orbitRadius;
+    const sinA = Math.sin(rock.orbitAngle) * rock.orbitRadius * (1 - rock.orbitEcc);
+    rock.position
+      .copy(rock.orbitCenter)
+      .addScaledVector(rock.basisU, cosA)
+      .addScaledVector(rock.basisV, sinA);
+  }
+
+  draw(rock, markDirty = true) {
     const size = rock.hp <= 0 ? 0 : rock.radius * (0.7 + 0.3 * (rock.hp / rock.maxHp));
-    this.mesh.setMatrixAt(
-      rock.index,
-      new THREE.Matrix4().compose(rock.position, rock.quaternion, new THREE.Vector3(size, size, size))
-    );
-    this.mesh.instanceMatrix.needsUpdate = true;
+    _scale.set(size, size, size);
+    _mat4.compose(rock.position, rock.quaternion, _scale);
+    this.mesh.setMatrixAt(rock.index, _mat4);
+    if (markDirty) this.mesh.instanceMatrix.needsUpdate = true;
   }
 
   /** The rock a point is inside of, if any. */
@@ -115,21 +208,168 @@ export class Asteroids {
     return broke ? 5 : 2;
   }
 
-  /** Rocks grow back once nobody is watching, and make way for bases. */
-  update(now, playerPosition, bases) {
-    for (const r of this.rocks) {
-      const inTheWay = bases.some((b) => b.distanceTo(r.position) < r.radius + 18);
-      if (inTheWay) {
-        if (r.hp > 0) {
-          r.hp = 0;
-          this.draw(r);
-        }
+  /** Immediately destroys a rock and schedules regrowth. */
+  destroy(rock, now, markDirty = true) {
+    rock.hp = 0;
+    rock.regrowAt = now + REGROW_MS;
+    this.draw(rock, markDirty);
+  }
+
+  /** Advances asteroid orbits, resolves collisions, and handles regrowth. */
+  update(dt, now, playerPosition, bases = [], hazards = {}) {
+    const { planets = [], stars = [], blackHoles = [], onDestroy = null } = hazards || {};
+    const safeDt = Number.isFinite(dt) ? dt : 0;
+    const baseList = Array.isArray(bases) ? bases : [];
+    let dirty = false;
+
+    // 1. Step live rocks along their orbits and apply gentle tumbling
+    for (let i = 0; i < this.rocks.length; i += 1) {
+      const r = this.rocks[i];
+      if (r.hp <= 0) continue;
+      r.orbitAngle += r.orbitSpeed * safeDt;
+      this._setOrbitPosition(r);
+      _spinQuat.setFromAxisAngle(r.spinAxis, r.spinSpeed * safeDt);
+      r.quaternion.premultiply(_spinQuat);
+      dirty = true;
+    }
+
+    // 2. Check asteroid vs. bases, stars, black holes, and planets
+    for (let i = 0; i < this.rocks.length; i += 1) {
+      const r = this.rocks[i];
+      if (r.hp <= 0) continue;
+
+      // Bases: quietly clear without explosion
+      if (baseList.some((b) => distSq(r.position, b) < (r.radius + 18) ** 2)) {
+        this.destroy(r, now, false);
+        dirty = true;
         continue;
       }
-      if (r.hp <= 0 && now > r.regrowAt && r.position.distanceTo(playerPosition) > 40) {
-        r.hp = r.maxHp;
-        this.draw(r);
+
+      // Stars
+      let destroyed = false;
+      for (let k = 0; k < stars.length; k += 1) {
+        const s = stars[k];
+        const sp = s.position || s.mesh?.position;
+        const sr = s.sunRadius ?? s.radius ?? 0;
+        if (sp && distSq(r.position, sp) <= (sr + r.radius) ** 2) {
+          this.destroy(r, now, false);
+          onDestroy?.(r.position, 'star');
+          dirty = true;
+          destroyed = true;
+          break;
+        }
       }
+      if (destroyed) continue;
+
+      // Black Holes
+      for (let k = 0; k < blackHoles.length; k += 1) {
+        const bh = blackHoles[k];
+        const bp = bh.position || bh.mesh?.position;
+        const br = bh.horizonRadius ?? bh.radius ?? 0;
+        if (bp && distSq(r.position, bp) <= (br + r.radius) ** 2) {
+          this.destroy(r, now, false);
+          onDestroy?.(r.position, 'blackhole');
+          dirty = true;
+          destroyed = true;
+          break;
+        }
+      }
+      if (destroyed) continue;
+
+      // Planets
+      for (let k = 0; k < planets.length; k += 1) {
+        const pl = planets[k];
+        const pp = pl.position || pl.mesh?.position;
+        const pr = pl.radius ?? 0;
+        if (pp && distSq(r.position, pp) <= (pr + r.radius) ** 2) {
+          this.destroy(r, now, false);
+          onDestroy?.(r.position, 'planet');
+          dirty = true;
+          destroyed = true;
+          break;
+        }
+      }
+    }
+
+    // 3. Check asteroid vs. asteroid collisions
+    for (let i = 0; i < this.rocks.length; i += 1) {
+      const ri = this.rocks[i];
+      if (ri.hp <= 0) continue;
+      for (let j = i + 1; j < this.rocks.length; j += 1) {
+        const rj = this.rocks[j];
+        if (rj.hp <= 0) continue;
+        const sumR = ri.radius + rj.radius;
+        if (distSq(ri.position, rj.position) <= sumR * sumR) {
+          _mid.addVectors(ri.position, rj.position).multiplyScalar(0.5);
+          this.destroy(ri, now, false);
+          this.destroy(rj, now, false);
+          onDestroy?.(_mid.clone(), 'asteroid');
+          dirty = true;
+          break;
+        }
+      }
+    }
+
+    // 4. Update matrices for live rocks & regrow eligible destroyed rocks
+    for (let i = 0; i < this.rocks.length; i += 1) {
+      const r = this.rocks[i];
+      if (r.hp > 0) {
+        this.draw(r, false);
+        continue;
+      }
+
+      if (now > r.regrowAt) {
+        r.orbitAngle = (r.orbitAngle + 1.61803398875 + (r.index % 7) * 0.43) % (Math.PI * 2);
+        this._setOrbitPosition(r);
+
+        const clearOfPlayer =
+          !playerPosition || distSq(r.position, playerPosition) > 45 * 45;
+        if (!clearOfPlayer) continue;
+
+        if (baseList.some((b) => distSq(r.position, b) < (r.radius + 18) ** 2)) continue;
+
+        let blocked = false;
+        for (let k = 0; k < stars.length; k += 1) {
+          const s = stars[k];
+          const sp = s.position || s.mesh?.position;
+          const sr = s.sunRadius ?? s.radius ?? 0;
+          if (sp && distSq(r.position, sp) <= (sr + r.radius) ** 2) {
+            blocked = true;
+            break;
+          }
+        }
+        if (blocked) continue;
+
+        for (let k = 0; k < blackHoles.length; k += 1) {
+          const bh = blackHoles[k];
+          const bp = bh.position || bh.mesh?.position;
+          const br = bh.horizonRadius ?? bh.radius ?? 0;
+          if (bp && distSq(r.position, bp) <= (br + r.radius) ** 2) {
+            blocked = true;
+            break;
+          }
+        }
+        if (blocked) continue;
+
+        for (let k = 0; k < planets.length; k += 1) {
+          const pl = planets[k];
+          const pp = pl.position || pl.mesh?.position;
+          const pr = pl.radius ?? 0;
+          if (pp && distSq(r.position, pp) <= (pr + r.radius) ** 2) {
+            blocked = true;
+            break;
+          }
+        }
+        if (blocked) continue;
+
+        r.hp = r.maxHp;
+        this.draw(r, false);
+        dirty = true;
+      }
+    }
+
+    if (dirty) {
+      this.mesh.instanceMatrix.needsUpdate = true;
     }
   }
 }

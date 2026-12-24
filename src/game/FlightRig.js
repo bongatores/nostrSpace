@@ -17,9 +17,9 @@ export class FlightRig {
   constructor(camera) {
     this.camera = camera;
     this.quaternion = new THREE.Quaternion();
-    this.radius = 8;
-    this.targetRadius = 6.2;
-    this.height = 1.35;
+    this.radius = 4.2;
+    this.targetRadius = 3.2;
+    this.height = 0.72;
     this.rollSpeed = 0;
     this.forward = new THREE.Vector3(0, 0, 1);
     this.up = new THREE.Vector3(0, 1, 0);

@@ -48,7 +48,7 @@ test('exact center overlap resolves cleanly without NaN', () => {
 test('player and enemy collisions separate both bodies and exchange impulse', () => {
   const aPos = { x: 0, y: 0, z: 0 };
   const aVel = { x: 14, y: 0, z: 0 };
-  const bPos = { x: 3, y: 0, z: 0 };
+  const bPos = { x: (G.PLAYER_RADIUS + G.ENEMY_RADIUS) * 0.65, y: 0, z: 0 };
   const bVel = { x: -15, y: 0, z: 0 };
 
   const hit = resolveSpherePair(aPos, aVel, G.PLAYER_RADIUS, 1, bPos, bVel, G.ENEMY_RADIUS, 1.5, 0.5);
