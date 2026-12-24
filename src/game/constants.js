@@ -1,7 +1,7 @@
 // Game-specific constants
 export const GAME_CONSTANTS = {
-    PLAYER_SPEED: 14,
-    PLAYER_BOOST_MULTIPLIER: 2.1,
+    PLAYER_SPEED: 18,
+    PLAYER_BOOST_MULTIPLIER: 2.6,
     PLAYER_MAX_HP: 100,
     PLAYER_RESPAWN_INVULN_MS: 2000,
     PLAYER_FIRE_COOLDOWN_MS: 220,
@@ -26,13 +26,13 @@ export const GAME_CONSTANTS = {
     PLAYER_SYNC_MS: 100,
     PLAYER_STALE_MS: 5000,
     HOST_SILENCE_MS: 4000, // clients run enemies themselves if the host goes quiet
-    RADAR_RANGE: 240,
-    WORLD_RADIUS: 520,
-    WORLD_EDGE_ZONE: 160, // space starts stretching this far from the rim
+    RADAR_RANGE: 320,
+    WORLD_RADIUS: 1100,
+    WORLD_EDGE_ZONE: 220, // space starts stretching this far from the rim
     ENEMY_FORCE: 0.08,
     BASE_RADIUS: 6.4,
-    PLAYER_RADIUS: 1.4,
-    ENEMY_RADIUS: 3.1,
+    PLAYER_RADIUS: 0.72,
+    ENEMY_RADIUS: 1.55,
     BASE_DEFENSE_RANGE: 95,
     BASE_FIRE_COOLDOWN_MS: 1400,
     BASE_BULLET_SPEED: 92,
@@ -64,8 +64,6 @@ export const GAME_CONSTANTS = {
     KIND_SHORT_TEXT_NOTE: 1,
     KIND_METADATA_PROFILE: 0,
     KIND_CUSTOM_APP_DATA: 30078,
-    KIND_REPOST_DELETE: 40, // Used for Blackhole 
-    KIND_ZAP: 42, // For Blackhole
     NOSTR_SPACE_TAG: 'nostr-space',
     NOSTR_SPACE_POSITION_TAG: 'nostr-space-position',
     NOSTR_SPACE_BASE_TAG: 'nostr-space-base', // deck and modules, inside the claim event
