@@ -3,14 +3,16 @@
  * mountains and oceans, realistic radial gravity, terrain collision, and great-circle
  * surface movement. Pure JS with no Three.js dependency so it runs identically in tests.
  */
-import { WORLD_CENTER } from './world.js';
+import { GALAXY_LAYOUT, PLAYER_SPAWN, hash, rng } from './galaxy.js';
 
-export const PLANET_RADIUS = 36;
-export const PLANET_WATER = -0.75;
+export { hash, rng };
+
+export const PLANET_RADIUS = 10.5;
+export const PLANET_WATER = -0.38;
 export const PLANET_ATMO_SCALE = 1.24;
-export const PLANET_GRAVITY_RANGE = 105;
+export const PLANET_GRAVITY_RANGE = 32;
 export const PLANET_SURFACE_GRAVITY = 20;
-export const PLANET_LAND_ALTITUDE = 11;
+export const PLANET_LAND_ALTITUDE = 9;
 export const PLANET_WALK_SPEED = 8.2;
 export const PLANET_RUN_SPEED = 12.6;
 export const PLANET_JUMP_SPEED = 10.5;
@@ -67,25 +69,75 @@ export const PLANET_PALETTES = {
     horizon: 0x93d5ff,
     radar: '#93c5fd',
   },
+  volcanic: {
+    name: 'Volcanic',
+    low: 0x262128,
+    mid: 0x3b3036,
+    high: 0x6b3a2e,
+    peak: 0xd96b27,
+    alt: 0x1b171d,
+    sand: 0x52342c,
+    water: 0xff6a1a,
+    leafA: 0x6b2f26,
+    leafB: 0xf97316,
+    trunk: 0x2b1d1c,
+    rock: 0x352e38,
+    gem: 0xffb703,
+    horizon: 0xff5e2b,
+    radar: '#fb7185',
+  },
+  amethyst: {
+    name: 'Amethyst',
+    low: 0x3a245e,
+    mid: 0x5b3a8c,
+    high: 0x9b72cf,
+    peak: 0xe9d5ff,
+    alt: 0x291a4a,
+    sand: 0x8268a8,
+    water: 0x2b4b8c,
+    leafA: 0x6d3fa3,
+    leafB: 0xc084fc,
+    trunk: 0x3b244e,
+    rock: 0x5c4b78,
+    gem: 0x38f9ff,
+    horizon: 0xd946ef,
+    radar: '#c084fc',
+  },
+  oceanic: {
+    name: 'Oceanic',
+    low: 0x2c8f88,
+    mid: 0x45b8a4,
+    high: 0x9ce0c2,
+    peak: 0xf0fdf4,
+    alt: 0x1e6f7a,
+    sand: 0xf2dfc2,
+    water: 0x145ea8,
+    leafA: 0x22a38a,
+    leafB: 0xf472b6,
+    trunk: 0x6b4c3b,
+    rock: 0x5b7c8a,
+    gem: 0x5eead4,
+    horizon: 0x22d3ee,
+    radar: '#38bdf8',
+  },
+  desert: {
+    name: 'Desert',
+    low: 0xd99b43,
+    mid: 0xe8b65c,
+    high: 0xc96f3b,
+    peak: 0xf5dcb0,
+    alt: 0xb55933,
+    sand: 0xf3cf8a,
+    water: 0x2d8a8a,
+    leafA: 0x85993d,
+    leafB: 0xe07a38,
+    trunk: 0x6e4730,
+    rock: 0xa66346,
+    gem: 0xfef08a,
+    horizon: 0xfbbf24,
+    radar: '#facc15',
+  },
 };
-
-export function hash(s) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < s.length; i += 1) {
-    h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
-  }
-  return h >>> 0;
-}
-
-export function rng(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 export function unitOnSphere(r) {
   for (;;) {
@@ -135,58 +187,206 @@ export function noise3D(x, y, z, s) {
   );
 }
 
-/** Three handcrafted worlds placed around the sector so one is immediately visible from spawn. */
-export const PLANET_DEFS = [
-  {
-    id: 'orunia',
-    name: 'Orunia',
-    palette: PLANET_PALETTES.meadow,
-    seed: hash('planet-orunia-nostr'),
-    radius: PLANET_RADIUS,
-    water: PLANET_WATER,
-    atmoRadius: PLANET_RADIUS * PLANET_ATMO_SCALE,
-    gravityRange: PLANET_GRAVITY_RANGE,
-    gravityRatio: 1.0,
-    surfaceGravity: PLANET_SURFACE_GRAVITY,
-    mountainScale: 1.0,
-    position: { x: WORLD_CENTER.x - 125, y: WORLD_CENTER.y - 18, z: WORLD_CENTER.z + 115 },
-  },
-  {
-    id: 'veldor',
-    name: 'Veldor',
-    palette: PLANET_PALETTES.rust,
-    seed: hash('planet-veldor-nostr'),
-    radius: 39,
-    water: -0.95,
-    atmoRadius: 39 * PLANET_ATMO_SCALE,
-    gravityRange: 112,
-    gravityRatio: 1.15,
-    surfaceGravity: PLANET_SURFACE_GRAVITY * 1.15,
-    mountainScale: 1.35,
-    position: { x: WORLD_CENTER.x + 175, y: WORLD_CENTER.y + 52, z: WORLD_CENTER.z - 135 },
-  },
-  {
-    id: 'lumwen',
-    name: 'Lumwen',
-    palette: PLANET_PALETTES.glacier,
-    seed: hash('planet-lumwen-nostr'),
-    radius: 32,
-    water: -0.65,
-    atmoRadius: 32 * PLANET_ATMO_SCALE,
-    gravityRange: 96,
-    gravityRatio: 0.78,
-    surfaceGravity: PLANET_SURFACE_GRAVITY * 0.78,
-    mountainScale: 1.2,
-    position: { x: WORLD_CENTER.x - 145, y: WORLD_CENTER.y + 82, z: WORLD_CENTER.z - 185 },
-  },
+const PLANET_NAMES = [
+  // Starting system (sys-solis): 4 worlds
+  'Orunia',
+  'Veldor',
+  'Lumwen',
+  'Pyraxis',
+  // Remaining 13 systems: 52 evocative cosmic names
+  'Aurelia',
+  'Thalassa',
+  'Caelum',
+  'Vespera',
+  'Nereid',
+  'Satoshi-b',
+  'Cypheris',
+  'Damus',
+  'Zephria',
+  'Kestrel IV',
+  'Boreal',
+  'Ignis',
+  'Myrrh',
+  'Nostria',
+  'Veridia',
+  'Halcyon',
+  'Obsidia',
+  'Helion',
+  'Solara',
+  'Cinder',
+  'Pelagia',
+  'Vega IX',
+  'Brume',
+  'Ochre',
+  'Silvara',
+  'Lyrion',
+  'Amethysta',
+  'Coralis',
+  'Duneward',
+  'Drakora',
+  'Cinderfell',
+  'Glaciara',
+  'Tarsis',
+  'Cygnara',
+  'Kaltis',
+  'Verdantis',
+  'Saffron',
+  'Valyria',
+  'Brimstone',
+  'Aetheris',
+  'Azurea',
+  'Onyx Prime',
+  'Noctis',
+  'Ferria',
+  'Maris',
+  'Hyperia',
+  'Sirocco',
+  'Rime',
+  'Valkor',
+  'Zenithal',
+  'Caldera',
+  'Elysia',
 ];
+
+const BIOME_KEYS = Object.keys(PLANET_PALETTES);
+
+const STARTING_OVERRIDES = [
+  { paletteKey: 'meadow', radius: 11.2, gravityRatio: 1.0, mountainScale: 1.0 },
+  { paletteKey: 'rust', radius: 12.4, gravityRatio: 1.15, mountainScale: 1.35 },
+  { paletteKey: 'glacier', radius: 10.0, gravityRatio: 0.78, mountainScale: 1.2 },
+];
+
+const RING_COLORS = [0xd8c7a8, 0xa5d8ff, 0xe9b8ff, 0xf6c78d, 0x99f6e4];
+
+function dist3(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+
+function slugifyId(name) {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+function isPlanetPositionClear(pos, radius, gravityRange, existingPlanets) {
+  for (const s of GALAXY_LAYOUT.systems) {
+    if (dist3(pos, s.position) <= s.sunRadius * 2.35 + radius + 6) return false;
+  }
+  if (dist3(pos, PLAYER_SPAWN) <= gravityRange + 12) return false;
+  for (const bh of GALAXY_LAYOUT.blackHoles) {
+    if (dist3(pos, bh.position) <= bh.gravityRange + gravityRange + 6) return false;
+  }
+  for (const other of existingPlanets) {
+    if (dist3(pos, other.position) <= gravityRange + other.gravityRange + 4) return false;
+  }
+  return true;
+}
+
+function buildPlanetDefs() {
+  const r = rng(hash('nostr-space-planets-v2'));
+  const planets = [];
+  let nameIdx = 0;
+
+  for (let sIdx = 0; sIdx < GALAXY_LAYOUT.systems.length; sIdx += 1) {
+    const sys = GALAXY_LAYOUT.systems[sIdx];
+    const orbitRadii = sys.orbitRadii;
+    const baseSystemAngle = r() * Math.PI * 2;
+    const maxAllowedRadius = Math.min(12.8, Number((sys.sunRadius * 0.62).toFixed(2)));
+
+    for (let j = 0; j < orbitRadii.length; j += 1) {
+      const globalIdx = nameIdx;
+      nameIdx += 1;
+      const name = PLANET_NAMES[globalIdx] || `World-${globalIdx + 1}`;
+      const id = slugifyId(name);
+      const override = globalIdx < STARTING_OVERRIDES.length ? STARTING_OVERRIDES[globalIdx] : null;
+
+      const paletteKey = override
+        ? override.paletteKey
+        : BIOME_KEYS[(globalIdx + Math.floor(r() * BIOME_KEYS.length)) % BIOME_KEYS.length];
+      const palette = PLANET_PALETTES[paletteKey];
+
+      const rawRadius = override
+        ? override.radius
+        : Number((6.8 + r() * (maxAllowedRadius - 6.8)).toFixed(2));
+      const radius = Math.max(6.8, Math.min(maxAllowedRadius, rawRadius));
+      const gravityRange = Math.max(18, Number((radius * 2.1).toFixed(2)));
+
+      const gravityRatio = override
+        ? override.gravityRatio
+        : Number((0.72 + ((radius - 6.8) / (12.8 - 6.8)) * 0.56 + (r() - 0.5) * 0.1).toFixed(2));
+      const mountainScale = override
+        ? override.mountainScale
+        : Number((0.85 + r() * 0.55).toFixed(2));
+
+      const orbitRadius = orbitRadii[j];
+      const baseAngle = baseSystemAngle + j * (Math.PI * 0.54) + (r() - 0.5) * 0.45;
+      const yIncl = Number(((r() * 2 - 1) * 8).toFixed(2));
+
+      let position = null;
+      for (let step = 0; step < 96 && !position; step += 1) {
+        const sign = step % 2 === 0 ? 1 : -1;
+        const angle = baseAngle + sign * Math.floor((step + 1) / 2) * ((Math.PI * 2) / 96);
+        const candidate = {
+          x: Number((sys.position.x + Math.cos(angle) * orbitRadius).toFixed(3)),
+          y: Number((sys.position.y + yIncl).toFixed(3)),
+          z: Number((sys.position.z + Math.sin(angle) * orbitRadius).toFixed(3)),
+        };
+        if (isPlanetPositionClear(candidate, radius, gravityRange, planets)) {
+          position = candidate;
+        }
+      }
+
+      if (!position) {
+        throw new Error(`Unable to place planet ${name} in system ${sys.id}`);
+      }
+
+      const hasRing = globalIdx % 4 === 3;
+      const ring = hasRing
+        ? {
+            color: RING_COLORS[globalIdx % RING_COLORS.length],
+            inner: Number((radius * 1.42).toFixed(2)),
+            outer: Number((radius * 1.98).toFixed(2)),
+            tilt: Number((0.18 + r() * 0.36).toFixed(3)),
+          }
+        : undefined;
+
+      const def = {
+        id,
+        name,
+        systemId: sys.id,
+        sunPosition: { ...sys.position },
+        orbitRadius,
+        palette,
+        seed: hash(`planet-${id}-nostr`),
+        radius,
+        water: Number((-0.38 * (radius / 12)).toFixed(3)),
+        atmoRadius: radius * PLANET_ATMO_SCALE,
+        gravityRange,
+        gravityRatio,
+        surfaceGravity: PLANET_SURFACE_GRAVITY * gravityRatio,
+        mountainScale,
+        position,
+      };
+      if (ring) def.ring = ring;
+      planets.push(def);
+    }
+  }
+
+  return planets;
+}
+
+/** 56 walkable worlds orbiting the 14 spectral star systems. */
+export const PLANET_DEFS = buildPlanetDefs();
 
 /**
  * Deterministic terrain elevation for a unit normal `dir` on `def`.
- * Combines rolling continents, secondary hills, and ridged mountain chains.
+ * Combines rolling continents, secondary hills, and ridged mountain chains,
+ * scaled proportionally to `def.radius`.
  */
 export function planetHeight(def, dir) {
   const s = def.seed;
+  const scale = def.radius / 26;
   const base =
     noise3D(dir.x * 2.1, dir.y * 2.1, dir.z * 2.1, s) * 2.4 +
     noise3D(dir.x * 5.0, dir.y * 5.0, dir.z * 5.0, s + 1) * 0.95 +
@@ -195,13 +395,14 @@ export function planetHeight(def, dir) {
   const ridgeRaw = 1 - Math.abs(noise3D(dir.x * 3.4, dir.y * 3.4, dir.z * 3.4, s + 7));
   const ridge = Math.pow(ridgeRaw, 2.3) * 3.8 * (def.mountainScale || 1);
   // Keep ridges mostly on land masses so oceans stay crisp
-  const landMask = Math.max(0, Math.min(1, (base - def.water + 0.35) / 1.4));
-  return Math.max(-1.85, base + ridge * landMask);
+  const landMask = Math.max(0, Math.min(1, (base - def.water / scale + 0.35) / 1.4));
+  return Math.max(-1.6 * scale, (base + ridge * landMask) * scale);
 }
 
 /** Walking height: pilots wade across lakes instead of sinking to the ocean bed. */
 export function planetGround(def, dir) {
-  return Math.max(def.water - 0.35, planetHeight(def, dir));
+  const scale = def.radius / 26;
+  return Math.max(def.water - 0.35 * scale, planetHeight(def, dir));
 }
 
 export function planetWet(def, dir) {

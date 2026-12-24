@@ -1,8 +1,10 @@
 // Run with: node --test "src/game/*.test.js"
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { GALAXY_LAYOUT, PLAYER_SPAWN } from './galaxy.js';
 import {
   PLANET_DEFS,
+  PLANET_PALETTES,
   applyPlanetGravity,
   glideOnSphere,
   gravityAt,
@@ -16,12 +18,74 @@ import {
   unitOnSphere,
 } from './planets.js';
 
-test('all three planets exist with distinct positions, palettes, and mountain relief', () => {
-  assert.equal(PLANET_DEFS.length, 3);
-  const ids = new Set(PLANET_DEFS.map((p) => p.id));
-  assert.equal(ids.size, 3);
+function dist3(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+}
 
-  for (const def of PLANET_DEFS) {
+test('56 walkable planets across 7 biomes orbit the 14 star systems with proportional relief', () => {
+  assert.ok(PLANET_DEFS.length >= 50);
+  assert.equal(PLANET_DEFS.length, 56);
+  assert.equal(Object.keys(PLANET_PALETTES).length, 7);
+
+  const ids = new Set(PLANET_DEFS.map((p) => p.id));
+  const names = new Set(PLANET_DEFS.map((p) => p.name));
+  assert.equal(ids.size, 56);
+  assert.equal(names.size, 56);
+
+  assert.equal(PLANET_DEFS[0].name, 'Orunia');
+  assert.equal(PLANET_DEFS[0].systemId, 'sys-solis');
+  assert.equal(PLANET_DEFS[1].name, 'Veldor');
+  assert.equal(PLANET_DEFS[1].systemId, 'sys-solis');
+  assert.equal(PLANET_DEFS[2].name, 'Lumwen');
+  assert.equal(PLANET_DEFS[2].systemId, 'sys-solis');
+
+  const systemById = new Map(GALAXY_LAYOUT.systems.map((s) => [s.id, s]));
+  const ringedCount = PLANET_DEFS.filter((p) => Boolean(p.ring)).length;
+  assert.ok(ringedCount >= 10 && ringedCount <= 20, `Expected ~25% ringed planets, got ${ringedCount}`);
+
+  for (let i = 0; i < PLANET_DEFS.length; i += 1) {
+    const def = PLANET_DEFS[i];
+    const parent = systemById.get(def.systemId);
+    assert.ok(parent, `Missing parent system ${def.systemId}`);
+    assert.ok(def.radius >= 6.8 && def.radius <= 12.8, `${def.name} radius out of range: ${def.radius}`);
+    assert.ok(
+      def.gravityRange >= 18 && def.gravityRange <= 27,
+      `${def.name} gravityRange out of range: ${def.gravityRange}`
+    );
+    assert.ok(
+      def.radius < parent.sunRadius,
+      `${def.name} radius ${def.radius} must be < star radius ${parent.sunRadius}`
+    );
+    assert.ok(
+      def.radius <= parent.sunRadius * 0.62 + 1e-6,
+      `${def.name} radius ${def.radius} exceeds 0.62 * star radius ${parent.sunRadius}`
+    );
+
+    for (const s of GALAXY_LAYOUT.systems) {
+      assert.ok(
+        dist3(def.position, s.position) > s.sunRadius * 2.35 + def.radius,
+        `${def.name} inside heat zone of star ${s.id}`
+      );
+    }
+    assert.ok(
+      dist3(def.position, PLAYER_SPAWN) > def.gravityRange + 12,
+      `${def.name} too close to PLAYER_SPAWN`
+    );
+    for (const bh of GALAXY_LAYOUT.blackHoles) {
+      assert.ok(
+        dist3(def.position, bh.position) > bh.gravityRange + def.gravityRange,
+        `${def.name} inside gravity well of black hole ${bh.id}`
+      );
+    }
+    for (let j = i + 1; j < PLANET_DEFS.length; j += 1) {
+      const other = PLANET_DEFS[j];
+      const d = dist3(def.position, other.position);
+      assert.ok(
+        d > def.gravityRange + other.gravityRange,
+        `${def.name} and ${other.name} gravity wells overlap (${d} <= ${def.gravityRange + other.gravityRange})`
+      );
+    }
+
     const r = rng(def.seed + 99);
     let minH = Infinity;
     let maxH = -Infinity;
@@ -33,7 +97,10 @@ test('all three planets exist with distinct positions, palettes, and mountain re
       maxH = Math.max(maxH, h);
       assert.ok(planetGround(def, dir) >= def.water - 0.35 - 1e-6);
     }
-    assert.ok(maxH - minH > 3.5, `${def.name} should have clear mountains and valleys`);
+    assert.ok(
+      maxH - minH > def.radius * 0.10,
+      `${def.name} should have clear proportional mountains and valleys (relief=${maxH - minH}, radius=${def.radius})`
+    );
   }
 });
 
@@ -76,7 +143,7 @@ test('spherical walking glide stays on the unit sphere and keeps tangent orthogo
   const p = { x: 0, y: 1, z: 0 };
   const f = anyTangent(p);
   for (let i = 0; i < 120; i += 1) {
-    glideOnSphere(p, f, 0.5, 36);
+    glideOnSphere(p, f, 0.5, PLANET_DEFS[0].radius);
     tangentOnSphere(p, f);
   }
   const pLen = Math.hypot(p.x, p.y, p.z);
