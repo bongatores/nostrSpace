@@ -1,7 +1,7 @@
 // Game-specific constants
 export const GAME_CONSTANTS = {
-    PLAYER_SPEED: 20,
-    PLAYER_BOOST_MULTIPLIER: 2.8,
+    PLAYER_SPEED: 24,
+    PLAYER_BOOST_MULTIPLIER: 3.0,
     PLAYER_MAX_HP: 100,
     PLAYER_RESPAWN_INVULN_MS: 2000,
     PLAYER_FIRE_COOLDOWN_MS: 220,
@@ -26,9 +26,9 @@ export const GAME_CONSTANTS = {
     PLAYER_SYNC_MS: 100,
     PLAYER_STALE_MS: 5000,
     HOST_SILENCE_MS: 4000, // clients run enemies themselves if the host goes quiet
-    RADAR_RANGE: 380,
-    WORLD_RADIUS: 1450,
-    WORLD_EDGE_ZONE: 260, // space starts stretching this far from the rim
+    RADAR_RANGE: 480,
+    WORLD_RADIUS: 2100,
+    WORLD_EDGE_ZONE: 340, // space starts stretching this far from the rim
     ENEMY_FORCE: 0.08,
     BASE_RADIUS: 2.6,
     PLAYER_RADIUS: 0.38,
@@ -37,8 +37,8 @@ export const GAME_CONSTANTS = {
     BASE_FIRE_COOLDOWN_MS: 1400,
     BASE_BULLET_SPEED: 92,
     BASE_BULLET_DAMAGE: 1,
-    BLACKHOLE_GRAVITY_RANGE: 135,
-    BLACKHOLE_EVENT_HORIZON: 21,
+    BLACKHOLE_GRAVITY_RANGE: 200,
+    BLACKHOLE_EVENT_HORIZON: 32,
     BLACKHOLE_PULL_STRENGTH: 34,
     BLACKHOLE_ORBIT_SWIRL: 24,
     INITIAL_SPAWN_X: 700,

@@ -9,7 +9,7 @@ import {
   updatePlanetOrbits,
 } from './planets';
 
-const DETAIL_RANGE = 150;
+const DETAIL_RANGE = 210;
 
 const _X = new THREE.Vector3();
 const _Z = new THREE.Vector3();
@@ -183,7 +183,7 @@ export function buildPlanetObject(def, sunDir) {
   group.add(spinGroup);
 
   // 1) Fast, crisp low-poly spherical terrain mesh with scaled vertex-color elevation bands
-  const geo = new THREE.IcosahedronGeometry(1, 7);
+  const geo = new THREE.IcosahedronGeometry(1, 8);
   const posAttr = geo.attributes.position;
   const colors = new Float32Array(posAttr.count * 3);
   const q = new THREE.Vector3();

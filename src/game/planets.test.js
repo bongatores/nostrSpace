@@ -37,13 +37,13 @@ test('56 walkable planets across 7 biomes orbit the 14 star systems with proport
 
   assert.equal(PLANET_DEFS[0].name, 'Orunia');
   assert.equal(PLANET_DEFS[0].systemId, 'sys-solis');
-  assert.equal(PLANET_DEFS[0].radius, 16.5);
+  assert.equal(PLANET_DEFS[0].radius, 25.0);
   assert.equal(PLANET_DEFS[1].name, 'Veldor');
   assert.equal(PLANET_DEFS[1].systemId, 'sys-solis');
-  assert.equal(PLANET_DEFS[1].radius, 18.0);
+  assert.equal(PLANET_DEFS[1].radius, 28.0);
   assert.equal(PLANET_DEFS[2].name, 'Lumwen');
   assert.equal(PLANET_DEFS[2].systemId, 'sys-solis');
-  assert.equal(PLANET_DEFS[2].radius, 14.8);
+  assert.equal(PLANET_DEFS[2].radius, 22.5);
 
   const systemById = new Map(GALAXY_LAYOUT.systems.map((s) => [s.id, s]));
   const ringedCount = PLANET_DEFS.filter((p) => Boolean(p.ring)).length;
@@ -53,10 +53,10 @@ test('56 walkable planets across 7 biomes orbit the 14 star systems with proport
     const def = PLANET_DEFS[i];
     const parent = systemById.get(def.systemId);
     assert.ok(parent, `Missing parent system ${def.systemId}`);
-    assert.ok(def.radius >= 10 && def.radius <= 19, `${def.name} radius out of range: ${def.radius}`);
-    assert.ok(def.radius >= 10.5 && def.radius <= 18.8, `${def.name} radius out of target range: ${def.radius}`);
+    assert.ok(def.radius >= 16 && def.radius <= 29, `${def.name} radius out of range: ${def.radius}`);
+    assert.ok(def.radius >= 16.0 && def.radius <= 28.5, `${def.name} radius out of target range: ${def.radius}`);
     assert.ok(
-      def.gravityRange >= 24 && def.gravityRange <= 39,
+      def.gravityRange >= 36 && def.gravityRange <= 60,
       `${def.name} gravityRange out of range: ${def.gravityRange}`
     );
     assert.ok(
@@ -64,23 +64,23 @@ test('56 walkable planets across 7 biomes orbit the 14 star systems with proport
       `${def.name} radius ${def.radius} must be < star radius ${parent.sunRadius}`
     );
     assert.ok(
-      def.radius <= parent.sunRadius * 0.58 + 1e-9,
-      `${def.name} radius ${def.radius} exceeds 0.58 * star radius ${parent.sunRadius}`
+      def.radius <= parent.sunRadius * 0.56 + 1e-9,
+      `${def.name} radius ${def.radius} exceeds 0.56 * star radius ${parent.sunRadius}`
     );
 
     for (const s of GALAXY_LAYOUT.systems) {
       assert.ok(
-        dist3(def.position, s.position) > s.sunRadius * 2.35 + def.radius + 6,
+        dist3(def.position, s.position) > s.sunRadius * 2.35 + def.radius + 10,
         `${def.name} inside heat zone of star ${s.id}`
       );
     }
     assert.ok(
-      dist3(def.position, PLAYER_SPAWN) > def.gravityRange + 14,
+      dist3(def.position, PLAYER_SPAWN) > def.gravityRange + 20,
       `${def.name} too close to PLAYER_SPAWN`
     );
     for (const bh of GALAXY_LAYOUT.blackHoles) {
       assert.ok(
-        dist3(def.position, bh.position) > bh.gravityRange + def.gravityRange + 6,
+        dist3(def.position, bh.position) > bh.gravityRange + def.gravityRange + 10,
         `${def.name} inside gravity well of black hole ${bh.id}`
       );
     }
@@ -88,8 +88,8 @@ test('56 walkable planets across 7 biomes orbit the 14 star systems with proport
       const other = PLANET_DEFS[j];
       const d = dist3(def.position, other.position);
       assert.ok(
-        d > def.gravityRange + other.gravityRange + 4,
-        `${def.name} and ${other.name} gravity wells overlap (${d} <= ${def.gravityRange + other.gravityRange + 4})`
+        d > def.gravityRange + other.gravityRange + 6,
+        `${def.name} and ${other.name} gravity wells overlap (${d} <= ${def.gravityRange + other.gravityRange + 6})`
       );
     }
 
@@ -102,7 +102,7 @@ test('56 walkable planets across 7 biomes orbit the 14 star systems with proport
       assert.ok(Number.isFinite(h));
       minH = Math.min(minH, h);
       maxH = Math.max(maxH, h);
-      assert.ok(planetGround(def, dir) >= def.water - 0.35 - 1e-6);
+      assert.ok(planetGround(def, dir) >= def.water - 0.35 * (def.radius / 26) - 1e-6);
     }
     assert.ok(
       maxH - minH > def.radius * 0.10,

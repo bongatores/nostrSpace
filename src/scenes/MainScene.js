@@ -694,7 +694,7 @@ export class MainScene extends Scene3D {
       this.serverId = this.peerId;
     }
 
-    this.third.camera.far = Math.max(this.third.camera.far || 1000, 7400);
+    this.third.camera.far = Math.max(this.third.camera.far || 1000, 9600);
     this.third.camera.updateProjectionMatrix();
 
     this.handlePeerEvents();
@@ -1653,9 +1653,9 @@ export class MainScene extends Scene3D {
 
     // Dual dynamic engine thruster plumes so thrust & boost are unmistakably visible
     this.thrusterPlumes = [];
-    const plumeGeo = new THREE.ConeGeometry(0.09, 0.72, 10);
+    const plumeGeo = new THREE.ConeGeometry(0.055, 0.44, 10);
     plumeGeo.rotateX(-Math.PI / 2); // Point cone tip backward along -Z
-    plumeGeo.translate(0, 0, -0.36); // Anchor base at thruster nozzle
+    plumeGeo.translate(0, 0, -0.22); // Anchor base at thruster nozzle
     const plumeOffsets = [
       new THREE.Vector3(-0.28, -0.28, -0.95),
       new THREE.Vector3(0.28, -0.28, -0.95),
@@ -1857,49 +1857,58 @@ export class MainScene extends Scene3D {
     return body;
   }
 
-  /** Attaches an orbital station to a gentle orbit around its nearest planet, star, or black hole. */
+  /** Attaches an orbital station to a non-crossing orbit around a nearby planet, star, or black hole. */
   attachBaseOrbit(base) {
     if (!base) return;
     const pos = base.position;
-    let bestType = null;
-    let bestRef = null;
-    let bestDistSq = Infinity;
 
+    const candidates = [];
     for (const body of PLANET_DEFS) {
       const dx = pos.x - body.position.x;
       const dy = pos.y - body.position.y;
       const dz = pos.z - body.position.z;
-      const dSq = dx * dx + dy * dy + dz * dz;
-      if (dSq < bestDistSq) {
-        bestDistSq = dSq;
-        bestType = 'planet';
-        bestRef = body;
-      }
+      candidates.push({ type: 'planet', ref: body, distSq: dx * dx + dy * dy + dz * dz });
     }
     for (const body of GALAXY_LAYOUT.systems) {
       const dx = pos.x - body.position.x;
       const dy = pos.y - body.position.y;
       const dz = pos.z - body.position.z;
-      const dSq = dx * dx + dy * dy + dz * dz;
-      if (dSq < bestDistSq) {
-        bestDistSq = dSq;
-        bestType = 'star';
-        bestRef = body;
-      }
+      candidates.push({ type: 'star', ref: body, distSq: dx * dx + dy * dy + dz * dz });
     }
     for (const body of GALAXY_LAYOUT.blackHoles) {
       const dx = pos.x - body.position.x;
       const dy = pos.y - body.position.y;
       const dz = pos.z - body.position.z;
-      const dSq = dx * dx + dy * dy + dz * dz;
-      if (dSq < bestDistSq) {
-        bestDistSq = dSq;
-        bestType = 'blackhole';
-        bestRef = body;
+      candidates.push({ type: 'blackhole', ref: body, distSq: dx * dx + dy * dy + dz * dz });
+    }
+
+    if (candidates.length === 0) return;
+    candidates.sort((a, b) => a.distSq - b.distSq);
+
+    // Count how many OTHER bases currently orbit each celestial body
+    const orbitCounts = new Map();
+    const otherBases = Object.values(this.profiles);
+    for (const other of otherBases) {
+      if (!other || other === base) continue;
+      const ref = other.userData?.orbit?.bodyRef;
+      if (ref) orbitCounts.set(ref, (orbitCounts.get(ref) || 0) + 1);
+    }
+
+    // Prefer the nearest candidate body with < 2 bases; otherwise fall back to fewest bases (nearest tie-break)
+    let chosen = candidates.find((c) => (orbitCounts.get(c.ref) || 0) < 2);
+    if (!chosen) {
+      let minCount = Infinity;
+      for (const c of candidates) {
+        const count = orbitCounts.get(c.ref) || 0;
+        if (count < minCount) {
+          minCount = count;
+          chosen = c;
+        }
       }
     }
 
-    if (!bestRef) return;
+    const bestType = chosen.type;
+    const bestRef = chosen.ref;
     const center = bestRef.position;
     const dx = pos.x - center.x;
     const dy = pos.y - center.y;
@@ -1909,18 +1918,44 @@ export class MainScene extends Scene3D {
     let minR;
     let maxR;
     if (bestType === 'planet') {
-      minR = bestRef.atmoRadius + 4.5;
-      maxR = bestRef.atmoRadius + 24;
+      minR = bestRef.atmoRadius + 16;
+      maxR = bestRef.atmoRadius + 64;
     } else if (bestType === 'star') {
-      minR = bestRef.sunRadius * 2.55 + 10;
-      maxR = bestRef.sunRadius * 2.55 + 55;
+      minR = bestRef.sunRadius * 2.55 + 22;
+      maxR = bestRef.sunRadius * 2.55 + 95;
     } else {
-      minR = Math.max(bestRef.dangerRadius || 42, bestRef.horizonRadius * 3.1) + 14;
-      maxR = bestRef.gravityRange + 42;
+      minR = Math.max(bestRef.dangerRadius || 84, bestRef.horizonRadius * 3.1) + 24;
+      maxR = bestRef.gravityRange + 75;
     }
 
-    const orbitRadius = THREE.MathUtils.clamp(horizDist, minR, maxR);
-    const orbitAngle = horizDist > 0.001 ? Math.atan2(dz, dx) : Math.random() * Math.PI * 2;
+    // Guaranteed non-crossing orbital shells: maintain >= 22u radial separation from siblings on the same body
+    const sameBodyOrbits = [];
+    for (const other of otherBases) {
+      if (!other || other === base) continue;
+      const orb = other.userData?.orbit;
+      if (orb && orb.bodyRef === bestRef) {
+        sameBodyOrbits.push(orb);
+      }
+    }
+
+    const isRadiusFree = (r) => sameBodyOrbits.every((o) => Math.abs(o.orbitRadius - r) >= 22);
+    let orbitRadius = THREE.MathUtils.clamp(horizDist, minR, maxR);
+    if (!isRadiusFree(orbitRadius)) {
+      let candidateR = minR;
+      while (!isRadiusFree(candidateR)) {
+        candidateR += 24;
+      }
+      orbitRadius = candidateR;
+    }
+
+    // Space initial orbit angle by at least 1.2 rad from existing bases on the same body
+    let orbitAngle = horizDist > 0.001 ? Math.atan2(dz, dx) : Math.random() * Math.PI * 2;
+    const isAngleFree = (a) =>
+      sameBodyOrbits.every((o) => Math.abs(Math.atan2(Math.sin(a - o.orbitAngle), Math.cos(a - o.orbitAngle))) >= 1.2);
+    for (let step = 0; step < 8 && !isAngleFree(orbitAngle); step += 1) {
+      orbitAngle = (orbitAngle + 1.35) % (Math.PI * 2);
+    }
+
     const orbitY = THREE.MathUtils.clamp(dy, -12, 12);
     const orbitSpeed = 0.06 / Math.pow(orbitRadius, 0.65);
 
@@ -2588,7 +2623,8 @@ export class MainScene extends Scene3D {
         pt.mesh.rotation.z += pt.spin.z * dt;
       }
       const ratio = Math.max(0, pt.life / pt.maxLife);
-      pt.mesh.scale.setScalar(pt.spin ? 0.5 + ratio * 0.9 : ratio * 1.4);
+      const base = pt.baseScale ?? 1.4;
+      pt.mesh.scale.setScalar(pt.spin ? 0.5 + ratio * 0.9 : ratio * base);
       pt.mat.opacity = ratio;
     }
 
@@ -2649,17 +2685,18 @@ export class MainScene extends Scene3D {
         } else if (distSq < Math.max(rangeSq, heatRange * heatRange) && distSq > 0.01) {
           const dist = Math.sqrt(distSq);
           if (dist < range) {
-            const falloff = Math.pow(1 - dist / range, 1.35);
+            const falloff = Math.pow(1 - dist / range, 1.25);
+            const nearBoost = 1 + 0.55 * Math.pow(horizon / Math.max(dist, horizon), 1.5);
             toBh.divideScalar(dist);
 
-            // Tangential orbit direction around vertical axis
-            const tangent = this._tmpVecB.crossVectors(toBh, this._tmpUp);
-            if (tangent.lengthSq() < 0.0001) tangent.set(1, 0, 0);
-            tangent.normalize();
+            // Omnidirectional 3D pull + smooth perpendicular orbital tangent (equatorial or polar)
+            const refAxis =
+              Math.abs(toBh.dot(this._tmpUp)) > 0.96 ? this._tmpVecC.set(1, 0, 0) : this._tmpUp;
+            const tangent = this._tmpVecB.crossVectors(toBh, refAxis).normalize();
 
             const ammoVel = this.player.body.ammo.getLinearVelocity();
             this._tmpVel.set(ammoVel.x(), ammoVel.y(), ammoVel.z());
-            this._tmpVel.addScaledVector(toBh, pullStrength * falloff * dt);
+            this._tmpVel.addScaledVector(toBh, pullStrength * falloff * nearBoost * dt);
             this._tmpVel.addScaledVector(tangent, orbitSwirl * falloff * dt);
             this.player.body.setVelocity(this._tmpVel.x, this._tmpVel.y, this._tmpVel.z);
 
@@ -2762,33 +2799,47 @@ export class MainScene extends Scene3D {
       }
     }
 
-    // 5) Stellar heat zones & fatal star crashes
+    // 5) Omnidirectional 3D stellar gravity, heat zones & fatal star crashes
     if (!this.isRespawning && !this.docked && !this.walk.active && !this.planetWalk.active) {
       for (const sys of GALAXY_LAYOUT.systems) {
         if (this.isRespawning) break;
-        const dist = Math.hypot(
-          this.player.position.x - sys.position.x,
-          this.player.position.y - sys.position.y,
-          this.player.position.z - sys.position.z
-        );
+        const dx = sys.position.x - this.player.position.x;
+        const dy = sys.position.y - this.player.position.y;
+        const dz = sys.position.z - this.player.position.z;
+        const dist = Math.hypot(dx, dy, dz);
         const crashR = sys.sunRadius + GAME_CONSTANTS.PLAYER_RADIUS;
         const heatRange = sys.sunRadius * 2.35;
+        const starGravRange = sys.sunRadius * 3.8;
         if (dist <= crashR) {
           this.spawnExplosion(this.player.position, sys.coronaColor || 0xfbbf24, 24);
           this.damagePlayer(this.maxHp, `the star ${sys.name}`, true);
-        } else if (dist < heatRange) {
-          const heatFactor = Math.pow(
-            1 - (dist - sys.sunRadius) / Math.max(1, heatRange - sys.sunRadius),
-            1.35
-          );
-          this.applyHeatDamage(
-            (3.5 + 11.5 * heatFactor) * dt,
-            `stellar heat from ${sys.name}`,
-            now
-          );
-          if (now - this.lastHeatToastAt > 3800) {
-            this.lastHeatToastAt = now;
-            this.emitToast(`Warning: Hull overheating near ${sys.name}! Pull away!`, 'warning');
+        } else {
+          if (dist < starGravRange && this.player.body) {
+            const toStar = this._tmpVecA.set(dx, dy, dz).divideScalar(dist);
+            const ratio = sys.sunRadius / Math.max(dist, sys.sunRadius);
+            const fade = Math.max(0, Math.min(1, (starGravRange - dist) / (starGravRange * 0.3)));
+            const smoothFade = fade * fade * (3 - 2 * fade);
+            const pull = 28 * Math.pow(ratio, 1.35) * smoothFade;
+            const ammoVel = this.player.body.ammo.getLinearVelocity();
+            this._tmpVel.set(ammoVel.x(), ammoVel.y(), ammoVel.z());
+            this._tmpVel.addScaledVector(toStar, pull * dt);
+            this.player.body.setVelocity(this._tmpVel.x, this._tmpVel.y, this._tmpVel.z);
+          }
+
+          if (dist < heatRange) {
+            const heatFactor = Math.pow(
+              1 - (dist - sys.sunRadius) / Math.max(1, heatRange - sys.sunRadius),
+              1.35
+            );
+            this.applyHeatDamage(
+              (3.5 + 11.5 * heatFactor) * dt,
+              `stellar heat from ${sys.name}`,
+              now
+            );
+            if (now - this.lastHeatToastAt > 3800) {
+              this.lastHeatToastAt = now;
+              this.emitToast(`Warning: Hull overheating near ${sys.name}! Pull away!`, 'warning');
+            }
           }
         }
       }
@@ -3453,7 +3504,7 @@ export class MainScene extends Scene3D {
         this.lastTrailTime = now;
         const trailPos = this._tmpVecB
           .copy(this.player.position)
-          .addScaledVector(camDir, -0.35);
+          .addScaledVector(camDir, -0.26);
         const trailMat = new THREE.MeshBasicMaterial({
           color: boosting ? 0x7df9ff : 0x38f9d7,
           transparent: true,
@@ -3461,7 +3512,7 @@ export class MainScene extends Scene3D {
         });
         const trailMesh = new THREE.Mesh(this._particleGeo, trailMat);
         trailMesh.position.copy(trailPos);
-        const s = boosting ? 0.16 : 0.09;
+        const s = boosting ? 0.13 : 0.07;
         trailMesh.scale.setScalar(s);
         this.third.scene.add(trailMesh);
         this.particles.push({
@@ -3470,6 +3521,7 @@ export class MainScene extends Scene3D {
           velocity: this._tmpVecC.copy(camDir).multiplyScalar(-3).clone(),
           life: boosting ? 0.45 : 0.3,
           maxLife: boosting ? 0.45 : 0.3,
+          baseScale: s,
         });
       }
 

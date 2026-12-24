@@ -101,7 +101,7 @@ export class Asteroids {
         const orbitCenter = nearest ? nearest.pos.clone() : new THREE.Vector3().copy(WORLD_CENTER);
         const minSafe = nearest ? nearest.minSafe : 38;
         const rawRadius = Math.sqrt(bestDistSq);
-        const orbitRadius = Math.min(minSafe + 200, Math.max(minSafe + 20, rawRadius));
+        const orbitRadius = Math.min(minSafe + 280, Math.max(minSafe + 28, rawRadius));
         const orbitEcc = 0.02 + random() * 0.14;
         const orbitAngle = random() * Math.PI * 2;
         const orbitSpeed =

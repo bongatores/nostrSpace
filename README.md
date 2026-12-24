@@ -13,7 +13,7 @@ NostrSpace transforms decentralized Nostr activity into a playable 3D sector pow
 - **Peer Discovery (Kind 42):** Coordinates PeerJS multiplayer hub discovery via the NostrChat channel (`nostr-space`).
 
 ### 3-Arm Spiral Galaxy, Singularities & Distant Galaxies
-- **Living Spiral Galaxy:** A deterministic 3-arm grand spiral galaxy (`WORLD_RADIUS = 1450`) with 2,100 swirling stars, volumetric nebula clouds, and 14 spectral star systems (`O`, `B`, `G`, `K`, `M`, `P`) with glowing coronas, orbital rings, intense stellar heat zones that damage your hull up close, and fatal star collisions.
+- **Living Spiral Galaxy:** A deterministic 3-arm grand spiral galaxy (`WORLD_RADIUS = 2100`) with 2,100 swirling stars, volumetric nebula clouds, and 14 spectral star systems (`O`, `B`, `G`, `K`, `M`, `P`) with glowing coronas, orbital rings, omnidirectional 3D radial gravity wells, intense stellar heat zones that damage your hull up close, and fatal star collisions.
 - **Galactic Core & Rogue Black Holes:** Permanent cosmic singularities anchor the galaxy — the supermassive **Cypher Core** at the galactic center and three rogue black holes (**Erebus Singularity**, **Vesper Rift**, and **Relay Maw**) in the spiral gaps. Each features a swirling relativistic accretion disk (radiating intense accretion heat that damages nearby hulls), billboarded gravitational lensing with an Einstein photon ring, Keplerian captured stellar streams, and gravity wells that pull ships, enemies, projectiles, and unclaimed bases into orbit and destroy anything crossing the event horizon.
 - **Distant Galaxies Background:** A procedural deep-space sky dome with multi-scale twinkling stars, a cosmic dust band, and 24 tilted distant extragalactic objects (logarithmic spirals, barred spirals, edge-on disk galaxies with dark dust lanes, and golden ellipticals) hanging across the horizon.
 
@@ -24,7 +24,7 @@ NostrSpace transforms decentralized Nostr activity into a playable 3D sector pow
 - **Lumwen** (Glacier biome, `0.78g` low gravity).
 - Plus **Pyraxis** and 52 other worlds scattered across the remaining 13 star systems.
 
-Fly through the atmosphere and approach the surface (`alt ≤ 7.5 u`) to land and step out on foot. Walk around the entire globe with great-circle movement (or stand still and watch the sun rise and set as your planet rotates), wade across lakes, jump under each planet's true gravity, and aim skyward with your blaster (`F` or left-click) to fight orbiting enemy ships.
+Fly through the atmosphere and approach the surface (`alt ≤ 9 u`) to land and step out on foot. Walk around the entire globe with great-circle movement (or stand still and watch the sun rise and set as your planet rotates), wade across lakes, jump under each planet's true gravity, and aim skyward with your blaster (`F` or left-click) to fight orbiting enemy ships.
 
 ### Solid Physics & Combat
 - **Base, Enemy, Ship & Projectile Collisions:** Stations, enemy ships, and the player ship all have solid collision physics (`physics.js`) so ships bounce and slide off hulls instead of passing through them. Crashing directly into an asteroid or star is fatal.
@@ -33,7 +33,7 @@ Fly through the atmosphere and approach the surface (`alt ≤ 7.5 u`) to land an
 - **Orbiting Asteroids & Mining:** Asteroids orbit stars and black holes across the galaxy and shatter on colliding with each other, planets, stars, or black holes. Shoot them to salvage alloy for turret upgrades—just don't collide with them.
 
 ### Walkable Orbiting Bases & Upgrades
-Orbital bases revolve around their nearest planet, star, or black hole. Fly near any base and press **`B`** to go inside. Inside your own base, spend salvaged alloy at the six window consoles to build and upgrade turrets up to level 3. Turret layouts are stored in your Nostr claim event (`Kind 30078`, tag `'nostr-space-base'`), so every pilot sees them. Alloy is stored locally in your browser.
+Orbital bases revolve in non-crossing orbital shells around their nearest planet, star, or black hole, spaced cleanly outside planetary atmospheres and landing zones. Fly near any base and press **`B`** to go inside. Inside your own base, spend salvaged alloy at the six window consoles to build and upgrade turrets up to level 3. Turret layouts are stored in your Nostr claim event (`Kind 30078`, tag `'nostr-space-base'`), so every pilot sees them. Alloy is stored locally in your browser.
 
 ### Real-Time Multiplayer
 - **PeerJS Sync:** Player ship/astronaut movement and gunfire sync directly between peers.
@@ -41,7 +41,7 @@ Orbital bases revolve around their nearest planet, star, or black hole. Fly near
 - **Nostr Discovery:** Your PeerJS hub ID is published to the NostrChat channel (`https://www.nostrchat.io/channel/6afddc25a8ed486b0c1e6e556077a9eef3e0d7236014b891495ae20d557a2346`).
 
 ### The Rim & Tactical HUD
-- **Spacetime Rim:** The universe is a sphere (`WORLD_RADIUS = 1450`). Near the edge, space stretches and slows you down so you never quite reach the boundary.
+- **Spacetime Rim:** The universe is a sphere (`WORLD_RADIUS = 2100`). Near the edge, space stretches and slows you down so you never quite reach the boundary.
 - **3D Plane Radar:** Displays nearby bases, your home base, nearby planets (color-coded, or the nearest world if none are in range), spectral star systems, asteroids, core and rogue black holes (with gravity-well rings), remote pilots, and hostile ships (highlighting those locked onto you).
 - **Atmosphere & Ground Telemetry:** Shows planet name, gravity (`g`), atmosphere/gravity-well status, and altitude when approaching or walking on a world.
 
@@ -64,7 +64,7 @@ Orbital bases revolve around their nearest planet, star, or black hole. Fly near
 - **`Shift`**: Boost
 - **`Mouse`**: Aim camera (click canvas to lock pointer)
 - **`Space` / `F` / Left-click**: Fire ship lasers
-- **`B`**: Enter nearby base, or land & walk on a planet when close to the surface (`alt ≤ 11 u`)
+- **`B`**: Enter nearby base, or land & walk on a planet when close to the surface (`alt ≤ 9 u`)
 - **`V`**: Inspect a nearby base
 - **`O`**: Claim the space ahead for your base (or move it there)
 - **`X`**: Call in a wave of enemy scouts

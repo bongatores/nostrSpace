@@ -605,13 +605,13 @@ export class GalaxyView {
       vertexShader: SKY_DOME_VERT,
       fragmentShader: SKY_DOME_FRAG,
     });
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(6400, 32, 20), this.skyDomeMat);
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(8400, 32, 20), this.skyDomeMat);
     dome.name = 'galaxy-sky-dome';
     dome.frustumCulled = false;
     dome.renderOrder = -1000;
     this.skyGroup.add(dome);
 
-    // 2. Distant extragalactic layer placed strictly beyond the galaxy diameter (5100..5700 > 2900)
+    // 2. Distant extragalactic layer placed strictly beyond the galaxy diameter (6600..7400 > 4200)
     // and sorted farthest-to-nearest so depth testing keeps galaxies behind all world objects.
     const galaxies = [...(this.layout.distantGalaxies || [])].sort(
       (a, b) => (b.distance || 1800) - (a.distance || 1800)
@@ -631,7 +631,7 @@ export class GalaxyView {
         .clone();
       const rawDist = rawDists[idx];
       const distT = rawDistSpan > 1e-3 ? (rawDist - minRawDist) / rawDistSpan : 0.5;
-      const targetDist = 5100 + distT * 600;
+      const targetDist = 6600 + distT * 800;
       const rawQuadSize = (Number.isFinite(dg.size) ? dg.size : 220) * 1.35;
       const quadSize = rawQuadSize * (targetDist / Math.max(1, rawDist));
 
@@ -809,7 +809,7 @@ export class GalaxyView {
           (r() - 0.5) * 18,
           Math.sin(angle) * dist
         );
-        sprite.scale.setScalar(170 + r() * 130);
+        sprite.scale.setScalar(230 + r() * 170);
 
         if (t < 0.48) this.nebulaInnerGroup.add(sprite);
         else this.nebulaOuterGroup.add(sprite);
@@ -817,7 +817,7 @@ export class GalaxyView {
     }
 
     // 3. Warm amber-gold galactic core PointLight
-    this.coreLight = new THREE.PointLight(0xffbe73, 3.2, 2400, 0.45);
+    this.coreLight = new THREE.PointLight(0xffbe73, 3.2, 3400, 0.45);
     this.coreLight.position.set(0, 8, 0);
     this.galaxyGroup.add(this.coreLight);
 

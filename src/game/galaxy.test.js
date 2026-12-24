@@ -23,7 +23,7 @@ test('buildGalaxyLayout is deterministic and matches default GALAXY_LAYOUT', () 
   assert.deepEqual(first, second);
   assert.deepEqual(GALAXY_LAYOUT, first);
   assert.equal(GALAXY_RADIUS, GAME_CONSTANTS.WORLD_RADIUS);
-  assert.equal(GALAXY_RADIUS, 1450);
+  assert.equal(GALAXY_RADIUS, 2100);
   assert.equal(GALAXY_ARMS, 3);
   assert.deepEqual(first.center, WORLD_CENTER);
   assert.equal(first.radius, GALAXY_RADIUS);
@@ -42,8 +42,8 @@ test('black holes include 1 core at WORLD_CENTER and 3 minor black holes clear o
   assert.equal(core[0].id, 'bh-core');
   assert.equal(core[0].name, 'Cypher Core');
   assert.deepEqual(core[0].position, WORLD_CENTER);
-  assert.equal(core[0].horizonRadius, 21);
-  assert.equal(core[0].dangerRadius, 76);
+  assert.equal(core[0].horizonRadius, 32);
+  assert.equal(core[0].dangerRadius, 112);
   assert.equal(core[0].gravityRange, GAME_CONSTANTS.BLACKHOLE_GRAVITY_RANGE);
   assert.equal(core[0].pullStrength, GAME_CONSTANTS.BLACKHOLE_PULL_STRENGTH);
   assert.equal(core[0].orbitSwirl, GAME_CONSTANTS.BLACKHOLE_ORBIT_SWIRL);
@@ -70,13 +70,13 @@ test('black holes include 1 core at WORLD_CENTER and 3 minor black holes clear o
 
     if (!bh.isCore) {
       assert.ok(
-        dCenter >= 460 && dCenter <= GALAXY_RADIUS * 0.76,
+        dCenter >= 670 && dCenter <= GALAXY_RADIUS * 0.76,
         `${bh.id} expected in outer-gap sector (got ${dCenter})`
       );
       assert.ok(Math.abs(bh.position.y - WORLD_CENTER.y) <= 55);
-      assert.ok(bh.horizonRadius >= 13.0 && bh.horizonRadius <= 14.0);
-      assert.ok(bh.dangerRadius >= 56 && bh.dangerRadius <= 62);
-      assert.ok(bh.gravityRange >= 112 && bh.gravityRange <= 120);
+      assert.ok(bh.horizonRadius >= 20.0 && bh.horizonRadius <= 21.5);
+      assert.ok(bh.dangerRadius >= 84 && bh.dangerRadius <= 92);
+      assert.ok(bh.gravityRange >= 168 && bh.gravityRange <= 180);
       assert.equal(bh.pullStrength, 28);
       assert.equal(bh.orbitSwirl, 21);
       assert.ok(bh.tilt >= 0.28 && bh.tilt <= 0.48);
@@ -91,11 +91,11 @@ test('all 14 star systems sit inside galaxy bounds and clear of black holes, eac
   const ids = new Set(systems.map((s) => s.id));
   assert.equal(ids.size, 14);
 
-  const expectedRadii = { O: 42, B: 36, G: 33, P: 31, K: 28, M: 24 };
+  const expectedRadii = { O: 64, B: 55, G: 50, P: 46, K: 42, M: 36 };
   for (const [key, rad] of Object.entries(expectedRadii)) {
     assert.ok(STAR_CLASSES[key]);
     assert.equal(STAR_CLASSES[key].radius, rad);
-    assert.ok(STAR_CLASSES[key].radius >= 24 && STAR_CLASSES[key].radius <= 42);
+    assert.ok(STAR_CLASSES[key].radius >= 36 && STAR_CLASSES[key].radius <= 64);
   }
 
   for (let i = 0; i < systems.length; i += 1) {
@@ -107,16 +107,16 @@ test('all 14 star systems sit inside galaxy bounds and clear of black holes, eac
     assert.equal(sys.coronaColor, spec.corona);
     assert.ok(sys.arm >= 0 && sys.arm < GALAXY_ARMS);
     assert.ok(Array.isArray(sys.orbitRadii) && sys.orbitRadii.length === 4);
-    const expectedInner = Math.ceil(sys.sunRadius * 2.55 + 22);
+    const expectedInner = Math.ceil(sys.sunRadius * 2.55 + 32);
     assert.deepEqual(sys.orbitRadii, [
       expectedInner,
-      expectedInner + 52,
-      expectedInner + 106,
-      expectedInner + 162,
+      expectedInner + 76,
+      expectedInner + 156,
+      expectedInner + 238,
     ]);
     assert.ok(sys.orbitRadii.every((r) => r > sys.sunRadius * 2.35));
 
-    const maxReach = sys.orbitRadii[3] + 38;
+    const maxReach = sys.orbitRadii[3] + 56;
     const dCenter = dist3(sys.position, WORLD_CENTER);
     assert.ok(
       dCenter < GALAXY_RADIUS * 0.85,
@@ -136,18 +136,18 @@ test('all 14 star systems sit inside galaxy bounds and clear of black holes, eac
     for (const bh of blackHoles) {
       const dBh = dist3(sys.position, bh.position);
       assert.ok(
-        dBh > maxReach + bh.gravityRange + 24,
-        `${sys.id} orbital reach overlaps ${bh.id}: ${dBh} <= ${maxReach + bh.gravityRange + 24}`
+        dBh > maxReach + bh.gravityRange + 36,
+        `${sys.id} orbital reach overlaps ${bh.id}: ${dBh} <= ${maxReach + bh.gravityRange + 36}`
       );
     }
 
     for (let j = i + 1; j < systems.length; j += 1) {
       const other = systems[j];
-      const otherReach = other.orbitRadii[3] + 38;
+      const otherReach = other.orbitRadii[3] + 56;
       const dSys = dist3(sys.position, other.position);
       assert.ok(
-        dSys > maxReach + otherReach + 28,
-        `${sys.id} orbital reach overlaps ${other.id}: ${dSys} <= ${maxReach + otherReach + 28}`
+        dSys > maxReach + otherReach + 40,
+        `${sys.id} orbital reach overlaps ${other.id}: ${dSys} <= ${maxReach + otherReach + 40}`
       );
     }
   }
@@ -156,8 +156,8 @@ test('all 14 star systems sit inside galaxy bounds and clear of black holes, eac
   assert.ok(solis);
   const dSolisSpawn = dist3(solis.position, PLAYER_SPAWN);
   assert.ok(
-    dSolisSpawn >= 175 && dSolisSpawn <= 330,
-    `sys-solis should sit near PLAYER_SPAWN (175..330), got ${dSolisSpawn}`
+    dSolisSpawn >= 250 && dSolisSpawn <= 490,
+    `sys-solis should sit near PLAYER_SPAWN (250..490), got ${dSolisSpawn}`
   );
 });
 
@@ -170,8 +170,8 @@ test('distantGalaxies has >= 20 entries with unit dir vectors, valid types, and 
   for (const g of distantGalaxies) {
     const dirLen = Math.hypot(g.dir.x, g.dir.y, g.dir.z);
     assert.ok(Math.abs(dirLen - 1) < 1e-6, `Expected unit dir vector, got length ${dirLen}`);
-    assert.ok(g.distance >= 3600 && g.distance <= 4100);
-    assert.ok(g.size >= 200 && g.size <= 720);
+    assert.ok(g.distance >= 4800 && g.distance <= 5500);
+    assert.ok(g.size >= 280 && g.size <= 980);
     assert.ok([0, 1, 2, 3].includes(g.type));
     assert.ok(g.brightness >= 0.45 && g.brightness <= 1.0);
     assert.ok(g.arms >= 2 && g.arms <= 4 && Number.isInteger(g.arms));
