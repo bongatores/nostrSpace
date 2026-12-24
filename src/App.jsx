@@ -3,14 +3,35 @@ import Phaser from 'phaser';
 import { enable3d, Canvas } from '@enable3d/phaser-extension';
 import Peer from 'peerjs';
 import { MainScene } from './scenes/MainScene';
-import { InstructionsModal } from './components/InstructionsModal';
+import { LobbyModal } from './components/LobbyModal';
 import { GameHUD } from './components/GameHUD';
 import { BaseInfoModal } from './components/BaseInfoModal';
+
+function parseInitialJoinCode() {
+  if (typeof window === 'undefined') return '';
+  try {
+    const fromSearch = new URLSearchParams(window.location.search).get('lobby');
+    if (fromSearch) return fromSearch.trim();
+    const hash = window.location.hash || '';
+    const qIdx = hash.indexOf('?');
+    if (qIdx !== -1) {
+      const fromHash = new URLSearchParams(hash.slice(qIdx + 1)).get('lobby');
+      if (fromHash) return fromHash.trim();
+    }
+  } catch {
+    // Ignore malformed URL params
+  }
+  return '';
+}
 
 function App() {
   const [phaserInitialized, setPhaserInitialized] = useState(false);
   const [peerReady, setPeerReady] = useState(null); // { instance, id }
-  const [showInstructions, setShowInstructions] = useState(true);
+  const [enteredGame, setEnteredGame] = useState(false);
+  const [showLobby, setShowLobby] = useState(true);
+  const [lobbies, setLobbies] = useState([]);
+  const [loadingLobbies, setLoadingLobbies] = useState(false);
+  const [initialJoinCode] = useState(() => parseInitialJoinCode());
   const [hudState, setHudState] = useState(null);
   const [inspectedBase, setInspectedBase] = useState(null);
 
@@ -88,16 +109,34 @@ function App() {
     setPhaserInitialized(true);
   }, [phaserInitialized, peerReady]);
 
-  // Toggle help modal with 'I' and dismiss base modal with 'Escape'
+  const handleRefreshLobbies = useCallback(async () => {
+    setLoadingLobbies(true);
+    try {
+      const list = (await mainSceneRef.current?.fetchLobbies?.()) || [];
+      setLobbies(list);
+    } catch (err) {
+      console.warn('Failed to refresh lobbies:', err);
+    } finally {
+      setLoadingLobbies(false);
+    }
+  }, []);
+
+  // Toggle lobby modal with 'I' (only once in game, and not while typing) and dismiss base modal with 'Escape'
   useEffect(() => {
     const handleKeyDown = (event) => {
-      if (event.key === 'i' || event.key === 'I') {
+      const tag = event.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || event.target?.isContentEditable) {
+        return;
+      }
+      if ((event.key === 'i' || event.key === 'I') && enteredGame) {
         event.preventDefault();
-        setShowInstructions((prev) => {
+        setShowLobby((prev) => {
           const next = !prev;
           if (next) {
             setInspectedBase(null);
             mainSceneRef.current?.unlockPointer?.();
+          } else {
+            mainSceneRef.current?.lockPointer?.();
           }
           return next;
         });
@@ -107,22 +146,47 @@ function App() {
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [enteredGame]);
 
   const handleCloseBaseModal = useCallback(() => {
     setInspectedBase(null);
     mainSceneRef.current?.lockPointer?.();
   }, []);
 
-  const handleCloseInstructions = useCallback(() => {
-    setShowInstructions(false);
+  const handleCloseLobby = useCallback(() => {
+    setShowLobby(false);
     mainSceneRef.current?.lockPointer?.();
   }, []);
 
   const handleOpenHelp = useCallback(() => {
     mainSceneRef.current?.unlockPointer?.();
-    setShowInstructions(true);
+    setShowLobby(true);
+    handleRefreshLobbies();
+  }, [handleRefreshLobbies]);
+
+  const handleCreateLobby = useCallback(async (lobbyName, callsign, useExtension) => {
+    await mainSceneRef.current?.createLobby?.({ name: lobbyName, callsign, useExtension });
+    setEnteredGame(true);
+    setShowLobby(false);
+    mainSceneRef.current?.lockPointer?.();
   }, []);
+
+  const handleJoinLobby = useCallback(async (hostPeerId, callsign, useExtension) => {
+    await mainSceneRef.current?.joinLobby?.({ hostPeerId, callsign, useExtension });
+    setEnteredGame(true);
+    setShowLobby(false);
+    mainSceneRef.current?.lockPointer?.();
+  }, []);
+
+  const handleCopyInvite = useCallback(() => {
+    const code = hudState?.lobby?.code || peerReady?.id;
+    if (!code) return;
+    const url = `${window.location.origin}${window.location.pathname}#/?lobby=${encodeURIComponent(code)}`;
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(url).catch(() => {});
+    }
+    mainSceneRef.current?.emitToast?.('Lobby invite link copied!', 'success');
+  }, [hudState?.lobby?.code, peerReady?.id]);
 
   const handleConnectNostr = useCallback(() => {
     mainSceneRef.current?.connect?.();
@@ -142,11 +206,17 @@ function App() {
 
   const sceneReady = Boolean(hudState?.ready);
 
-  // Menus take the controls. The first launch also undocks the ship.
+  // Populate public lobbies automatically once the scene is ready
   useEffect(() => {
     if (!sceneReady) return;
-    mainSceneRef.current?.setUiBlocked?.(showInstructions || Boolean(inspectedBase));
-  }, [sceneReady, showInstructions, inspectedBase]);
+    handleRefreshLobbies();
+  }, [sceneReady, handleRefreshLobbies]);
+
+  // Menus take the controls; stay docked until a lobby is entered
+  useEffect(() => {
+    if (!sceneReady) return;
+    mainSceneRef.current?.setUiBlocked?.(!enteredGame || showLobby || Boolean(inspectedBase));
+  }, [sceneReady, enteredGame, showLobby, inspectedBase]);
 
   return (
     <div
@@ -166,29 +236,41 @@ function App() {
         </div>
       )}
 
-      {sceneReady && (
+      {sceneReady && enteredGame && (
         <GameHUD
           hudState={hudState}
-          showInstructions={showInstructions}
+          showInstructions={showLobby}
           onConnectNostr={handleConnectNostr}
           onSpawnWave={handleSpawnWave}
           onOpenHelp={handleOpenHelp}
           onLockPointer={handleLockPointer}
           onAction={handleAction}
+          onCopyInvite={handleCopyInvite}
+          currentLobby={hudState?.lobby || null}
         />
       )}
 
-      {showInstructions && sceneReady && (
-        <InstructionsModal
-          onClose={handleCloseInstructions}
-          onConnectNostr={handleConnectNostr}
-          nostrConnected={Boolean(hudState?.connected)}
+      {showLobby && sceneReady && (
+        <LobbyModal
+          inGame={enteredGame}
+          onClose={enteredGame ? handleCloseLobby : undefined}
+          onCreateLobby={handleCreateLobby}
+          onJoinLobby={handleJoinLobby}
+          onRefreshLobbies={handleRefreshLobbies}
+          lobbies={lobbies}
+          loadingLobbies={loadingLobbies}
           connecting={Boolean(hudState?.connecting)}
+          nostrConnected={Boolean(hudState?.connected)}
+          hasNostrExtension={typeof window !== 'undefined' && Boolean(window.nostr)}
+          playerName={hudState?.playerName || ''}
+          currentLobby={hudState?.lobby || null}
+          onCopyInvite={handleCopyInvite}
+          initialJoinCode={initialJoinCode}
           ready={sceneReady}
         />
       )}
 
-      {inspectedBase && !showInstructions && (
+      {inspectedBase && !showLobby && (
         <BaseInfoModal
           base={inspectedBase}
           onClose={handleCloseBaseModal}

@@ -45,11 +45,13 @@ import {
   PLANET_LAND_ALTITUDE,
   anyTangent,
   applyPlanetGravity,
+  getPlanetOrbitTime,
   glideOnSphere,
   gravityAt,
   planetLocalToWorldDir,
   planetSurfaceRadius,
   resolvePlanetCollision,
+  syncPlanetOrbitsToTime,
   worldDirToPlanetLocal,
 } from '../game/planets';
 import {
@@ -132,7 +134,7 @@ export class MainScene extends Scene3D {
   /** Called by the UI when a menu opens or closes: menus take the controls, the match goes on. */
   setUiBlocked(blocked) {
     this.uiBlocked = blocked;
-    if (!blocked && this.docked) {
+    if (!blocked && this.docked && this.inLobby) {
       this.docked = false;
       this.invulnUntil = Date.now() + GAME_CONSTANTS.PLAYER_RESPAWN_INVULN_MS;
     }
@@ -234,14 +236,21 @@ export class MainScene extends Scene3D {
     this.playerSpeedDisplay = 0;
     this.speedMultiplier = 1;
 
-    // PeerJS
+    // PeerJS & Lobbies
     this.connections = [];
     this.conn = null;
     this.peerEventsBound = false;
     this.hubBound = false;
+    this.peerErrorBound = false;
     this.netId = this.peerId || `solo_${Date.now()}`;
     this.hostHeardAt = 0;
     this.lastEnemySyncTime = 0;
+    this.inLobby = false;
+    this.lobby = null;
+    this.lobbyHeartbeatAt = 0;
+    this.lastWorldSyncAt = 0;
+    this.hasSyncedToHost = false;
+    this.menuOrbitAngle = 0;
 
     // Reusable vectors to avoid GC pressure in update loop
     this._tmpVecA = new THREE.Vector3();
@@ -346,6 +355,27 @@ export class MainScene extends Scene3D {
       onFoot = this.walk.hudState();
     }
 
+    const refPos = this.planetTurret.active
+      ? this.third.camera.position
+      : this.planetWalk.active
+      ? this.planetWalk.worldPos
+      : this.player?.position || WORLD_CENTER;
+
+    const pilots = [];
+    for (const pilot of this.remotePilots.values()) {
+      const planetName = pilot.planetId
+        ? PLANET_DEFS.find((pl) => pl.id === pilot.planetId)?.name || null
+        : null;
+      pilots.push({
+        id: pilot.id,
+        name: pilot.name || 'Pilot',
+        dist: Math.round(refPos.distanceTo(pilot.mesh.position)),
+        mode: pilot.mode || 'space',
+        planetName,
+      });
+    }
+    pilots.sort((a, b) => a.dist - b.dist);
+
     this.onHudUpdate({
       ready: this.ready,
       connected: this.connected,
@@ -375,6 +405,8 @@ export class MainScene extends Scene3D {
       onFoot,
       nearPlanet: this.nearPlanet,
       pilotCount: this.remotePilots.size + 1,
+      lobby: this.lobby ? { ...this.lobby, playerCount: this.remotePilots.size + 1 } : null,
+      pilots,
       edge: this.edge,
       dilation: dilationFactor(this.edge),
       rimDistance: this.player
@@ -403,11 +435,31 @@ export class MainScene extends Scene3D {
     let lockedBy = 0;
     if (!this.player || !this.controls) return { contacts, threats, lockedBy, rim: null };
 
-    const p = this.player.position;
     const range = GAME_CONSTANTS.RADAR_RANGE;
     const cam = this.third.camera;
-    // The scope lies in the ship's own plane: there is no horizon to line it up with
-    const { forward, right, up } = this.controls;
+    // Orient radar to the active view: turret cupola, planet horizon, or ship plane
+    let p;
+    let forward;
+    let right;
+    let up;
+    if (this.planetTurret.active) {
+      p = cam.position;
+      forward = cam.getWorldDirection(this._tmpVecA).normalize();
+      up = this.planetTurret._worldUp;
+      right = this._tmpVecB.crossVectors(forward, up);
+      if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+      else right.normalize();
+    } else if (this.planetWalk.active) {
+      p = this.planetWalk.worldPos;
+      forward = this.planetWalk._worldForward;
+      up = this.planetWalk._worldUp;
+      right = this._tmpVecB.crossVectors(forward, up);
+      if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+      else right.normalize();
+    } else {
+      p = this.player.position;
+      ({ forward, right, up } = this.controls);
+    }
     const d = new THREE.Vector3();
     const toRadar = (pos) => {
       d.copy(pos).sub(p);
@@ -479,7 +531,9 @@ export class MainScene extends Scene3D {
       });
     });
     for (const pilot of this.remotePilots.values()) {
-      if (pilot.alive && !pilot.onFoot) add(pilot.id, 'pilot', pilot.mesh.position, Infinity);
+      if (pilot.alive && pilot.mode !== 'base') {
+        add(pilot.id, 'pilot', pilot.mesh.position, Infinity);
+      }
     }
     this.asteroids?.rocks.forEach((r, i) => {
       if (r.hp > 0) add(`r${i}`, 'rock', r.position);
@@ -563,8 +617,24 @@ export class MainScene extends Scene3D {
     }
   }
 
-  async connect() {
-    if (this.connecting || this.connected) return;
+  async connect(opts = {}) {
+    const cleanCallsign = typeof opts.callsign === 'string' ? opts.callsign.trim() : '';
+    if (cleanCallsign) {
+      try {
+        localStorage.setItem('nostr-callsign', cleanCallsign);
+      } catch {
+        // Ignore storage access errors
+      }
+    }
+
+    if (this.connected) {
+      if (cleanCallsign && this.isEphemeral) {
+        await this.refreshPlayerIdentity(cleanCallsign);
+        this.pushHudState(true);
+      }
+      return true;
+    }
+    if (this.connecting) return false;
     this.connecting = true;
     this.pushHudState(true);
 
@@ -572,8 +642,12 @@ export class MainScene extends Scene3D {
       let keys = null;
       this.isEphemeral = false;
 
-      if (window.nostr) {
-        keys = await connectWallet();
+      if (opts.useExtension && typeof window !== 'undefined' && window.nostr) {
+        try {
+          keys = await connectWallet();
+        } catch (err) {
+          console.warn('Nostr extension connect failed, falling back to local keypair:', err);
+        }
       }
 
       if (!keys || !keys.pk) {
@@ -604,23 +678,21 @@ export class MainScene extends Scene3D {
       this.openHome();
 
       // Update player visuals without destroying physics body or camera target
-      await this.refreshPlayerIdentity();
+      await this.refreshPlayerIdentity(cleanCallsign);
 
       this.emitToast(
         this.isEphemeral
-          ? `Connected with ephemeral key (${this.playerName})`
+          ? `Connected with Nostr key (${this.playerName})`
           : `Connected as ${this.playerName}`,
         'success'
       );
 
-      this.time.addEvent({
-        delay: 1500,
-        callback: () => this.sendEnteredGameMsg(),
-      });
+      return true;
     } catch (err) {
       console.error('Nostr connect failed:', err);
       this.connecting = false;
       this.emitToast('Nostr connection failed. Try again.', 'error');
+      return false;
     } finally {
       this.pushHudState(true);
     }
@@ -726,29 +798,11 @@ export class MainScene extends Scene3D {
     this.station = station;
     this.shipEnemyObj = shipEnemyObj;
 
-    // Discover existing PeerJS server hub via Nostr
-    try {
-      const event = await pool.get(relays, {
-        kinds: [42],
-        '#t': [NOSTR_CONSTANTS.NOSTR_SPACE_TAG],
-      });
-      if (event && event.pubkey !== this.nostrPubKey) {
-        const tagPeerId = event.tags.filter((tag) => tag[0] === 'peerJsId' && tag[1]);
-        if (tagPeerId.length > 0) {
-          this.serverId = tagPeerId[0][1];
-        }
-      } else if (!event) {
-        this.serverId = this.peerId;
-      }
-    } catch (err) {
-      console.warn('Peer discovery lookup failed, acting as hub:', err);
-      this.serverId = this.peerId;
-    }
-
     this.third.camera.far = Math.max(this.third.camera.far || 1000, 9600);
     this.third.camera.updateProjectionMatrix();
 
-    this.handlePeerEvents();
+    this.docked = true;
+    this.uiBlocked = true;
     await this.generatePlayer();
     this.setControls();
     this.galaxy = new GalaxyView(this.third.scene);
@@ -1361,7 +1415,7 @@ export class MainScene extends Scene3D {
     const data = base.userData;
     base.position.copy(clampToWorld({ x: position.x, y: position.y, z: position.z }));
     data.claimed = true;
-    this.attachBaseOrbit(base);
+    this.attachBaseOrbit(base, { preservePosition: true });
     this.setTurrets(base, bays);
     return base;
   }
@@ -1694,6 +1748,308 @@ export class MainScene extends Scene3D {
     }
   }
 
+  async fetchLobbies() {
+    try {
+      const events = await pool.querySync(relays, {
+        kinds: [NOSTR_CONSTANTS.KIND_ENTERED_GAME],
+        '#t': [NOSTR_CONSTANTS.NOSTR_SPACE_LOBBY_TAG],
+        since: Math.floor(Date.now() / 1000) - 240,
+        limit: 40,
+      });
+      const byPeer = new Map();
+      for (const ev of events || []) {
+        const tag = (name) => (ev.tags || []).find((t) => t[0] === name && t[1])?.[1];
+        const hostPeerId = tag('peerJsId');
+        if (!hostPeerId || hostPeerId === this.peerId) continue;
+        const prev = byPeer.get(hostPeerId);
+        if (prev && prev.updatedAt >= ev.created_at) continue;
+        const players = Math.max(1, parseInt(tag('players') || '1', 10) || 1);
+        const maxPlayers = Math.max(
+          1,
+          parseInt(tag('maxPlayers') || String(GAME_CONSTANTS.MAX_LOBBY_PLAYERS), 10) ||
+            GAME_CONSTANTS.MAX_LOBBY_PLAYERS
+        );
+        byPeer.set(hostPeerId, {
+          hostPeerId,
+          name: tag('lobbyName') || 'Nostr Galaxy',
+          hostName: tag('hostName') || shortNpub(ev.pubkey),
+          players,
+          maxPlayers,
+          updatedAt: ev.created_at,
+        });
+      }
+      return [...byPeer.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+    } catch (err) {
+      console.warn('Could not fetch public lobbies:', err);
+      return [];
+    }
+  }
+
+  async announceLobby() {
+    if (!this.lobby?.isHost || !this.connected || !this.nostrPubKey || !this.peerId) return;
+    try {
+      const activePlayers = this.connections.filter((c) => c.open).length + 1;
+      const event = {
+        kind: NOSTR_CONSTANTS.KIND_ENTERED_GAME,
+        pubkey: this.nostrPubKey,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [
+          ['e', NOSTR_CONSTANTS.NOSTR_SPACE_ROOT_EVENT_ID, relays[0], 'root'],
+          ['t', NOSTR_CONSTANTS.NOSTR_SPACE_TAG],
+          ['t', NOSTR_CONSTANTS.NOSTR_SPACE_LOBBY_TAG],
+          ['peerJsId', this.peerId],
+          ['lobbyName', this.lobby.name],
+          ['hostName', this.playerName],
+          ['players', String(activePlayers)],
+          ['maxPlayers', String(GAME_CONSTANTS.MAX_LOBBY_PLAYERS)],
+        ],
+        content: `Hosting NostrSpace lobby "${this.lobby.name}" (${activePlayers}/${GAME_CONSTANTS.MAX_LOBBY_PLAYERS})`,
+      };
+      const signed = await this.signEvent(event);
+      await this.publishToPool(signed);
+    } catch (err) {
+      console.warn('Could not announce lobby:', err);
+    }
+  }
+
+  _closeActivePeerLinks() {
+    if (this.conn) {
+      const oldConn = this.conn;
+      this.conn = null;
+      try {
+        oldConn.close();
+      } catch {
+        // ignore
+      }
+    }
+    if (this.connections.length > 0) {
+      const oldConns = this.connections;
+      this.connections = [];
+      for (const c of oldConns) {
+        try {
+          c.close();
+        } catch {
+          // ignore
+        }
+      }
+    }
+    for (const id of [...this.remotePilots.keys()]) {
+      this.removeRemotePilot(id);
+    }
+  }
+
+  async createLobby({ name, callsign, useExtension } = {}) {
+    await this.connect({ callsign, useExtension });
+    this._closeActivePeerLinks();
+    this.serverId = this.peerId;
+    this.lobby = {
+      name: (name || '').trim() || `${this.playerName}'s Galaxy`,
+      code: this.peerId,
+      hostPeerId: this.peerId,
+      isHost: true,
+      maxPlayers: GAME_CONSTANTS.MAX_LOBBY_PLAYERS,
+    };
+    if (this.peerInstance) {
+      this.handleHubConn();
+    }
+    this.inLobby = true;
+    this.docked = false;
+    this.uiBlocked = false;
+    this.hasSyncedToHost = true;
+    this.invulnUntil = Date.now() + GAME_CONSTANTS.PLAYER_RESPAWN_INVULN_MS;
+    this.lobbyHeartbeatAt = performance.now();
+    this.lastWorldSyncAt = performance.now();
+    this.announceLobby();
+    this.emitToast(`Lobby "${this.lobby.name}" live! Share your invite link.`, 'success');
+    this.pushHudState(true);
+  }
+
+  async joinLobby({ hostPeerId, callsign, useExtension } = {}) {
+    const cleanHostId = String(hostPeerId || '').trim();
+    if (!cleanHostId || cleanHostId === this.peerId) {
+      return this.createLobby({ name: null, callsign, useExtension });
+    }
+    await this.connect({ callsign, useExtension });
+    this._closeActivePeerLinks();
+    this.serverId = cleanHostId;
+    this.hasSyncedToHost = false;
+    this.lobby = {
+      name: 'Joining Lobby…',
+      code: cleanHostId,
+      hostPeerId: cleanHostId,
+      isHost: false,
+      maxPlayers: GAME_CONSTANTS.MAX_LOBBY_PLAYERS,
+    };
+    if (this.peerInstance) {
+      this.handlePeerConn();
+    } else {
+      this.becomeHub();
+    }
+    this.inLobby = true;
+    this.docked = false;
+    this.uiBlocked = false;
+    this.invulnUntil = Date.now() + GAME_CONSTANTS.PLAYER_RESPAWN_INVULN_MS;
+    this.pushHudState(true);
+  }
+
+  buildWorldSync() {
+    const hostMode = this.planetTurret.active
+      ? 'planetTurret'
+      : this.planetWalk.active
+      ? 'planet'
+      : this.walk.active
+      ? 'base'
+      : 'space';
+    const refPos = this.planetWalk.active
+      ? this.planetWalk.worldPos
+      : this.player?.position || PLAYER_SPAWN;
+    const hostPlanetId =
+      this.planetWalk.active || this.planetTurret.active
+        ? this.planetWalk.planet?.id || null
+        : null;
+    return {
+      worldTime: getPlanetOrbitTime(),
+      lobbyName: this.lobby?.name || 'Nostr Galaxy',
+      hostName: this.playerName,
+      maxPlayers: GAME_CONSTANTS.MAX_LOBBY_PLAYERS,
+      hostPos: { x: round2(refPos.x), y: round2(refPos.y), z: round2(refPos.z) },
+      hostMode,
+      hostPlanetId,
+    };
+  }
+
+  sendWorldSync(targetConn = null) {
+    const payload = {
+      type: 'worldSync',
+      from: this.peerId || this.netId,
+      data: this.buildWorldSync(),
+    };
+    if (targetConn) {
+      if (targetConn.open) targetConn.send(payload);
+      return;
+    }
+    this.connections.forEach((c) => {
+      if (c && c.open) c.send(payload);
+    });
+  }
+
+  applyWorldSync(data) {
+    if (!data || typeof data !== 'object') return;
+    if (Number.isFinite(data.worldTime)) {
+      syncPlanetOrbitsToTime(data.worldTime);
+    }
+    if (this.lobby) {
+      if (data.lobbyName) this.lobby.name = data.lobbyName;
+      if (Number.isFinite(data.maxPlayers)) this.lobby.maxPlayers = data.maxPlayers;
+    }
+
+    if (!this.hasSyncedToHost && this.player) {
+      this.hasSyncedToHost = true;
+      let spawnPos = null;
+      let aimTarget = null;
+
+      if (data.hostPlanetId) {
+        const planet = PLANET_DEFS.find((p) => p.id === data.hostPlanetId);
+        if (planet) {
+          const hostVec = readVector(data.hostPos);
+          const up = hostVec
+            ? hostVec.clone().sub(planet.position)
+            : new THREE.Vector3(0, 1, 0);
+          if (up.lengthSq() < 1e-4) up.set(0, 1, 0);
+          else up.normalize();
+          spawnPos = new THREE.Vector3(
+            planet.position.x + up.x * (planet.atmoRadius + 18),
+            planet.position.y + up.y * (planet.atmoRadius + 18),
+            planet.position.z + up.z * (planet.atmoRadius + 18)
+          );
+          aimTarget = new THREE.Vector3(planet.position.x, planet.position.y, planet.position.z);
+        }
+      }
+
+      if (!spawnPos) {
+        const hostVec = readVector(data.hostPos);
+        if (hostVec) {
+          const angle = Math.random() * Math.PI * 2;
+          spawnPos = new THREE.Vector3(
+            hostVec.x + Math.cos(angle) * 24,
+            hostVec.y + 4,
+            hostVec.z + Math.sin(angle) * 24
+          );
+          spawnPos.copy(clampToWorld(spawnPos, 0.92));
+          // Keep spawn clear of planets, stars, and black holes
+          for (const pl of PLANET_DEFS) {
+            const minD = pl.atmoRadius + 12;
+            const dx = spawnPos.x - pl.position.x;
+            const dy = spawnPos.y - pl.position.y;
+            const dz = spawnPos.z - pl.position.z;
+            const dist = Math.hypot(dx, dy, dz);
+            if (dist < minD) {
+              const scale = minD / Math.max(dist, 0.001);
+              spawnPos.set(
+                pl.position.x + dx * scale,
+                pl.position.y + dy * scale,
+                pl.position.z + dz * scale
+              );
+            }
+          }
+          for (const s of GALAXY_LAYOUT.systems) {
+            const minD = s.sunRadius * 2.5 + 16;
+            const dx = spawnPos.x - s.position.x;
+            const dy = spawnPos.y - s.position.y;
+            const dz = spawnPos.z - s.position.z;
+            const dist = Math.hypot(dx, dy, dz);
+            if (dist < minD) {
+              const scale = minD / Math.max(dist, 0.001);
+              spawnPos.set(
+                s.position.x + dx * scale,
+                s.position.y + dy * scale,
+                s.position.z + dz * scale
+              );
+            }
+          }
+          for (const bh of GALAXY_LAYOUT.blackHoles) {
+            const minD = (bh.dangerRadius || 84) + 18;
+            const dx = spawnPos.x - bh.position.x;
+            const dy = spawnPos.y - bh.position.y;
+            const dz = spawnPos.z - bh.position.z;
+            const dist = Math.hypot(dx, dy, dz);
+            if (dist < minD) {
+              const scale = minD / Math.max(dist, 0.001);
+              spawnPos.set(
+                bh.position.x + dx * scale,
+                bh.position.y + dy * scale,
+                bh.position.z + dz * scale
+              );
+            }
+          }
+          aimTarget = hostVec;
+        }
+      }
+
+      if (spawnPos) {
+        this.syncPlayerBody(spawnPos, { x: 0, y: 0, z: 0 });
+        this.playerVelocity.set(0, 0, 0);
+        if (aimTarget && this.controls) {
+          const dir = this._tmpVecA.copy(aimTarget).sub(spawnPos);
+          if (dir.lengthSq() > 0.001) {
+            dir.normalize();
+            this._aimHelper.up.copy(UPRIGHT);
+            this._aimHelper.position.set(0, 0, 0);
+            this._aimHelper.lookAt(dir);
+            this.controls.setOrientation(this._aimHelper.quaternion);
+          }
+        }
+      }
+
+      this.emitToast(
+        `Synced to ${data.lobbyName || 'Lobby'} (Host: ${data.hostName || 'Pilot'})!`,
+        'success'
+      );
+    }
+
+    this.pushHudState(true);
+  }
+
   handlePeerEvents() {
     if (!this.peerInstance || this.peerEventsBound) return;
     this.peerEventsBound = true;
@@ -1706,12 +2062,34 @@ export class MainScene extends Scene3D {
   }
 
   handleHubConn() {
-    if (this.hubBound) return;
+    if (!this.peerInstance || this.hubBound) return;
     this.hubBound = true;
 
     this.peerInstance.on('connection', (conn) => {
+      if (this.connections.filter((c) => c.open).length >= GAME_CONSTANTS.MAX_LOBBY_PLAYERS - 1) {
+        conn.on('open', () => {
+          try {
+            conn.send({ type: 'lobbyFull', data: { max: GAME_CONSTANTS.MAX_LOBBY_PLAYERS } });
+          } catch {
+            // ignore
+          }
+          setTimeout(() => {
+            try {
+              conn.close();
+            } catch {
+              // ignore
+            }
+          }, 150);
+        });
+        return;
+      }
+
       this.connections.push(conn);
       conn.on('open', () => {
+        this.sendWorldSync(conn);
+        const snap = this.buildMovementPayload();
+        if (snap && conn.open) conn.send(snap);
+        this.announceLobby();
         this.pushHudState(true);
       });
 
@@ -1731,6 +2109,7 @@ export class MainScene extends Scene3D {
         this.connections = this.connections.filter((c) => c !== conn);
         this.removeRemotePilot(conn.peer);
         this.broadcastPeerMessage({ type: 'playerLeft', from: conn.peer });
+        this.announceLobby();
         this.pushHudState(true);
       });
 
@@ -1739,20 +2118,45 @@ export class MainScene extends Scene3D {
       });
     });
 
-    this.peerInstance.on('error', (err) => {
-      console.error('PeerJS error:', err);
-    });
+    if (!this.peerErrorBound) {
+      this.peerErrorBound = true;
+      this.peerInstance.on('error', (err) => {
+        console.error('PeerJS error:', err);
+        if (!this.conn?.open && this.serverId !== this.peerId && this.inLobby) {
+          this.becomeHub();
+        }
+      });
+    }
   }
 
   becomeHub() {
-    this.conn = null;
+    if (this.conn) {
+      const oldConn = this.conn;
+      this.conn = null;
+      try {
+        oldConn.close();
+      } catch {
+        // ignore
+      }
+    }
     this.serverId = this.peerId;
+    this.hasSyncedToHost = true;
+    this.lobby = {
+      name: `${this.playerName}'s Galaxy`,
+      code: this.peerId,
+      hostPeerId: this.peerId,
+      isHost: true,
+      maxPlayers: GAME_CONSTANTS.MAX_LOBBY_PLAYERS,
+    };
     for (const id of [...this.remotePilots.keys()]) this.removeRemotePilot(id);
-    this.handleHubConn();
+    if (this.peerInstance) this.handleHubConn();
+    this.lobbyHeartbeatAt = performance.now();
+    this.announceLobby();
     this.pushHudState(true);
   }
 
   handlePeerConn() {
+    if (!this.peerInstance) return;
     const conn = this.peerInstance.connect(this.serverId, { reliable: true });
 
     conn.on('open', () => {
@@ -1777,11 +2181,16 @@ export class MainScene extends Scene3D {
       console.error('Peer connection error:', err);
     });
 
-    this.peerInstance.on('error', (err) => {
-      console.error('PeerJS error:', err);
-      // A lost signalling server does not matter while the host still answers
-      if (!conn.open && this.serverId !== this.peerId) this.becomeHub();
-    });
+    if (!this.peerErrorBound) {
+      this.peerErrorBound = true;
+      this.peerInstance.on('error', (err) => {
+        console.error('PeerJS error:', err);
+        // A lost signalling server does not matter while the host still answers
+        if (!this.conn?.open && this.serverId !== this.peerId && this.inLobby) {
+          this.becomeHub();
+        }
+      });
+    }
   }
 
   broadcastPeerMessage(payload) {
@@ -1825,6 +2234,14 @@ export class MainScene extends Scene3D {
         damage: GAME_CONSTANTS.ENEMY_BULLET_DAMAGE,
         lifetimeMs: GAME_CONSTANTS.BULLET_LIFETIME_MS,
       });
+    } else if (type === 'lobbyFull') {
+      this.emitToast(
+        `Lobby is full (max ${data?.max || GAME_CONSTANTS.MAX_LOBBY_PLAYERS} players). Starting your own lobby!`,
+        'warning'
+      );
+      this.becomeHub();
+    } else if (type === 'worldSync') {
+      this.applyWorldSync(data);
     } else if (isClient) {
       // --- Sent by the host only ---
       if (type === 'playerLeft') {
@@ -1884,7 +2301,16 @@ export class MainScene extends Scene3D {
     pilot.quaternion = readQuaternion(data.q);
     pilot.alive = data.alive !== false;
     pilot.inside = typeof data.inside === 'string' ? data.inside : null;
-    this.setRemoteOnFoot(pilot, pilot.inside !== null);
+    pilot.planetId = typeof data.planetId === 'string' ? data.planetId : null;
+    pilot.shipPos = readVector(data.shipPos);
+    pilot.shipQuat = readQuaternion(data.shipQuat);
+    const mode =
+      typeof data.mode === 'string'
+        ? data.mode
+        : pilot.inside !== null
+        ? 'base'
+        : 'space';
+    this.setRemoteMode(pilot, mode);
     pilot.seenAt = performance.now();
   }
 
@@ -1898,15 +2324,25 @@ export class MainScene extends Scene3D {
     mesh.position.copy(position);
     this.third.scene.add(mesh);
 
+    const parkedShip = this.shipObj.scene.clone();
+    parkedShip.scale.setScalar(0.0009);
+    parkedShip.visible = false;
+    this.third.scene.add(parkedShip);
+
     const pilot = {
       id,
       name: null,
       label: null,
       mesh,
       ship,
+      parkedShip,
       astronaut: null,
+      mode: 'space',
       onFoot: false,
       inside: null,
+      planetId: null,
+      shipPos: null,
+      shipQuat: null,
       quaternion: null,
       netPosition: position.clone(),
       velocity: new THREE.Vector3(),
@@ -1917,20 +2353,22 @@ export class MainScene extends Scene3D {
     this.remotePilots.set(id, pilot);
     this.setRemotePilotName(
       pilot,
-      data.name || (data.pubkey ? shortNpub(data.pubkey) : 'Guest Pilot')
+      data.name || (data.pubkey ? shortNpub(data.pubkey) : 'Pilot')
     );
     this.emitToast(`${pilot.name} joined the sector`, 'info');
     return pilot;
   }
 
-  setRemoteOnFoot(pilot, onFoot) {
-    if (onFoot === pilot.onFoot) return;
+  setRemoteMode(pilot, mode) {
+    pilot.mode = mode;
+    const onFoot = mode === 'planet' || mode === 'base';
     pilot.onFoot = onFoot;
     if (onFoot && !pilot.astronaut) {
       pilot.astronaut = buildAstronaut(hueOf(pilot.id));
+      pilot.astronaut.root.scale.setScalar(0.55);
       pilot.mesh.add(pilot.astronaut.root);
     }
-    pilot.ship.visible = !onFoot;
+    pilot.ship.visible = mode === 'space';
     if (pilot.astronaut) pilot.astronaut.root.visible = onFoot;
   }
 
@@ -1947,6 +2385,7 @@ export class MainScene extends Scene3D {
     const pilot = this.remotePilots.get(id);
     if (!pilot) return;
     this.third.scene.remove(pilot.mesh);
+    if (pilot.parkedShip) this.third.scene.remove(pilot.parkedShip);
     this.remotePilots.delete(id);
   }
 
@@ -1965,12 +2404,53 @@ export class MainScene extends Scene3D {
       } else {
         pilot.mesh.position.lerp(goal, 1 - Math.exp(-dt * 12));
       }
-      // Somebody inside a base can only be seen from the same room
-      pilot.mesh.visible =
-        pilot.alive && (!pilot.onFoot || (this.walk.active && pilot.inside === this.walk.pubkey));
+
       if (pilot.quaternion) pilot.mesh.quaternion.slerp(pilot.quaternion, Math.min(1, dt * 12));
       else this.turnToward(pilot.mesh, pilot.facing, dt * 10);
-      if (pilot.onFoot) pilot.astronaut.animate(dt, pilot.velocity.length(), false);
+
+      const mode = pilot.mode || 'space';
+      if (mode === 'space') {
+        pilot.ship.visible = true;
+        if (pilot.astronaut) pilot.astronaut.root.visible = false;
+        if (pilot.parkedShip) pilot.parkedShip.visible = false;
+        pilot.mesh.visible = pilot.alive;
+      } else if (mode === 'planet') {
+        pilot.ship.visible = false;
+        if (pilot.astronaut) {
+          pilot.astronaut.root.visible = true;
+          pilot.astronaut.animate(dt, pilot.velocity.length(), false);
+        }
+        pilot.mesh.visible = pilot.alive;
+        if (pilot.parkedShip) {
+          if (pilot.shipPos && pilot.alive) {
+            pilot.parkedShip.visible = true;
+            pilot.parkedShip.position.copy(pilot.shipPos);
+            if (pilot.shipQuat) pilot.parkedShip.quaternion.copy(pilot.shipQuat);
+          } else {
+            pilot.parkedShip.visible = false;
+          }
+        }
+      } else if (mode === 'planetTurret') {
+        pilot.mesh.visible = false;
+        if (pilot.parkedShip) {
+          if (pilot.shipPos && pilot.alive) {
+            pilot.parkedShip.visible = true;
+            pilot.parkedShip.position.copy(pilot.shipPos);
+            if (pilot.shipQuat) pilot.parkedShip.quaternion.copy(pilot.shipQuat);
+          } else {
+            pilot.parkedShip.visible = false;
+          }
+        }
+      } else if (mode === 'base') {
+        pilot.ship.visible = false;
+        if (pilot.astronaut) {
+          pilot.astronaut.root.visible = true;
+          pilot.astronaut.animate(dt, pilot.velocity.length(), false);
+        }
+        if (pilot.parkedShip) pilot.parkedShip.visible = false;
+        pilot.mesh.visible =
+          pilot.alive && this.walk.active && pilot.inside === this.walk.pubkey;
+      }
     }
   }
 
@@ -2251,7 +2731,7 @@ export class MainScene extends Scene3D {
     }
   }
 
-  async refreshPlayerIdentity() {
+  async refreshPlayerIdentity(callsignFallback = '') {
     if (!this.player || !this.playerProfile) return;
 
     let content = {};
@@ -2263,9 +2743,19 @@ export class MainScene extends Scene3D {
       }
     }
 
+    let savedCallsign = callsignFallback;
+    if (!savedCallsign) {
+      try {
+        savedCallsign = localStorage.getItem('nostr-callsign') || '';
+      } catch {
+        savedCallsign = '';
+      }
+    }
+
     this.playerName =
       content.display_name ||
       content.name ||
+      savedCallsign.trim() ||
       shortNpub(this.playerProfile.pubkey);
 
     this.player.name = `player_${this.playerProfile.pubkey}`;
@@ -2366,7 +2856,7 @@ export class MainScene extends Scene3D {
   }
 
   /** Attaches an orbital station to a non-crossing orbit around a nearby planet, star, or black hole. */
-  attachBaseOrbit(base) {
+  attachBaseOrbit(base, { preservePosition = false } = {}) {
     if (!base) return;
     const pos = base.position;
 
@@ -2392,6 +2882,63 @@ export class MainScene extends Scene3D {
 
     if (candidates.length === 0) return;
     candidates.sort((a, b) => a.distSq - b.distSq);
+
+    if (preservePosition) {
+      // Only push outward if the claimed spot is literally inside a planet, star, or black hole
+      for (const pl of PLANET_DEFS) {
+        const minR = pl.atmoRadius + 4;
+        const dx = pos.x - pl.position.x;
+        const dy = pos.y - pl.position.y;
+        const dz = pos.z - pl.position.z;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist < minR) {
+          const s = minR / Math.max(dist, 0.001);
+          pos.set(pl.position.x + dx * s, pl.position.y + dy * s, pl.position.z + dz * s);
+        }
+      }
+      for (const st of GALAXY_LAYOUT.systems) {
+        const minR = st.sunRadius * 2.5 + 8;
+        const dx = pos.x - st.position.x;
+        const dy = pos.y - st.position.y;
+        const dz = pos.z - st.position.z;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist < minR) {
+          const s = minR / Math.max(dist, 0.001);
+          pos.set(st.position.x + dx * s, st.position.y + dy * s, st.position.z + dz * s);
+        }
+      }
+      for (const bh of GALAXY_LAYOUT.blackHoles) {
+        const minR = (bh.dangerRadius || 84) + 12;
+        const dx = pos.x - bh.position.x;
+        const dy = pos.y - bh.position.y;
+        const dz = pos.z - bh.position.z;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist < minR) {
+          const s = minR / Math.max(dist, 0.001);
+          pos.set(bh.position.x + dx * s, bh.position.y + dy * s, bh.position.z + dz * s);
+        }
+      }
+
+      const nearest = candidates[0];
+      const center = nearest.ref.position;
+      const dx = pos.x - center.x;
+      const dy = pos.y - center.y;
+      const dz = pos.z - center.z;
+      const orbitRadius = Math.max(1, Math.hypot(dx, dz));
+      const orbitAngle = Math.atan2(dz, dx);
+      const orbitY = dy;
+      const orbitSpeed = 0.06 / Math.pow(Math.max(10, orbitRadius), 0.65);
+
+      base.userData.orbit = {
+        bodyType: nearest.type,
+        bodyRef: nearest.ref,
+        orbitRadius,
+        orbitAngle,
+        orbitY,
+        orbitSpeed,
+      };
+      return;
+    }
 
     // Count how many OTHER bases currently orbit each celestial body
     const orbitCounts = new Map();
@@ -2517,7 +3064,7 @@ export class MainScene extends Scene3D {
         id: p.id,
         position: p.mesh.position,
         velocity: p.velocity,
-        alive: p.alive && !p.onFoot, // pilots inside a base are out of reach
+        alive: p.alive && p.mode !== 'base', // pilots inside a base are out of reach
       });
     }
     return {
@@ -3430,7 +3977,7 @@ export class MainScene extends Scene3D {
         return;
       }
       const neighbour = Object.entries(this.profiles).some(
-        ([key, b]) => key !== this.nostrPubKey && b.position.distanceTo(position) < 45
+        ([key, b]) => key !== this.nostrPubKey && b.position.distanceTo(position) < 18
       );
       if (neighbour) {
         this.emitToast('Too close to another base', 'warning');
@@ -3823,30 +4370,81 @@ export class MainScene extends Scene3D {
     return this.uiAction(action);
   }
 
-  syncPlayer(now) {
-    if (!this.player || now - this.lastMoveSyncTime < GAME_CONSTANTS.PLAYER_SYNC_MS) return;
-    if (!this.conn && this.connections.length === 0) return;
-    this.lastMoveSyncTime = now;
-    const onFoot = this.walk.active;
-    const body = onFoot ? this.walk.body.root : this.shipPivot;
-    const { x, y, z } = body.getWorldPosition(new THREE.Vector3());
-    const q = body.getWorldQuaternion(new THREE.Quaternion());
-    const v = onFoot ? this.walk.velocity : this.playerVelocity;
+  buildMovementPayload() {
+    if (!this.player) return null;
+    const mode = this.planetTurret.active
+      ? 'planetTurret'
+      : this.planetWalk.active
+      ? 'planet'
+      : this.walk.active
+      ? 'base'
+      : 'space';
+
+    let pos;
+    let vel;
+    let q;
+    let planetId = null;
+    let inside = null;
+    let shipPos = null;
+    let shipQuat = null;
+
+    if (mode === 'planet') {
+      pos = this.planetWalk.worldPos;
+      vel = this.planetWalk.worldVel;
+      q = this.planetWalk.body?.root?.quaternion || this.controls.quaternion;
+      planetId = this.planetWalk.planet?.id || null;
+      shipPos = this.player.position;
+      shipQuat = this.player.quaternion;
+    } else if (mode === 'planetTurret') {
+      pos = this.planetTurret.base?.group?.position || this.planetWalk.worldPos;
+      vel = this._tmpVecA.set(0, 0, 0);
+      q =
+        this.planetTurret.base?.group?.quaternion ||
+        this.planetWalk.body?.root?.quaternion ||
+        this.controls.quaternion;
+      planetId = this.planetWalk.planet?.id || null;
+      shipPos = this.player.position;
+      shipQuat = this.player.quaternion;
+    } else if (mode === 'base') {
+      pos = this.walk.body.root.getWorldPosition(this._tmpVecA);
+      vel = this.walk.velocity;
+      q = this.walk.body.root.getWorldQuaternion(this._tmpQuat);
+      inside = this.walk.pubkey;
+    } else {
+      pos = this.player.position;
+      vel = this.playerVelocity;
+      q = this.controls.quaternion;
+    }
+
     const f = this._tmpVecC.set(0, 0, 1).applyQuaternion(q);
-    this.broadcastPeerMessage({
+    return {
       type: 'movement',
-      from: this.netId,
+      from: this.peerId || this.netId,
       data: {
         pubkey: this.nostrPubKey,
         name: this.playerName,
-        position: { x: round2(x), y: round2(y), z: round2(z) },
-        velocity: { x: round2(v.x), y: round2(v.y), z: round2(v.z) },
+        mode,
+        position: { x: round2(pos.x), y: round2(pos.y), z: round2(pos.z) },
+        velocity: { x: round2(vel.x), y: round2(vel.y), z: round2(vel.z) },
         facing: { x: round2(f.x), y: round2(f.y), z: round2(f.z) },
         q: packQuaternion(q),
-        inside: this.walk.pubkey,
+        planetId,
+        inside,
+        shipPos: shipPos
+          ? { x: round2(shipPos.x), y: round2(shipPos.y), z: round2(shipPos.z) }
+          : null,
+        shipQuat: shipQuat ? packQuaternion(shipQuat) : null,
         alive: !this.isRespawning && !this.docked,
       },
-    });
+    };
+  }
+
+  syncPlayer(now) {
+    if (!this.inLobby || !this.player || now - this.lastMoveSyncTime < GAME_CONSTANTS.PLAYER_SYNC_MS) return;
+    if (!this.conn && this.connections.length === 0) return;
+    this.lastMoveSyncTime = now;
+    const payload = this.buildMovementPayload();
+    if (payload) this.broadcastPeerMessage(payload);
   }
 
   inspectNearestBase() {
@@ -3916,6 +4514,23 @@ export class MainScene extends Scene3D {
     const now = performance.now();
 
     if (this.player && this.player.body && this.controls && this.keys) {
+      // Menu-first staging: orbit the preview camera gently over the live spinning galaxy
+      if (!this.inLobby) {
+        this.menuOrbitAngle = (this.menuOrbitAngle || 0) + dt * 0.08;
+        const camRadius = 380;
+        this.third.camera.position.set(
+          WORLD_CENTER.x + Math.cos(this.menuOrbitAngle) * camRadius,
+          WORLD_CENTER.y + 135 + Math.sin(this.menuOrbitAngle * 0.5) * 35,
+          WORLD_CENTER.z + Math.sin(this.menuOrbitAngle) * camRadius
+        );
+        this.third.camera.lookAt(WORLD_CENTER);
+        this.player.body.setVelocity(0, 0, 0);
+        this.player.body.setAngularVelocity(0, 0, 0);
+        this.playerVelocity.set(0, 0, 0);
+        this.updateWorld(dt, now);
+        return;
+      }
+
       // Dramatic death sequence & delayed respawn countdown
       if (this.isRespawning) {
         this.respawnTimer -= dt;
@@ -4323,6 +4938,16 @@ export class MainScene extends Scene3D {
 
   /** Everything that keeps going whether or not this pilot is flying. */
   updateWorld(dt, now) {
+    if (this.inLobby && this.lobby?.isHost) {
+      if (now - this.lobbyHeartbeatAt > 45000) {
+        this.lobbyHeartbeatAt = now;
+        this.announceLobby();
+      }
+      if (this.connections.length > 0 && now - this.lastWorldSyncAt > 5000) {
+        this.lastWorldSyncAt = now;
+        this.sendWorldSync();
+      }
+    }
     this.syncPlayer(now);
     this.updateRemotePilots(dt, now);
     this.updateEnemies(dt, now);

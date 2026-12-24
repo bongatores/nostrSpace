@@ -42,10 +42,12 @@ Fly through the atmosphere to experience **atmospheric re-entry** visuals as you
 - **Planetary Bases:** Every pilot can also build an independent planetary outpost (`Kind 30078`, `d: 'NostrSpacePlanetBase'`) on any walkable planet without replacing their orbital space base. Press **`O`** while walking on a planet surface to build or relocate your planetary base at your current spot, and press **`U`** when standing near your outpost to spend alloy upgrading its surface defense turrets (which automatically defend against **both** hostile surface wildlife and enemy ships in the sky). You can also press **`E`** near any planetary base to enter its cupola and fire the **first-person mounted machine gun**.
 - **Smart Planetary / Space Respawn:** If you are destroyed while fighting on a planet (or in space), respawn routes intelligently—returning you to your planetary base if you have one on that world, or to your orbital space base / nearest safe sector when in space.
 
-### Real-Time Multiplayer
-- **PeerJS Sync:** Player ship/astronaut movement and gunfire sync directly between peers.
-- **Dynamic Host Authority:** The host simulates enemies and streams snapshots to all pilots; if the host goes silent, each client seamlessly takes over its own sector.
-- **Nostr Discovery:** Your PeerJS hub ID is published to the NostrChat channel (`https://www.nostrchat.io/channel/6afddc25a8ed486b0c1e6e556077a9eef3e0d7236014b891495ae20d557a2346`).
+### Real-Time 20-Player Lobbies & Multiplayer
+- **Menu-First Lobby System:** Create your own named lobby (up to **20 pilots**), join a friend's lobby via shareable `#/?lobby=<id>` invite link or code, or pick any live public lobby announced across Nostr relays (`Kind 42`, `#t: nostr-space-lobby`).
+- **Always-Nostr Identity:** Every pilot enters with a cryptographic Nostr `pubkey` / `npub`—via `window.nostr` browser extension or an automatic persistent local keypair with custom callsign.
+- **Host-Authoritative World Sync:** Planet orbits, spins, and join-near-host spawns synchronize directly from the host so all pilots share the exact same galaxy.
+- **Full Space & Surface Sync:** Remote pilots appear as spaceships in flight and as animated astronauts beside their parked ships on planetary surfaces, with a live **Pilots in Lobby** distance list and planet-oriented radar.
+- **Dynamic Host Authority:** The host simulates enemies and streams snapshots to all pilots; if the host goes silent or leaves, clients seamlessly transition to hosting their own sector.
 
 ### The Rim & Tactical HUD
 - **Spacetime Rim:** The universe is a sphere (`WORLD_RADIUS = 2100`). Near the edge, space stretches and slows you down so you never quite reach the boundary.
