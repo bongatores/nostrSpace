@@ -25,6 +25,8 @@ const initialHud = {
   alloy: 0,
   onFoot: null,
   pilotCount: 1,
+  lobby: null,
+  pilots: [],
   pointerLocked: false,
   recentNotes: [],
   toast: null,
@@ -103,17 +105,22 @@ export const GameHUD = ({
   onOpenHelp,
   onLockPointer,
   onAction,
+  onCopyInvite,
+  currentLobby,
 }) => {
   const hud = { ...initialHud, ...(hudState || {}) };
   const showDamageFlash = useFlash(hud.damageFlashAt, 260);
   const showHitMarker = useFlash(hud.hitMarkerAt, 160);
   const showToast = useFlash(hud.toast?.id, 3200);
+  const [copiedInvite, setCopiedInvite] = useState(false);
 
   if (!hud.ready) return null;
 
   const active = !showInstructions && !hud.isRespawning;
   const flying = active && !hud.onFoot;
   const aiming = active && (!hud.onFoot || hud.onFoot.kind === 'planet' || hud.onFoot.kind === 'planetTurret');
+  const showRadar = !hud.onFoot || hud.onFoot.kind === 'planet' || hud.onFoot.kind === 'planetTurret';
+  const lobbyInfo = hud.lobby || currentLobby;
   const near = hud.nearestBase;
   const hpPct = (hud.hp / hud.maxHp) * 100;
   const hpColor = hpPct > 55 ? 'bg-emerald-400' : hpPct > 25 ? 'bg-amber-400' : 'bg-rose-500';
@@ -122,6 +129,12 @@ export const GameHUD = ({
       ? 'Temporary Nostr key'
       : 'Nostr connected'
     : 'Not signed in';
+
+  const handleCopyInvite = () => {
+    onCopyInvite?.();
+    setCopiedInvite(true);
+    setTimeout(() => setCopiedInvite(false), 1800);
+  };
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 select-none overflow-hidden font-sans text-white">
@@ -225,8 +238,8 @@ export const GameHUD = ({
         </div>
       )}
 
-      {/* Left column: pilot, and ship status on touch screens where the stick owns the corner */}
-      <div className="fixed left-4 top-4 flex flex-col items-start gap-2">
+      {/* Left column: pilot, lobby badge, and ship status on touch screens where the stick owns the corner */}
+      <div className="fixed left-4 top-4 flex flex-wrap items-center gap-2">
         <div className={`pointer-events-auto flex items-center gap-3 px-3.5 py-2 ${PANEL}`}>
           <div
             className={`h-2.5 w-2.5 shrink-0 rounded-full ${
@@ -249,6 +262,21 @@ export const GameHUD = ({
             </button>
           )}
         </div>
+        {lobbyInfo && (
+          <div className={`pointer-events-auto flex items-center gap-2 px-3 py-2 text-xs ${PANEL}`}>
+            <span className="max-w-40 truncate font-semibold text-cyan-200">
+              {lobbyInfo.name} · {lobbyInfo.playerCount}/{lobbyInfo.maxPlayers}
+            </span>
+            {onCopyInvite && (
+              <button
+                onClick={handleCopyInvite}
+                className="cursor-pointer rounded-md border border-cyan-400/45 bg-cyan-500/20 px-2 py-0.5 text-[11px] font-semibold text-cyan-100 transition hover:bg-cyan-500/35"
+              >
+                {copiedInvite ? 'Copied!' : 'Copy Invite'}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {!hud.onFoot && (
@@ -295,7 +323,7 @@ export const GameHUD = ({
             tone={hud.lockedBy > 0 ? 'text-rose-400' : 'text-amber-300'}
           />
         </div>
-        {!hud.onFoot && <Radar
+        {showRadar && <Radar
           className={hud.touch ? 'absolute right-full top-0 mr-2 h-24 w-24' : 'h-40 w-40'}
           contacts={hud.contacts}
           rim={hud.rim}
@@ -320,6 +348,34 @@ export const GameHUD = ({
             Help
           </button>
         </div>
+        {!hud.touch && hud.pilots && hud.pilots.length > 0 && (
+          <div className={`hidden w-60 space-y-1.5 px-3 py-2.5 md:block ${PANEL}`}>
+            <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-cyan-300">
+              <span>Pilots in Lobby</span>
+              <span className="font-mono text-slate-300">{hud.pilots.length}</span>
+            </div>
+            <div className="max-h-40 space-y-1 overflow-y-auto">
+              {hud.pilots.map((p) => {
+                const loc = p.location || (p.planetName ? `on ${p.planetName}` : 'in space');
+                return (
+                  <div
+                    key={p.id}
+                    className="flex items-center justify-between gap-2 text-xs leading-tight"
+                  >
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="h-2 w-2 shrink-0 rounded-full bg-cyan-300 shadow-[0_0_6px_#22d3ee]" />
+                      <span className="truncate font-medium text-white">{p.name || 'Pilot'}</span>
+                    </div>
+                    <div className="shrink-0 text-right font-mono text-[11px] text-slate-300">
+                      <span className="text-cyan-200">{p.dist} u</span>{' '}
+                      <span className="font-sans text-slate-400">· {loc}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Nostr notes currently flying around as enemies */}

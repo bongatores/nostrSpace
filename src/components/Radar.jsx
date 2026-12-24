@@ -72,7 +72,27 @@ export const Radar = ({ contacts, rim, label, className }) => (
             </g>
           );
         }
+        if (c.type === 'pilot') {
+          const k = Math.min(1, (RANGE - 22) / (Math.hypot(c.x, c.y) || 1));
+          const x = c.x * k;
+          const y = -c.y * k;
+          return (
+            <g key={c.id}>
+              {Math.abs(c.dy) > 15 && (
+                <path
+                  d={c.dy > 0 ? 'M-7 0 L0 -9 L7 0 Z' : 'M-7 0 L0 9 L7 0 Z'}
+                  transform={`translate(${x} ${y + (c.dy > 0 ? -22 : 22)})`}
+                  fill="#67e8f9"
+                  fillOpacity="0.9"
+                />
+              )}
+              <circle cx={x} cy={y} r="19" fill="#22d3ee" fillOpacity="0.22" stroke="#67e8f9" strokeWidth="2.5" />
+              <circle cx={x} cy={y} r="10" fill="#22d3ee" stroke="#ffffff" strokeWidth="2" />
+            </g>
+          );
+        }
         const style = CONTACT_STYLE[c.type];
+        if (!style) return null;
         // Friends beyond the scope stay pinned to its edge
         const k = Math.min(1, (RANGE - 16) / (Math.hypot(c.x, c.y) || 1));
         const x = c.x * k;
