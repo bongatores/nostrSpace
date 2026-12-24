@@ -240,20 +240,20 @@ export class MainScene extends Scene3D {
     this._zAxis = new THREE.Vector3(0, 0, 1);
 
     // Shared projectile & particle geometries
-    this._playerBoltGeo = new THREE.CylinderGeometry(0.08, 0.08, 2.2, 6);
+    this._playerBoltGeo = new THREE.CylinderGeometry(0.032, 0.032, 0.95, 6);
     this._playerBoltGeo.rotateX(Math.PI / 2);
     this._playerBoltMat = new THREE.MeshBasicMaterial({ color: 0x38f9d7 });
 
-    this._enemyBoltGeo = new THREE.SphereGeometry(0.32, 8, 8);
+    this._enemyBoltGeo = new THREE.SphereGeometry(0.14, 8, 8);
     this._enemyBoltMat = new THREE.MeshBasicMaterial({ color: 0xff3b5c });
 
-    this._baseBoltGeo = new THREE.CylinderGeometry(0.11, 0.11, 2.8, 6);
+    this._baseBoltGeo = new THREE.CylinderGeometry(0.05, 0.05, 1.35, 6);
     this._baseBoltGeo.rotateX(Math.PI / 2);
     this._baseBoltMat = new THREE.MeshBasicMaterial({ color: 0xc084fc });
 
     this._enemyRingGeo = new THREE.RingGeometry(0.68, 0.80, 24);
     this._aimHelper = new THREE.Object3D();
-    this._particleGeo = new THREE.SphereGeometry(0.22, 5, 5);
+    this._particleGeo = new THREE.SphereGeometry(0.14, 5, 5);
   }
 
   emitToast(message, type = 'info') {
@@ -694,7 +694,7 @@ export class MainScene extends Scene3D {
       this.serverId = this.peerId;
     }
 
-    this.third.camera.far = Math.max(this.third.camera.far || 1000, 6200);
+    this.third.camera.far = Math.max(this.third.camera.far || 1000, 7400);
     this.third.camera.updateProjectionMatrix();
 
     this.handlePeerEvents();
@@ -1653,9 +1653,9 @@ export class MainScene extends Scene3D {
 
     // Dual dynamic engine thruster plumes so thrust & boost are unmistakably visible
     this.thrusterPlumes = [];
-    const plumeGeo = new THREE.ConeGeometry(0.14, 1.1, 10);
+    const plumeGeo = new THREE.ConeGeometry(0.09, 0.72, 10);
     plumeGeo.rotateX(-Math.PI / 2); // Point cone tip backward along -Z
-    plumeGeo.translate(0, 0, -0.55); // Anchor base at thruster nozzle
+    plumeGeo.translate(0, 0, -0.36); // Anchor base at thruster nozzle
     const plumeOffsets = [
       new THREE.Vector3(-0.28, -0.28, -0.95),
       new THREE.Vector3(0.28, -0.28, -0.95),

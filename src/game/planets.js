@@ -7,12 +7,12 @@ import { GALAXY_LAYOUT, PLAYER_SPAWN, hash, rng } from './galaxy.js';
 
 export { hash, rng };
 
-export const PLANET_RADIUS = 10.5;
+export const PLANET_RADIUS = 15.5;
 export const PLANET_WATER = -0.38;
 export const PLANET_ATMO_SCALE = 1.24;
 export const PLANET_GRAVITY_RANGE = 32;
 export const PLANET_SURFACE_GRAVITY = 20;
-export const PLANET_LAND_ALTITUDE = 6.5;
+export const PLANET_LAND_ALTITUDE = 7.5;
 export const PLANET_WALK_SPEED = 5.4;
 export const PLANET_RUN_SPEED = 8.6;
 export const PLANET_JUMP_SPEED = 8.0;
@@ -251,9 +251,9 @@ const PLANET_NAMES = [
 const BIOME_KEYS = Object.keys(PLANET_PALETTES);
 
 const STARTING_OVERRIDES = [
-  { paletteKey: 'meadow', radius: 11.2, gravityRatio: 1.0, mountainScale: 1.0 },
-  { paletteKey: 'rust', radius: 12.4, gravityRatio: 1.15, mountainScale: 1.35 },
-  { paletteKey: 'glacier', radius: 10.0, gravityRatio: 0.78, mountainScale: 1.2 },
+  { paletteKey: 'meadow', radius: 16.5, gravityRatio: 1.0, mountainScale: 1.0 },
+  { paletteKey: 'rust', radius: 18.0, gravityRatio: 1.15, mountainScale: 1.35 },
+  { paletteKey: 'glacier', radius: 14.8, gravityRatio: 0.78, mountainScale: 1.2 },
 ];
 
 const RING_COLORS = [0xd8c7a8, 0xa5d8ff, 0xe9b8ff, 0xf6c78d, 0x99f6e4];
@@ -273,7 +273,7 @@ function isPlanetPositionClear(pos, radius, gravityRange, existingPlanets) {
   for (const s of GALAXY_LAYOUT.systems) {
     if (dist3(pos, s.position) <= s.sunRadius * 2.35 + radius + 6) return false;
   }
-  if (dist3(pos, PLAYER_SPAWN) <= gravityRange + 12) return false;
+  if (dist3(pos, PLAYER_SPAWN) <= gravityRange + 14) return false;
   for (const bh of GALAXY_LAYOUT.blackHoles) {
     if (dist3(pos, bh.position) <= bh.gravityRange + gravityRange + 6) return false;
   }
@@ -292,7 +292,7 @@ function buildPlanetDefs() {
     const sys = GALAXY_LAYOUT.systems[sIdx];
     const orbitRadii = sys.orbitRadii;
     const baseSystemAngle = r() * Math.PI * 2;
-    const maxAllowedRadius = Math.min(12.8, Number((sys.sunRadius * 0.62).toFixed(2)));
+    const maxAllowedRadius = Math.min(18.8, Math.floor(sys.sunRadius * 0.58 * 100) / 100);
 
     for (let j = 0; j < orbitRadii.length; j += 1) {
       const globalIdx = nameIdx;
@@ -308,13 +308,13 @@ function buildPlanetDefs() {
 
       const rawRadius = override
         ? override.radius
-        : Number((6.8 + r() * (maxAllowedRadius - 6.8)).toFixed(2));
-      const radius = Math.max(6.8, Math.min(maxAllowedRadius, rawRadius));
-      const gravityRange = Math.max(18, Number((radius * 2.1).toFixed(2)));
+        : Number((10.5 + r() * (maxAllowedRadius - 10.5)).toFixed(2));
+      const radius = Math.max(10.5, Math.min(maxAllowedRadius, rawRadius));
+      const gravityRange = Math.max(24, Number((radius * 2.05).toFixed(2)));
 
       const gravityRatio = override
         ? override.gravityRatio
-        : Number((0.72 + ((radius - 6.8) / (12.8 - 6.8)) * 0.56 + (r() - 0.5) * 0.1).toFixed(2));
+        : Number((0.72 + ((radius - 10.5) / (18.8 - 10.5)) * 0.56 + (r() - 0.5) * 0.1).toFixed(2));
       const mountainScale = override
         ? override.mountainScale
         : Number((0.85 + r() * 0.55).toFixed(2));

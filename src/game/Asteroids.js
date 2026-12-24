@@ -81,7 +81,7 @@ export class Asteroids {
           .multiplyScalar(G.WORLD_RADIUS * (0.25 + random() * 0.5));
       }
       for (let i = 0; i < PER_FIELD; i += 1) {
-        const radius = 1.8 + random() ** 2 * 4.5;
+        const radius = 1.1 + random() ** 2 * 2.8;
         const seedPos = new THREE.Vector3(random() - 0.5, (random() - 0.5) * 0.6, random() - 0.5)
           .multiplyScalar(70)
           .add(center)
@@ -101,7 +101,7 @@ export class Asteroids {
         const orbitCenter = nearest ? nearest.pos.clone() : new THREE.Vector3().copy(WORLD_CENTER);
         const minSafe = nearest ? nearest.minSafe : 38;
         const rawRadius = Math.sqrt(bestDistSq);
-        const orbitRadius = Math.min(minSafe + 165, Math.max(minSafe + 16, rawRadius));
+        const orbitRadius = Math.min(minSafe + 200, Math.max(minSafe + 20, rawRadius));
         const orbitEcc = 0.02 + random() * 0.14;
         const orbitAngle = random() * Math.PI * 2;
         const orbitSpeed =

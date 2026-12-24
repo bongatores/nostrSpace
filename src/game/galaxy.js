@@ -10,9 +10,9 @@ export const GALAXY_RADIUS = GAME_CONSTANTS.WORLD_RADIUS;
 export const GALAXY_ARMS = 3;
 
 export const PLAYER_SPAWN = {
-  x: WORLD_CENTER.x - 165,
-  y: WORLD_CENTER.y + 24,
-  z: WORLD_CENTER.z + 215,
+  x: WORLD_CENTER.x - 220,
+  y: WORLD_CENTER.y + 32,
+  z: WORLD_CENTER.z + 280,
 };
 
 export function hash(s) {
@@ -34,68 +34,68 @@ export function rng(seed) {
 }
 
 export const STAR_CLASSES = {
-  O: { core: 0x9bb8ff, corona: 0x4f8bff, radius: 28 },
-  B: { core: 0xcbe0ff, corona: 0x60a5fa, radius: 24 },
-  G: { core: 0xfff3b0, corona: 0xfbbf24, radius: 22 },
-  P: { core: 0xf5d0fe, corona: 0xc084fc, radius: 21 },
-  K: { core: 0xffd29d, corona: 0xf97316, radius: 19 },
-  M: { core: 0xff9e7d, corona: 0xef4444, radius: 16 },
+  O: { core: 0x9bb8ff, corona: 0x4f8bff, radius: 42 },
+  B: { core: 0xcbe0ff, corona: 0x60a5fa, radius: 36 },
+  G: { core: 0xfff3b0, corona: 0xfbbf24, radius: 33 },
+  P: { core: 0xf5d0fe, corona: 0xc084fc, radius: 31 },
+  K: { core: 0xffd29d, corona: 0xf97316, radius: 28 },
+  M: { core: 0xff9e7d, corona: 0xef4444, radius: 24 },
 };
 
 const MINOR_BH_SPECS = [
   {
     id: 'bh-erebus',
     name: 'Erebus Singularity',
-    horizonRadius: 9.2,
-    dangerRadius: 42,
-    gravityRange: 82,
+    horizonRadius: 14.0,
+    dangerRadius: 60,
+    gravityRange: 118,
     tilt: 0.34,
     accentHex: 0xa855f7,
     gapIndex: 0,
-    baseRadius: 430,
+    baseRadius: 560,
   },
   {
     id: 'bh-vesper',
     name: 'Vesper Rift',
-    horizonRadius: 8.6,
-    dangerRadius: 39,
-    gravityRange: 78,
+    horizonRadius: 13.0,
+    dangerRadius: 56,
+    gravityRange: 112,
     tilt: 0.44,
     accentHex: 0xec4899,
     gapIndex: 1,
-    baseRadius: 540,
+    baseRadius: 700,
   },
   {
     id: 'bh-relay',
     name: 'Relay Maw',
-    horizonRadius: 9.0,
-    dangerRadius: 44,
-    gravityRange: 84,
+    horizonRadius: 13.6,
+    dangerRadius: 62,
+    gravityRange: 120,
     tilt: 0.29,
     accentHex: 0x38bdf8,
     gapIndex: 2,
-    baseRadius: 475,
+    baseRadius: 620,
   },
 ];
 
 const SYSTEM_SPECS = [
   // 3 inner-arm systems (Solis Prime on arm 1 sits right near PLAYER_SPAWN)
-  { id: 'sys-solis', name: 'Solis Prime', starClass: 'G', arm: 1, minR: 210, maxR: 265, rings: 4 },
-  { id: 'sys-aether', name: 'Aether Beacon', starClass: 'B', arm: 0, minR: 230, maxR: 295, rings: 4 },
-  { id: 'sys-satoshi', name: 'Satoshi Reach', starClass: 'P', arm: 2, minR: 230, maxR: 295, rings: 4 },
+  { id: 'sys-solis', name: 'Solis Prime', starClass: 'G', arm: 1, minR: 280, maxR: 350, rings: 4 },
+  { id: 'sys-aether', name: 'Aether Beacon', starClass: 'B', arm: 0, minR: 300, maxR: 390, rings: 4 },
+  { id: 'sys-satoshi', name: 'Satoshi Reach', starClass: 'P', arm: 2, minR: 300, maxR: 390, rings: 4 },
   // 6 mid-arm systems (2 per arm)
-  { id: 'sys-kestrel', name: 'Kestrel Drift', starClass: 'K', arm: 0, minR: 470, maxR: 545, rings: 4 },
-  { id: 'sys-nostr', name: 'Nostr Verge', starClass: 'O', arm: 1, minR: 485, maxR: 560, rings: 4 },
-  { id: 'sys-helios', name: 'Helios Crossing', starClass: 'G', arm: 2, minR: 470, maxR: 545, rings: 4 },
-  { id: 'sys-vega', name: 'Vega Haven', starClass: 'M', arm: 0, minR: 615, maxR: 690, rings: 4 },
-  { id: 'sys-lyra', name: 'Lyra Foundry', starClass: 'P', arm: 1, minR: 630, maxR: 705, rings: 4 },
-  { id: 'sys-draco', name: 'Draco Expanse', starClass: 'K', arm: 2, minR: 620, maxR: 695, rings: 4 },
+  { id: 'sys-kestrel', name: 'Kestrel Drift', starClass: 'K', arm: 0, minR: 620, maxR: 720, rings: 4 },
+  { id: 'sys-nostr', name: 'Nostr Verge', starClass: 'O', arm: 1, minR: 640, maxR: 740, rings: 4 },
+  { id: 'sys-helios', name: 'Helios Crossing', starClass: 'G', arm: 2, minR: 620, maxR: 720, rings: 4 },
+  { id: 'sys-vega', name: 'Vega Haven', starClass: 'M', arm: 0, minR: 810, maxR: 910, rings: 4 },
+  { id: 'sys-lyra', name: 'Lyra Foundry', starClass: 'P', arm: 1, minR: 830, maxR: 930, rings: 4 },
+  { id: 'sys-draco', name: 'Draco Expanse', starClass: 'K', arm: 2, minR: 820, maxR: 920, rings: 4 },
   // 5 outer-arm systems
-  { id: 'sys-cygnus', name: 'Cygnus Relay', starClass: 'M', arm: 0, minR: 735, maxR: 810, rings: 4 },
-  { id: 'sys-valkyrie', name: 'Valkyrie Spire', starClass: 'B', arm: 1, minR: 745, maxR: 820, rings: 4 },
-  { id: 'sys-onyx', name: 'Onyx Crown', starClass: 'P', arm: 2, minR: 735, maxR: 810, rings: 4 },
-  { id: 'sys-hyperion', name: 'Hyperion Gate', starClass: 'K', arm: 0, minR: 775, maxR: 840, rings: 4 },
-  { id: 'sys-zenith', name: 'Zenith Bastion', starClass: 'O', arm: 2, minR: 770, maxR: 835, rings: 4 },
+  { id: 'sys-cygnus', name: 'Cygnus Relay', starClass: 'M', arm: 0, minR: 970, maxR: 1070, rings: 4 },
+  { id: 'sys-valkyrie', name: 'Valkyrie Spire', starClass: 'B', arm: 1, minR: 985, maxR: 1085, rings: 4 },
+  { id: 'sys-onyx', name: 'Onyx Crown', starClass: 'P', arm: 2, minR: 970, maxR: 1070, rings: 4 },
+  { id: 'sys-hyperion', name: 'Hyperion Gate', starClass: 'K', arm: 0, minR: 1020, maxR: 1120, rings: 4 },
+  { id: 'sys-zenith', name: 'Zenith Bastion', starClass: 'O', arm: 2, minR: 1010, maxR: 1080, rings: 4 },
 ];
 
 const GALAXY_PALETTES = [
@@ -131,23 +131,23 @@ function isMinorBlackHoleClear(pos, gravityRange, existingBlackHoles) {
 }
 
 function systemOrbitRadii(sunRadius) {
-  const inner = Math.ceil(sunRadius * 2.55 + 16);
-  return [inner, inner + 38, inner + 78, inner + 120];
+  const inner = Math.ceil(sunRadius * 2.55 + 22);
+  return [inner, inner + 52, inner + 106, inner + 162];
 }
 
 function systemMaxReach(orbitRadii) {
-  return orbitRadii[3] + 28;
+  return orbitRadii[3] + 38;
 }
 
 function isOneSystemClear(index, items, blackHoles) {
   const a = items[index];
   const dCenter = dist3(a.position, WORLD_CENTER);
   if (dCenter >= GALAXY_RADIUS * 0.85) return false;
-  if (dCenter + a.orbitRadii[3] >= GALAXY_RADIUS * 0.94) return false;
+  if (dCenter + a.orbitRadii[3] >= GALAXY_RADIUS * 0.95) return false;
 
   const dSpawn = dist3(a.position, PLAYER_SPAWN);
   if (dSpawn <= a.sunRadius * 2.6 + 24) return false;
-  if (a.id === 'sys-solis' && (dSpawn < 140 || dSpawn > 250)) return false;
+  if (a.id === 'sys-solis' && (dSpawn < 175 || dSpawn > 330)) return false;
 
   for (const bh of blackHoles) {
     if (dist3(a.position, bh.position) <= a.maxReach + bh.gravityRange + 24) return false;
@@ -171,8 +171,8 @@ function findOpenSystemPosition(index, items, blackHoles) {
   const a = items[index];
   let bestPos = null;
   let bestMargin = -Infinity;
-  for (const yOff of [-85, 85, -45, 45, 0]) {
-    for (let r = 340; r <= 825; r += 35) {
+  for (const yOff of [-115, 115, -75, 75, -35, 35, 0]) {
+    for (let r = 460; r <= 1120; r += 40) {
       for (let t = 0; t < 48; t += 1) {
         const th = (t / 48) * Math.PI * 2;
         const cand = {
@@ -183,7 +183,7 @@ function findOpenSystemPosition(index, items, blackHoles) {
         const dC = dist3(cand, WORLD_CENTER);
         let margin = Math.min(
           GALAXY_RADIUS * 0.85 - dC,
-          GALAXY_RADIUS * 0.94 - a.orbitRadii[3] - dC,
+          GALAXY_RADIUS * 0.95 - a.orbitRadii[3] - dC,
           dist3(cand, PLAYER_SPAWN) - (a.sunRadius * 2.6 + 24)
         );
         for (const bh of blackHoles) {
@@ -210,8 +210,8 @@ function buildBlackHoles(rand, armOffset, spiralTwist) {
       name: 'Cypher Core',
       isCore: true,
       position: { ...WORLD_CENTER },
-      horizonRadius: 14,
-      dangerRadius: 54,
+      horizonRadius: 21,
+      dangerRadius: 76,
       gravityRange: GAME_CONSTANTS.BLACKHOLE_GRAVITY_RANGE,
       pullStrength: GAME_CONSTANTS.BLACKHOLE_PULL_STRENGTH,
       orbitSwirl: GAME_CONSTANTS.BLACKHOLE_ORBIT_SWIRL,
@@ -220,7 +220,7 @@ function buildBlackHoles(rand, armOffset, spiralTwist) {
     },
   ];
 
-  const minMinorR = 360;
+  const minMinorR = 460;
   const maxMinorR = GALAXY_RADIUS * 0.74;
 
   for (const spec of MINOR_BH_SPECS) {
@@ -273,7 +273,7 @@ function buildSystems(rand, armOffset, spiralTwist, blackHoles) {
     const star = STAR_CLASSES[spec.starClass];
     const baseR = spec.minR + rand() * (spec.maxR - spec.minR);
     const angleJitter = (rand() - 0.5) * 0.28;
-    const yOffset = (rand() * 2 - 1) * 85;
+    const yOffset = (rand() * 2 - 1) * 115;
     const baseTheta = spiralAngle(spec.arm, baseR, armOffset, spiralTwist) + angleJitter;
     const orbitRadii = systemOrbitRadii(star.radius);
 
@@ -295,12 +295,12 @@ function buildSystems(rand, armOffset, spiralTwist, blackHoles) {
     };
   });
 
-  // Anchor sys-solis to the nearest clear point in 145..240 of PLAYER_SPAWN so it stays right near spawn
+  // Anchor sys-solis to the nearest clear point in 175..330 of PLAYER_SPAWN so it stays right near spawn
   const solis = systems[0];
   let bestSolis = null;
   let bestScore = Infinity;
-  for (let yOff = -80; yOff <= 80; yOff += 20) {
-    for (let r = 345; r <= 430; r += 10) {
+  for (let yOff = -100; yOff <= 100; yOff += 20) {
+    for (let r = 465; r <= 650; r += 12) {
       for (let a = 0; a < 72; a += 1) {
         const th = (a / 72) * Math.PI * 2;
         const cand = {
@@ -309,12 +309,14 @@ function buildSystems(rand, armOffset, spiralTwist, blackHoles) {
           z: WORLD_CENTER.z + Math.sin(th) * r,
         };
         const dS = dist3(cand, PLAYER_SPAWN);
+        const dC = dist3(cand, WORLD_CENTER);
         if (
-          dS >= 145 &&
-          dS <= 240 &&
+          dS >= 175 &&
+          dS <= 330 &&
+          dC + solis.orbitRadii[3] < GALAXY_RADIUS * 0.95 &&
           blackHoles.every((bh) => dist3(cand, bh.position) > solis.maxReach + bh.gravityRange + 26)
         ) {
-          const score = Math.abs(dS - 195) + dist3(cand, solis.position) * 0.2;
+          const score = Math.abs(dS - 245) + dist3(cand, solis.position) * 0.2;
           if (score < bestScore) {
             bestScore = score;
             bestSolis = cand;
@@ -345,13 +347,13 @@ function buildSystems(rand, armOffset, spiralTwist, blackHoles) {
         const sdz = p.z - PLAYER_SPAWN.z;
         const dSpawn = Math.hypot(sdx, sdy, sdz) || 1;
         if (a.id === 'sys-solis') {
-          if (dSpawn > 242) {
-            const pull = (dSpawn - 242) * 0.5;
+          if (dSpawn > 325) {
+            const pull = (dSpawn - 325) * 0.5;
             p.x -= (sdx / dSpawn) * pull;
             p.y -= (sdy / dSpawn) * pull;
             p.z -= (sdz / dSpawn) * pull;
-          } else if (dSpawn < 148) {
-            const push = (148 - dSpawn) * 0.5;
+          } else if (dSpawn < 180) {
+            const push = (180 - dSpawn) * 0.5;
             p.x += (sdx / dSpawn) * push;
             p.y += (sdy / dSpawn) * push;
             p.z += (sdz / dSpawn) * push;
@@ -384,7 +386,7 @@ function buildSystems(rand, armOffset, spiralTwist, blackHoles) {
         const cdy = p.y - WORLD_CENTER.y;
         const cdz = p.z - WORLD_CENTER.z;
         const dCenter = Math.hypot(cdx, cdy, cdz) || 1;
-        const maxCenter = Math.min(GALAXY_RADIUS * 0.85, GALAXY_RADIUS * 0.94 - a.orbitRadii[3]) - 2;
+        const maxCenter = Math.min(GALAXY_RADIUS * 0.85, GALAXY_RADIUS * 0.95 - a.orbitRadii[3]) - 2;
         if (dCenter > maxCenter) {
           const pull = (dCenter - maxCenter) * 0.55;
           p.x -= (cdx / dCenter) * pull;
@@ -416,7 +418,7 @@ function buildSystems(rand, armOffset, spiralTwist, blackHoles) {
           }
         }
 
-        p.y = Math.max(WORLD_CENTER.y - 85, Math.min(WORLD_CENTER.y + 85, p.y));
+        p.y = Math.max(WORLD_CENTER.y - 115, Math.min(WORLD_CENTER.y + 115, p.y));
       }
     }
   }
@@ -451,8 +453,8 @@ function buildDistantGalaxies(rand) {
     const palette = GALAXY_PALETTES[i % GALAXY_PALETTES.length];
     galaxies.push({
       dir,
-      distance: Math.round(2760 + rand() * 340),
-      size: Math.round(410 + rand() * 150),
+      distance: Math.round(3620 + rand() * 440),
+      size: Math.round(520 + rand() * 200),
       type: i % 2, // spiral or barred spiral for maximum hero detail
       tilt: Number((0.35 + rand() * 0.75).toFixed(3)),
       roll: Number((rand() * Math.PI * 2).toFixed(3)),
@@ -481,8 +483,8 @@ function buildDistantGalaxies(rand) {
     const palette = GALAXY_PALETTES[Math.floor(rand() * GALAXY_PALETTES.length)];
     galaxies.push({
       dir,
-      distance: Math.round(2750 + rand() * 400),
-      size: Math.round(150 + rand() * 210),
+      distance: Math.round(3600 + rand() * 500),
+      size: Math.round(200 + rand() * 280),
       type: Math.floor(rand() * 4),
       tilt: Number(((rand() * 2 - 1) * 1.25).toFixed(3)),
       roll: Number((rand() * Math.PI * 2).toFixed(3)),
