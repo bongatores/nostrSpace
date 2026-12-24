@@ -253,14 +253,18 @@ export class PlanetWalk {
     return out.set(wUp.x, wUp.y, wUp.z).normalize();
   }
 
-  /** Returns muzzle origin and normalized aim direction along the camera look ray. */
+  /** Returns muzzle origin and normalized aim direction converging on the crosshair. */
   getShootData(camera) {
-    const direction = new THREE.Vector3();
-    camera.getWorldDirection(direction).normalize();
+    const camDir = new THREE.Vector3();
+    camera.getWorldDirection(camDir).normalize();
+    const worldRight = new THREE.Vector3().crossVectors(this._worldForward, this._worldUp).normalize();
     const origin = this.worldPos
       .clone()
-      .addScaledVector(this._worldUp, 0.92)
-      .addScaledVector(direction, 0.55);
+      .addScaledVector(this._worldUp, 0.5)
+      .addScaledVector(worldRight, 0.16)
+      .addScaledVector(camDir, 0.35);
+    const aimPoint = camera.position.clone().addScaledVector(camDir, 22);
+    const direction = aimPoint.sub(origin).normalize();
     return { origin, direction };
   }
 
@@ -269,7 +273,7 @@ export class PlanetWalk {
     // Rotate heading around the planet's local vertical axis (radial up)
     this.forward.applyAxisAngle(this.up, -dx * 0.0038);
     tangentOnSphere(this.up, this.forward);
-    this.pitch = THREE.MathUtils.clamp(this.pitch + dy * 0.0032, -0.85, 0.95);
+    this.pitch = THREE.MathUtils.clamp(this.pitch + dy * 0.0032, -1.05, 0.88);
   }
 
   /** input: { x: right, z: forward, run, jump } */
@@ -345,18 +349,26 @@ export class PlanetWalk {
 
   updateCamera(camera) {
     if (!this.active) return;
-    const camDist = 3.2;
-    const backDist = camDist * Math.cos(this.pitch);
-    const camHeight = Math.max(0.32, 1.05 + camDist * Math.sin(this.pitch));
-    const lookLift = 0.68 + Math.max(0, -this.pitch) * 3.8;
+    // Close over-the-right-shoulder TPS camera for immersive exploration and crisp aiming
+    const camDist = 1.42;
+    const shoulderRight = 0.34;
+    const shoulderUp = 0.56;
+    const cosP = Math.cos(this.pitch);
+    const sinP = Math.sin(this.pitch);
+    const backDist = camDist * cosP;
+    const eyeUp = Math.max(0.24, shoulderUp + camDist * sinP);
+
+    this._right.crossVectors(this._worldForward, this._worldUp).normalize();
     this._eye
       .copy(this.worldPos)
-      .addScaledVector(this._worldUp, camHeight)
+      .addScaledVector(this._worldUp, eyeUp)
+      .addScaledVector(this._right, shoulderRight)
       .addScaledVector(this._worldForward, -backDist);
     this._look
       .copy(this.worldPos)
-      .addScaledVector(this._worldUp, lookLift)
-      .addScaledVector(this._worldForward, 3.0);
+      .addScaledVector(this._worldUp, shoulderUp - sinP * 16)
+      .addScaledVector(this._right, shoulderRight)
+      .addScaledVector(this._worldForward, cosP * 16);
     camera.position.copy(this._eye);
     camera.up.copy(this._worldUp);
     camera.lookAt(this._look);
