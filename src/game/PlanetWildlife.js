@@ -1071,6 +1071,8 @@ export class PlanetWildlifeManager {
             c.lastAttackAt = now;
             c.attackAnimUntil = now + 260;
             onPlayerBite?.(c.damage || 14, c.name);
+            // Callback may kill the player and clear() wildlife mid-frame
+            if (!this.planet) return;
           }
         } else {
           moveSpeed = c.speed * 0.56;

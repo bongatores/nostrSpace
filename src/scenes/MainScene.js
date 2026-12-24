@@ -1147,6 +1147,7 @@ export class MainScene extends Scene3D {
       this.player.body.setVelocity(0, 0, 0);
       this.player.body.setAngularVelocity(0, 0, 0);
     }
+    this.third.camera?.up?.set(0, 1, 0);
 
     this.pushHudState(true);
   }
