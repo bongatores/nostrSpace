@@ -12,10 +12,10 @@ export const PLANET_WATER = -0.38;
 export const PLANET_ATMO_SCALE = 1.24;
 export const PLANET_GRAVITY_RANGE = 32;
 export const PLANET_SURFACE_GRAVITY = 20;
-export const PLANET_LAND_ALTITUDE = 9;
-export const PLANET_WALK_SPEED = 8.2;
-export const PLANET_RUN_SPEED = 12.6;
-export const PLANET_JUMP_SPEED = 10.5;
+export const PLANET_LAND_ALTITUDE = 6.5;
+export const PLANET_WALK_SPEED = 5.4;
+export const PLANET_RUN_SPEED = 8.6;
+export const PLANET_JUMP_SPEED = 8.0;
 
 export const PLANET_PALETTES = {
   meadow: {
@@ -351,12 +351,22 @@ function buildPlanetDefs() {
           }
         : undefined;
 
+      const orbitAngle = Math.atan2(position.z - sys.position.z, position.x - sys.position.x);
+      const orbitY = position.y - sys.position.y;
+      const orbitSpeed = (0.08 + r() * 0.04) / Math.pow(orbitRadius, 0.72);
+      const spinSpeed = (0.045 + r() * 0.065) * (r() < 0.85 ? 1 : -1);
+
       const def = {
         id,
         name,
         systemId: sys.id,
         sunPosition: { ...sys.position },
         orbitRadius,
+        orbitAngle,
+        orbitY,
+        orbitSpeed,
+        spinSpeed,
+        spinAngle: 0,
         palette,
         seed: hash(`planet-${id}-nostr`),
         radius,
@@ -414,6 +424,51 @@ export function planetSurfaceRadius(def, dir) {
 }
 
 /**
+ * Rotates a world-space unit direction vector into the planet's rotating local frame.
+ * Matches the inverse of Three.js Object3D.rotation.y = +def.spinAngle.
+ */
+export function worldDirToPlanetLocal(def, dir) {
+  const a = def?.spinAngle || 0;
+  if (!a) return { x: dir.x, y: dir.y, z: dir.z };
+  const cos = Math.cos(-a);
+  const sin = Math.sin(-a);
+  return {
+    x: dir.x * cos + dir.z * sin,
+    y: dir.y,
+    z: -dir.x * sin + dir.z * cos,
+  };
+}
+
+/**
+ * Rotates a planet-local unit direction vector into world space.
+ * Matches Three.js Object3D.rotation.y = +def.spinAngle.
+ */
+export function planetLocalToWorldDir(def, dir) {
+  const a = def?.spinAngle || 0;
+  if (!a) return { x: dir.x, y: dir.y, z: dir.z };
+  const cos = Math.cos(a);
+  const sin = Math.sin(a);
+  return {
+    x: dir.x * cos + dir.z * sin,
+    y: dir.y,
+    z: -dir.x * sin + dir.z * cos,
+  };
+}
+
+/**
+ * Advances every planet's orbital position around its parent star and its axial spin.
+ */
+export function updatePlanetOrbits(dt) {
+  for (const def of PLANET_DEFS) {
+    def.orbitAngle += def.orbitSpeed * dt;
+    def.position.x = def.sunPosition.x + Math.cos(def.orbitAngle) * def.orbitRadius;
+    def.position.y = def.sunPosition.y + def.orbitY;
+    def.position.z = def.sunPosition.z + Math.sin(def.orbitAngle) * def.orbitRadius;
+    def.spinAngle += def.spinSpeed * dt;
+  }
+}
+
+/**
  * Inverse-square radial gravity toward a planet's center, calibrated to `def.surfaceGravity`
  * at the surface and tapering cleanly to 0 at `def.gravityRange`.
  */
@@ -423,7 +478,8 @@ export function gravityAt(def, pos) {
   const dz = pos.z - def.position.z;
   const dist = Math.hypot(dx, dy, dz) || 0.0001;
   const up = { x: dx / dist, y: dy / dist, z: dz / dist };
-  const surfaceR = planetSurfaceRadius(def, up);
+  const localUp = worldDirToPlanetLocal(def, up);
+  const surfaceR = planetSurfaceRadius(def, localUp);
   const altitude = dist - surfaceR;
   const inAtmosphere = dist <= def.atmoRadius;
   if (dist >= def.gravityRange) {
@@ -456,7 +512,8 @@ export function resolvePlanetCollision(pos, vel, radius, def, restitution = 0.22
   const dz = pos.z - def.position.z;
   const dist = Math.hypot(dx, dy, dz) || 0.0001;
   const up = { x: dx / dist, y: dy / dist, z: dz / dist };
-  const minDist = planetSurfaceRadius(def, up) + radius;
+  const localUp = worldDirToPlanetLocal(def, up);
+  const minDist = planetSurfaceRadius(def, localUp) + radius;
   if (dist >= minDist) return null;
 
   pos.x = def.position.x + up.x * minDist;
@@ -480,7 +537,7 @@ export function resolvePlanetCollision(pos, vel, radius, def, restitution = 0.22
     hit: true,
     normal: up,
     impactSpeed,
-    wet: planetWet(def, up),
+    wet: planetWet(def, localUp),
     contact: {
       x: def.position.x + up.x * (minDist - radius),
       y: def.position.y + up.y * (minDist - radius),

@@ -27,7 +27,7 @@ import {
 } from '../game/enemyAI';
 import { Asteroids } from '../game/Asteroids';
 import { bayAngle, fireInterval, parseTurrets, serializeTurrets } from '../game/base';
-import { BaseView, TURRET_RING, buildAstronaut } from '../game/BaseView';
+import { BASE_EXTERIOR_SCALE, BaseView, TURRET_RING, buildAstronaut } from '../game/BaseView';
 import { BaseWalk } from '../game/BaseWalk';
 import { FlightRig } from '../game/FlightRig';
 import { GalaxyView } from '../game/GalaxyView';
@@ -251,7 +251,7 @@ export class MainScene extends Scene3D {
     this._baseBoltGeo.rotateX(Math.PI / 2);
     this._baseBoltMat = new THREE.MeshBasicMaterial({ color: 0xc084fc });
 
-    this._enemyRingGeo = new THREE.RingGeometry(1.3, 1.5, 24);
+    this._enemyRingGeo = new THREE.RingGeometry(0.68, 0.80, 24);
     this._aimHelper = new THREE.Object3D();
     this._particleGeo = new THREE.SphereGeometry(0.22, 5, 5);
   }
@@ -650,6 +650,7 @@ export class MainScene extends Scene3D {
 
   async create() {
     const { lights } = await this.third.warpSpeed('-ground', '-orbitControls', '-sky');
+    this.mainDirLight = lights?.directionalLight || null;
     if (lights) {
       lights.hemisphereLight.intensity = 0.85;
       lights.ambientLight.intensity = 0.65;
@@ -693,7 +694,7 @@ export class MainScene extends Scene3D {
       this.serverId = this.peerId;
     }
 
-    this.third.camera.far = Math.max(this.third.camera.far || 1000, 5200);
+    this.third.camera.far = Math.max(this.third.camera.far || 1000, 6200);
     this.third.camera.updateProjectionMatrix();
 
     this.handlePeerEvents();
@@ -936,7 +937,7 @@ export class MainScene extends Scene3D {
       if (this.playerNameSprite) this.playerNameSprite.visible = true;
       if (this.playerAvatarCircle) this.playerAvatarCircle.visible = true;
       if (this.controls) {
-        this.controls.targetRadius = 3.2;
+        this.controls.targetRadius = 1.75;
         this.aimAtWorldCenter(spawn);
       }
       this.spawnExplosion(this.player.position, 0x38f9d7, 10);
@@ -1179,6 +1180,7 @@ export class MainScene extends Scene3D {
     const data = base.userData;
     base.position.copy(clampToWorld({ x: position.x, y: position.y, z: position.z }));
     data.claimed = true;
+    this.attachBaseOrbit(base);
     this.setTurrets(base, bays);
     return base;
   }
@@ -1408,8 +1410,8 @@ export class MainScene extends Scene3D {
   createRemotePilot(id, data, position) {
     const mesh = new THREE.Group();
     const ship = this.shipObj.scene.clone();
-    ship.scale.setScalar(0.00175);
-    ship.position.y = -0.13;
+    ship.scale.setScalar(0.0009);
+    ship.position.y = -0.07;
     ship.rotateY(Math.PI);
     mesh.add(ship);
     mesh.position.copy(position);
@@ -1455,8 +1457,8 @@ export class MainScene extends Scene3D {
     pilot.name = truncateText(name, 28);
     if (pilot.label) pilot.mesh.remove(pilot.label);
     pilot.label = new FLAT.TextSprite(new FLAT.TextTexture(pilot.name, { color: '#7df9ff' }));
-    pilot.label.setScale(0.0016);
-    pilot.label.position.y = 0.65;
+    pilot.label.setScale(0.0011);
+    pilot.label.position.y = 0.42;
     pilot.mesh.add(pilot.label);
   }
 
@@ -1719,16 +1721,16 @@ export class MainScene extends Scene3D {
     shipPivot.add(circle);
     this.playerAvatarCircle = circle;
 
-    player.scale.set(0.35, 0.35, 0.35);
+    player.scale.set(0.18, 0.18, 0.18);
     this.player = player;
 
     this.third.add.existing(this.player);
     this.respawn(true);
     this.third.physics.add.existing(this.player, {
       shape: 'box',
-      width: 0.78,
-      height: 0.62,
-      depth: 1.05,
+      width: 0.42,
+      height: 0.34,
+      depth: 0.56,
     });
     this.player.body.setFriction(0.6);
     this.player.body.setAngularFactor(0, 0, 0);
@@ -1826,6 +1828,7 @@ export class MainScene extends Scene3D {
     };
 
     const exterior = new THREE.Group();
+    exterior.scale.setScalar(BASE_EXTERIOR_SCALE);
     body.add(exterior);
     exterior.add(this.station.scene.clone());
 
@@ -1846,11 +1849,94 @@ export class MainScene extends Scene3D {
 
     exterior.add(sprite3d);
     body.position.copy(clampToWorld({ x: info.x, y: info.y, z: info.z }));
+    this.attachBaseOrbit(body);
     this.third.scene.add(body);
 
     this.profiles[pubkey] = body;
     this.addBaseAvatar(body, pubkey); // pictures can take seconds, so the base does not wait
     return body;
+  }
+
+  /** Attaches an orbital station to a gentle orbit around its nearest planet, star, or black hole. */
+  attachBaseOrbit(base) {
+    if (!base) return;
+    const pos = base.position;
+    let bestType = null;
+    let bestRef = null;
+    let bestDistSq = Infinity;
+
+    for (const body of PLANET_DEFS) {
+      const dx = pos.x - body.position.x;
+      const dy = pos.y - body.position.y;
+      const dz = pos.z - body.position.z;
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestType = 'planet';
+        bestRef = body;
+      }
+    }
+    for (const body of GALAXY_LAYOUT.systems) {
+      const dx = pos.x - body.position.x;
+      const dy = pos.y - body.position.y;
+      const dz = pos.z - body.position.z;
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestType = 'star';
+        bestRef = body;
+      }
+    }
+    for (const body of GALAXY_LAYOUT.blackHoles) {
+      const dx = pos.x - body.position.x;
+      const dy = pos.y - body.position.y;
+      const dz = pos.z - body.position.z;
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestType = 'blackhole';
+        bestRef = body;
+      }
+    }
+
+    if (!bestRef) return;
+    const center = bestRef.position;
+    const dx = pos.x - center.x;
+    const dy = pos.y - center.y;
+    const dz = pos.z - center.z;
+    const horizDist = Math.hypot(dx, dz);
+
+    let minR;
+    let maxR;
+    if (bestType === 'planet') {
+      minR = bestRef.atmoRadius + 4.5;
+      maxR = bestRef.atmoRadius + 24;
+    } else if (bestType === 'star') {
+      minR = bestRef.sunRadius * 2.55 + 10;
+      maxR = bestRef.sunRadius * 2.55 + 55;
+    } else {
+      minR = Math.max(bestRef.dangerRadius || 42, bestRef.horizonRadius * 3.1) + 14;
+      maxR = bestRef.gravityRange + 42;
+    }
+
+    const orbitRadius = THREE.MathUtils.clamp(horizDist, minR, maxR);
+    const orbitAngle = horizDist > 0.001 ? Math.atan2(dz, dx) : Math.random() * Math.PI * 2;
+    const orbitY = THREE.MathUtils.clamp(dy, -12, 12);
+    const orbitSpeed = 0.06 / Math.pow(orbitRadius, 0.65);
+
+    base.userData.orbit = {
+      bodyType: bestType,
+      bodyRef: bestRef,
+      orbitRadius,
+      orbitAngle,
+      orbitY,
+      orbitSpeed,
+    };
+    base.position.set(
+      center.x + Math.cos(orbitAngle) * orbitRadius,
+      center.y + orbitY,
+      center.z + Math.sin(orbitAngle) * orbitRadius
+    );
   }
 
   async addBaseAvatar(body, pubkey) {
@@ -1931,7 +2017,7 @@ export class MainScene extends Scene3D {
   createEnemy({ id, author, note, position, hp }) {
     const ship = new THREE.Group();
     const model = this.shipEnemyObj.scene.clone();
-    model.scale.set(0.22, 0.22, 0.22);
+    model.scale.set(0.11, 0.11, 0.11);
     ship.add(model);
 
     // Beacon ring: its colour tells pilots what the ship is up to
@@ -1945,8 +2031,8 @@ export class MainScene extends Scene3D {
     ship.add(beaconRing);
 
     const labelSprite = new FLAT.TextSprite(new FLAT.TextTexture(author, { color: '#ff8fa3' }));
-    labelSprite.setScale(0.0022);
-    labelSprite.position.y = 1.65;
+    labelSprite.setScale(0.0012);
+    labelSprite.position.y = 0.9;
     ship.add(labelSprite);
 
     ship.position.set(position.x, position.y, position.z);
@@ -2271,6 +2357,21 @@ export class MainScene extends Scene3D {
   }
 
   updateBases(dt, now) {
+    // Advance orbital motion around each base's nearest planet, star, or black hole
+    for (const pubkey of Object.keys(this.profiles)) {
+      const base = this.profiles[pubkey];
+      const orbit = base?.userData?.orbit;
+      if (!orbit || !orbit.bodyRef) continue;
+      if (this.walk.active && this.walk.view?.base === base) continue;
+      orbit.orbitAngle += orbit.orbitSpeed * dt;
+      const center = orbit.bodyRef.position;
+      base.position.set(
+        center.x + Math.cos(orbit.orbitAngle) * orbit.orbitRadius,
+        center.y + orbit.orbitY,
+        center.z + Math.sin(orbit.orbitAngle) * orbit.orbitRadius
+      );
+    }
+
     if (this.enemies.size === 0) {
       // Gently return defense rings to idle state when no enemies are present
       for (const pubkey of Object.keys(this.profiles)) {
@@ -2943,17 +3044,18 @@ export class MainScene extends Scene3D {
 
   leavePlanet() {
     if (!this.planetWalk.active) return;
-    const up = this.planetWalk.up.clone();
+    const localUp = this.planetWalk.up.clone();
+    const worldUp = this.planetWalk.getWorldUp(new THREE.Vector3());
     const def = this.planetWalk.planet;
     this.planetWalk.leave(this.third.scene);
     // Lift the ship cleanly slightly above the surface for smooth takeoff
-    const surfR = planetSurfaceRadius(def, up) + 3.2;
+    const surfR = planetSurfaceRadius(def, localUp) + 2.2;
     const launchPos = {
-      x: def.position.x + up.x * surfR,
-      y: def.position.y + up.y * surfR,
-      z: def.position.z + up.z * surfR,
+      x: def.position.x + worldUp.x * surfR,
+      y: def.position.y + worldUp.y * surfR,
+      z: def.position.z + worldUp.z * surfR,
     };
-    this.syncPlayerBody(launchPos, { x: up.x * 4, y: up.y * 4, z: up.z * 4 });
+    this.syncPlayerBody(launchPos, { x: worldUp.x * 4, y: worldUp.y * 4, z: worldUp.z * 4 });
     this.takeMouse();
     this.invulnUntil = Date.now() + GAME_CONSTANTS.PLAYER_RESPAWN_INVULN_MS;
     this.pushHudState(true);
@@ -2991,7 +3093,6 @@ export class MainScene extends Scene3D {
       run: held(keys.shift) || this.boostHeld,
       jump: held(keys.space),
     });
-    planetWalk.updateCamera(this.third.camera);
 
     this.player.body.setVelocity(0, 0, 0);
     this.player.body.setAngularVelocity(0, 0, 0);
@@ -3002,6 +3103,12 @@ export class MainScene extends Scene3D {
     }
     this.boostEnergy = Math.min(100, this.boostEnergy + dt * 22);
     this.updateWorld(dt, now);
+    // Lock astronaut, parked ship, and camera to the planet's updated spin & orbit
+    if (planetWalk.active) {
+      planetWalk.syncTransform();
+      this.teleportPlayer(planetWalk.getParkedShipWorldPos(this._tmpVecA));
+      planetWalk.updateCamera(this.third.camera);
+    }
   }
 
   /** Buttons in the HUD. */
@@ -3117,7 +3224,7 @@ export class MainScene extends Scene3D {
         // Gently orbit & pull camera back so player sees the ship destruction
         this.controls.targetRadius = THREE.MathUtils.lerp(
           this.controls.targetRadius,
-          6.8,
+          3.8,
           Math.min(1, dt * 2.5)
         );
         this.controls.update(this.player.position, dt * 90, 0, 0, dt);
@@ -3346,7 +3453,7 @@ export class MainScene extends Scene3D {
         this.lastTrailTime = now;
         const trailPos = this._tmpVecB
           .copy(this.player.position)
-          .addScaledVector(camDir, -0.65);
+          .addScaledVector(camDir, -0.35);
         const trailMat = new THREE.MeshBasicMaterial({
           color: boosting ? 0x7df9ff : 0x38f9d7,
           transparent: true,
@@ -3354,7 +3461,7 @@ export class MainScene extends Scene3D {
         });
         const trailMesh = new THREE.Mesh(this._particleGeo, trailMat);
         trailMesh.position.copy(trailPos);
-        const s = boosting ? 0.3 : 0.17;
+        const s = boosting ? 0.16 : 0.09;
         trailMesh.scale.setScalar(s);
         this.third.scene.add(trailMesh);
         this.particles.push({
@@ -3380,7 +3487,7 @@ export class MainScene extends Scene3D {
         }
       }
 
-      this.controls.targetRadius = 3.2 + this.edge * 2.2;
+      this.controls.targetRadius = 1.75 + this.edge * 1.4;
 
       // Shooting (works immediately for Guest Pilots too!)
       if (held(this.keys.f, this.keys.space)) {
@@ -3445,6 +3552,51 @@ export class MainScene extends Scene3D {
     }
     this.galaxy?.update(dt, now * 0.001, this.third.camera);
     this.planets?.update(dt, this.player?.position);
+
+    // Dynamic sunlight aimed from the active/nearest planet's parent star for live day/night cycles
+    if (this.mainDirLight) {
+      let sunPlanet = this.planetWalk.active ? this.planetWalk.planet : null;
+      if (!sunPlanet && this.player) {
+        const p = this.player.position;
+        let bestDistSq = Infinity;
+        for (const def of PLANET_DEFS) {
+          const maxR = def.atmoRadius * 3.2;
+          const dx = p.x - def.position.x;
+          const dy = p.y - def.position.y;
+          const dz = p.z - def.position.z;
+          const dSq = dx * dx + dy * dy + dz * dz;
+          if (dSq <= maxR * maxR && dSq < bestDistSq) {
+            bestDistSq = dSq;
+            sunPlanet = def;
+          }
+        }
+      }
+      if (sunPlanet && sunPlanet.sunPosition) {
+        const sunDir = this._tmpVecB.set(
+          sunPlanet.sunPosition.x - sunPlanet.position.x,
+          sunPlanet.sunPosition.y - sunPlanet.position.y,
+          sunPlanet.sunPosition.z - sunPlanet.position.z
+        );
+        if (sunDir.lengthSq() > 0.0001) {
+          sunDir.normalize();
+          this.mainDirLight.target.position.set(
+            sunPlanet.position.x,
+            sunPlanet.position.y,
+            sunPlanet.position.z
+          );
+          this.mainDirLight.target.updateMatrixWorld();
+          this.mainDirLight.position.set(
+            sunPlanet.position.x + sunDir.x * 260,
+            sunPlanet.position.y + sunDir.y * 260,
+            sunPlanet.position.z + sunDir.z * 260
+          );
+        }
+      } else {
+        this.mainDirLight.target.position.set(0, 0, 0);
+        this.mainDirLight.target.updateMatrixWorld();
+        this.mainDirLight.position.set(120, 200, 100);
+      }
+    }
     this.asteroids?.update(
       dt,
       now,

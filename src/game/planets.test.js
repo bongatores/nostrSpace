@@ -10,12 +10,15 @@ import {
   gravityAt,
   planetGround,
   planetHeight,
+  planetLocalToWorldDir,
   planetSurfaceRadius,
   resolvePlanetCollision,
   tangentOnSphere,
   anyTangent,
   rng,
   unitOnSphere,
+  updatePlanetOrbits,
+  worldDirToPlanetLocal,
 } from './planets.js';
 
 function dist3(a, b) {
@@ -152,4 +155,104 @@ test('spherical walking glide stays on the unit sphere and keeps tangent orthogo
   assert.ok(Math.abs(pLen - 1) < 1e-6);
   assert.ok(Math.abs(fLen - 1) < 1e-6);
   assert.ok(Math.abs(dot) < 1e-6);
+});
+
+test('worldDirToPlanetLocal and planetLocalToWorldDir are exact inverses', () => {
+  const r = rng(12345);
+  const angles = [0, 0.37, -1.25, Math.PI / 2, Math.PI, 4.91];
+  for (const spinAngle of angles) {
+    const def = { spinAngle };
+    for (let i = 0; i < 20; i += 1) {
+      const dir = unitOnSphere(r);
+      const local = worldDirToPlanetLocal(def, dir);
+      const back = planetLocalToWorldDir(def, local);
+      assert.ok(Math.abs(back.x - dir.x) < 1e-12);
+      assert.ok(Math.abs(back.y - dir.y) < 1e-12);
+      assert.ok(Math.abs(back.z - dir.z) < 1e-12);
+
+      const world = planetLocalToWorldDir(def, dir);
+      const backLocal = worldDirToPlanetLocal(def, world);
+      assert.ok(Math.abs(backLocal.x - dir.x) < 1e-12);
+      assert.ok(Math.abs(backLocal.y - dir.y) < 1e-12);
+      assert.ok(Math.abs(backLocal.z - dir.z) < 1e-12);
+    }
+  }
+});
+
+test('updatePlanetOrbits preserves orbitRadius around sunPosition and advances unique spinAngles', () => {
+  const saved = PLANET_DEFS.map((def) => ({
+    orbitAngle: def.orbitAngle,
+    spinAngle: def.spinAngle,
+    x: def.position.x,
+    y: def.position.y,
+    z: def.position.z,
+  }));
+
+  try {
+    updatePlanetOrbits(12.5);
+    updatePlanetOrbits(7.5);
+    const totalDt = 20;
+
+    const spinAngles = new Set();
+    for (let i = 0; i < PLANET_DEFS.length; i += 1) {
+      const def = PLANET_DEFS[i];
+      const orig = saved[i];
+      const planarRadius = Math.hypot(
+        def.position.x - def.sunPosition.x,
+        def.position.z - def.sunPosition.z
+      );
+      assert.ok(
+        Math.abs(planarRadius - def.orbitRadius) < 1e-9,
+        `${def.name} planar radius ${planarRadius} != orbitRadius ${def.orbitRadius}`
+      );
+      assert.ok(Math.abs(def.position.y - (def.sunPosition.y + def.orbitY)) < 1e-9);
+      assert.ok(Math.abs(def.orbitAngle - (orig.orbitAngle + def.orbitSpeed * totalDt)) < 1e-12);
+      assert.ok(Math.abs(def.spinAngle - (orig.spinAngle + def.spinSpeed * totalDt)) < 1e-12);
+      assert.ok(def.spinAngle !== 0);
+      spinAngles.add(def.spinAngle);
+    }
+    assert.equal(spinAngles.size, PLANET_DEFS.length);
+  } finally {
+    for (let i = 0; i < PLANET_DEFS.length; i += 1) {
+      const def = PLANET_DEFS[i];
+      const orig = saved[i];
+      def.orbitAngle = orig.orbitAngle;
+      def.spinAngle = orig.spinAngle;
+      def.position.x = orig.x;
+      def.position.y = orig.y;
+      def.position.z = orig.z;
+    }
+  }
+});
+
+test('gravityAt and resolvePlanetCollision sample terrain in the rotating planet-local frame', () => {
+  const def = PLANET_DEFS[0];
+  const origSpin = def.spinAngle;
+  try {
+    def.spinAngle = 1.15;
+    const worldDir = { x: 1, y: 0, z: 0 };
+    const localDir = worldDirToPlanetLocal(def, worldDir);
+    const expectedR = planetSurfaceRadius(def, localDir);
+
+    const probe = {
+      x: def.position.x + expectedR + 2,
+      y: def.position.y,
+      z: def.position.z,
+    };
+    const gInfo = gravityAt(def, probe);
+    assert.ok(Math.abs(gInfo.altitude - 2) < 1e-9);
+
+    const pos = {
+      x: def.position.x + expectedR - 0.5,
+      y: def.position.y,
+      z: def.position.z,
+    };
+    const vel = { x: -5, y: 0, z: 0 };
+    const hit = resolvePlanetCollision(pos, vel, 0.38, def, 0.2);
+    assert.ok(hit?.hit);
+    const d = Math.hypot(pos.x - def.position.x, pos.y - def.position.y, pos.z - def.position.z);
+    assert.ok(Math.abs(d - (expectedR + 0.38)) < 1e-6);
+  } finally {
+    def.spinAngle = origSpin;
+  }
 });

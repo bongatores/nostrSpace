@@ -30,9 +30,9 @@ export const GAME_CONSTANTS = {
     WORLD_RADIUS: 1100,
     WORLD_EDGE_ZONE: 220, // space starts stretching this far from the rim
     ENEMY_FORCE: 0.08,
-    BASE_RADIUS: 6.4,
-    PLAYER_RADIUS: 0.72,
-    ENEMY_RADIUS: 1.55,
+    BASE_RADIUS: 2.6,
+    PLAYER_RADIUS: 0.38,
+    ENEMY_RADIUS: 0.8,
     BASE_DEFENSE_RANGE: 95,
     BASE_FIRE_COOLDOWN_MS: 1400,
     BASE_BULLET_SPEED: 92,

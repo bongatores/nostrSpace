@@ -1,6 +1,7 @@
 import { THREE } from '@enable3d/phaser-extension';
 import { BAYS, MAX_LEVEL, bayAngle } from './base';
 
+export const BASE_EXTERIOR_SCALE = 0.42;
 export const ROOM_RADIUS = 7;
 export const ROOM_HEIGHT = 3.6;
 export const CONSOLE_RADIUS = 5.5;

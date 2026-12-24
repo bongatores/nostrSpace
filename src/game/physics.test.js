@@ -8,7 +8,7 @@ const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
 test('player flying into a base is pushed outside and bounces back', () => {
   const basePos = { x: 0, y: 0, z: 0 };
-  const playerPos = { x: 4, y: 0, z: 0 };
+  const playerPos = { x: 2, y: 0, z: 0 };
   const playerVel = { x: -20, y: 0, z: 0 };
 
   const hit = resolveSphereStatic(playerPos, playerVel, G.PLAYER_RADIUS, basePos, G.BASE_RADIUS, 0.35);
@@ -78,7 +78,7 @@ test('hitSphere detects base hits and ignores the firing base', () => {
   const baseB = { position: { x: 20, y: 0, z: 0 } };
   const bases = [baseA, baseB];
 
-  assert.equal(hitSphere({ x: 3, y: 0, z: 0 }, bases, G.BASE_RADIUS, 0.3), baseA);
-  assert.equal(hitSphere({ x: 3, y: 0, z: 0 }, bases, G.BASE_RADIUS, 0.3, baseA), null);
+  assert.equal(hitSphere({ x: 2, y: 0, z: 0 }, bases, G.BASE_RADIUS, 0.3), baseA);
+  assert.equal(hitSphere({ x: 2, y: 0, z: 0 }, bases, G.BASE_RADIUS, 0.3, baseA), null);
   assert.equal(hitSphere({ x: 10, y: 0, z: 0 }, bases, G.BASE_RADIUS, 0.3), null);
 });
