@@ -113,6 +113,10 @@ export const GameHUD = ({
   onLockPointer,
   onAction,
   onCopyInvite,
+  onOpenZap,
+  adsGramReady = false,
+  watchingAd = false,
+  onWatchRewardedAd,
   currentLobby,
 }) => {
   const hud = { ...initialHud, ...(hudState || {}) };
@@ -378,7 +382,7 @@ export const GameHUD = ({
             Nearest hostile {hud.nearestEnemyDist} u
           </div>
         )}
-        <div className="pointer-events-auto flex items-center gap-2">
+        <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-2">
           <button
             onClick={onBroadcastPosition}
             className={`cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
@@ -389,6 +393,23 @@ export const GameHUD = ({
           >
             {hud.beaconActive ? 'Beacon active [X]' : 'Share position [X]'}
           </button>
+          {adsGramReady && onWatchRewardedAd && (
+            <button
+              onClick={onWatchRewardedAd}
+              disabled={watchingAd}
+              className="cursor-pointer rounded-lg border border-emerald-400/55 bg-emerald-950/75 px-2.5 py-1 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-900/80 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {watchingAd ? 'Loading ad…' : '+150 Alloy (Ad)'}
+            </button>
+          )}
+          {onOpenZap && (
+            <button
+              onClick={onOpenZap}
+              className="cursor-pointer rounded-lg border border-amber-400/55 bg-amber-950/75 px-2.5 py-1 text-xs font-semibold text-amber-200 transition hover:bg-amber-900/80"
+            >
+              ⚡ Zap
+            </button>
+          )}
           <button
             onClick={onToggleMute}
             aria-pressed={Boolean(hud.muted)}

@@ -1990,6 +1990,55 @@ export class MainScene extends Scene3D {
     return muted;
   }
 
+  grantRewardAlloy(amount = 150, label = 'Reward ad') {
+    const qty = Math.max(0, Math.floor(Number(amount) || 0));
+    if (!qty || !this.home) return 0;
+    this.home.collect(qty);
+    this.emitToast(`+${qty} alloy from ${label}!`, 'success');
+    this.pushHudState(true);
+    return qty;
+  }
+
+  setAudioPausedForAd(paused) {
+    const audio = this.planetAudio;
+    if (!audio) return;
+    if (paused) {
+      if (this._audioPausedForAd) return;
+      this._audioPausedForAd = true;
+      this._preAdMuted = Boolean(audio._muted);
+      audio._muted = true;
+      if (audio._ctx && audio._masterGain) {
+        try {
+          audio._masterGain.gain.cancelScheduledValues(audio._ctx.currentTime);
+          audio._masterGain.gain.setValueAtTime(0, audio._ctx.currentTime);
+        } catch {
+          // ignore audio context scheduling errors
+        }
+      }
+      if (audio._ctx?.state === 'running' && typeof audio._ctx.suspend === 'function') {
+        audio._ctx.suspend().catch(() => {});
+      }
+    } else {
+      if (!this._audioPausedForAd) return;
+      const wasMuted = Boolean(this._preAdMuted);
+      this._audioPausedForAd = false;
+      audio._muted = wasMuted;
+      if (audio._ctx) {
+        if (!wasMuted && audio._ctx.state === 'suspended' && typeof audio._ctx.resume === 'function') {
+          audio._ctx.resume().catch(() => {});
+        }
+        if (audio._masterGain) {
+          try {
+            audio._masterGain.gain.cancelScheduledValues(audio._ctx.currentTime);
+            audio._masterGain.gain.setValueAtTime(wasMuted ? 0 : 0.85, audio._ctx.currentTime);
+          } catch {
+            // ignore audio context scheduling errors
+          }
+        }
+      }
+    }
+  }
+
   async createLobby({ name, callsign, useExtension } = {}) {
     this.planetAudio?.unlock();
     await this.connect({ callsign, useExtension });

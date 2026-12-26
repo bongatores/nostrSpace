@@ -6,6 +6,14 @@ import { MainScene } from './scenes/MainScene';
 import { LobbyModal } from './components/LobbyModal';
 import { GameHUD } from './components/GameHUD';
 import { BaseInfoModal } from './components/BaseInfoModal';
+import { ZapModal } from './components/ZapModal';
+import {
+  isTelegramMiniApp,
+  initTelegramMiniApp,
+  buildLobbyInviteUrl,
+  shareTelegramInvite,
+} from './utils/telegram';
+import { isAdsGramAvailable, showAdsGramRewardedAd } from './utils/adsgram';
 
 function parseInitialJoinCode() {
   if (typeof window === 'undefined') return '';
@@ -35,13 +43,58 @@ function App() {
   const [showLobby, setShowLobby] = useState(true);
   const [lobbies, setLobbies] = useState([]);
   const [loadingLobbies, setLoadingLobbies] = useState(false);
-  const [initialJoinCode] = useState(() => parseInitialJoinCode());
+  const [initialJoinCode, setInitialJoinCode] = useState(() => parseInitialJoinCode());
+  const [telegramCallsign, setTelegramCallsign] = useState('');
+  const [adsGramReady, setAdsGramReady] = useState(() => isAdsGramAvailable());
+  const [watchingAd, setWatchingAd] = useState(false);
+  const [showZapModal, setShowZapModal] = useState(false);
   const [hudState, setHudState] = useState(null);
   const [inspectedBase, setInspectedBase] = useState(null);
 
   const gameContainerRef = useRef(null);
   const gameRef = useRef(null);
   const mainSceneRef = useRef(null);
+
+  // Initialize Telegram Mini App integration on mount
+  useEffect(() => {
+    const tg = initTelegramMiniApp();
+    if (tg?.startLobbyId) {
+      setInitialJoinCode((prev) => prev || tg.startLobbyId);
+    }
+    if (tg?.userName) {
+      let hasSavedCallsign = false;
+      try {
+        hasSavedCallsign = Boolean(localStorage.getItem('nostr-callsign'));
+      } catch {
+        // Ignore storage errors
+      }
+      if (!hasSavedCallsign) {
+        setTelegramCallsign(tg.userName);
+      }
+    }
+  }, []);
+
+  // Detect AdsGram SDK (re-check briefly after async sad.min.js loads)
+  useEffect(() => {
+    const checkAdsGram = () => {
+      if (isAdsGramAvailable()) {
+        setAdsGramReady(true);
+        return true;
+      }
+      return false;
+    };
+    if (checkAdsGram()) return undefined;
+    const t1 = setTimeout(checkAdsGram, 600);
+    const t2 = setTimeout(checkAdsGram, 1800);
+    const t3 = setTimeout(checkAdsGram, 4000);
+    window.addEventListener('load', checkAdsGram);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+      clearTimeout(t3);
+      window.removeEventListener('load', checkAdsGram);
+    };
+  }, []);
 
   // Initialize PeerJS once with proper cleanup
   useEffect(() => {
@@ -134,14 +187,14 @@ function App() {
     }
   }, []);
 
-  // Toggle lobby modal with 'I' (only once in game, and not while typing) and dismiss base modal with 'Escape'
+  // Toggle lobby modal with 'I' (only once in game, and not while typing) and dismiss modals with 'Escape'
   useEffect(() => {
     const handleKeyDown = (event) => {
       const tag = event.target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || event.target?.isContentEditable) {
         return;
       }
-      if ((event.key === 'i' || event.key === 'I') && enteredGame) {
+      if ((event.key === 'i' || event.key === 'I') && enteredGame && !showZapModal) {
         event.preventDefault();
         setShowLobby((prev) => {
           const next = !prev;
@@ -154,12 +207,16 @@ function App() {
           return next;
         });
       } else if (event.key === 'Escape') {
-        setInspectedBase(null);
+        if (showZapModal) {
+          setShowZapModal(false);
+        } else {
+          setInspectedBase(null);
+        }
       }
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [enteredGame]);
+  }, [enteredGame, showZapModal]);
 
   const handleCloseBaseModal = useCallback(() => {
     setInspectedBase(null);
@@ -194,12 +251,56 @@ function App() {
   const handleCopyInvite = useCallback(() => {
     const code = hudState?.lobby?.code || peerReady?.id;
     if (!code) return;
-    const url = `${window.location.origin}${window.location.pathname}#/?lobby=${encodeURIComponent(code)}`;
+    const inTelegram = isTelegramMiniApp();
+    const url = buildLobbyInviteUrl(code, {
+      isTelegram: inTelegram,
+      botApp: import.meta.env.VITE_TELEGRAM_BOT_APP || '',
+      origin: window.location.origin,
+      pathname: window.location.pathname,
+    });
+    if (inTelegram) {
+      shareTelegramInvite(url, 'Join my NostrSpace galaxy lobby!');
+    }
     if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(url).catch(() => {});
     }
-    mainSceneRef.current?.emitToast?.('Lobby invite link copied!', 'success');
+    mainSceneRef.current?.emitToast?.(
+      inTelegram ? 'Opening Telegram invite share…' : 'Lobby invite link copied!',
+      'success'
+    );
   }, [hudState?.lobby?.code, peerReady?.id]);
+
+  const handleOpenZap = useCallback(() => {
+    mainSceneRef.current?.unlockPointer?.();
+    setShowZapModal(true);
+  }, []);
+
+  const handleCloseZap = useCallback(() => {
+    setShowZapModal(false);
+    if (enteredGame && !showLobby && !inspectedBase) {
+      mainSceneRef.current?.lockPointer?.();
+    }
+  }, [enteredGame, showLobby, inspectedBase]);
+
+  const handleWatchRewardedAd = useCallback(async () => {
+    if (watchingAd) return;
+    setWatchingAd(true);
+    mainSceneRef.current?.unlockPointer?.();
+    mainSceneRef.current?.setAudioPausedForAd?.(true);
+    try {
+      const res = await showAdsGramRewardedAd();
+      if (res?.rewarded) {
+        mainSceneRef.current?.grantRewardAlloy?.(150, 'AdsGram reward');
+      } else if (res?.reason) {
+        mainSceneRef.current?.emitToast?.(`Reward ad not completed: ${res.reason}`, 'warning');
+      }
+    } catch {
+      mainSceneRef.current?.emitToast?.('Could not load reward ad right now.', 'warning');
+    } finally {
+      mainSceneRef.current?.setAudioPausedForAd?.(false);
+      setWatchingAd(false);
+    }
+  }, [watchingAd]);
 
   const handleConnectNostr = useCallback(() => {
     mainSceneRef.current?.connect?.();
@@ -232,8 +333,10 @@ function App() {
   // Menus take the controls; stay docked until a lobby is entered
   useEffect(() => {
     if (!sceneReady || isDemoMode) return;
-    mainSceneRef.current?.setUiBlocked?.(!enteredGame || showLobby || Boolean(inspectedBase));
-  }, [sceneReady, isDemoMode, enteredGame, showLobby, inspectedBase]);
+    mainSceneRef.current?.setUiBlocked?.(
+      !enteredGame || showLobby || Boolean(inspectedBase) || showZapModal
+    );
+  }, [sceneReady, isDemoMode, enteredGame, showLobby, inspectedBase, showZapModal]);
 
   return (
     <div
@@ -264,6 +367,10 @@ function App() {
           onLockPointer={handleLockPointer}
           onAction={handleAction}
           onCopyInvite={handleCopyInvite}
+          onOpenZap={handleOpenZap}
+          adsGramReady={adsGramReady}
+          watchingAd={watchingAd}
+          onWatchRewardedAd={handleWatchRewardedAd}
           currentLobby={hudState?.lobby || null}
         />
       )}
@@ -281,8 +388,13 @@ function App() {
           nostrConnected={Boolean(hudState?.connected)}
           hasNostrExtension={typeof window !== 'undefined' && Boolean(window.nostr)}
           playerName={hudState?.playerName || ''}
+          initialCallsign={telegramCallsign}
           currentLobby={hudState?.lobby || null}
           onCopyInvite={handleCopyInvite}
+          onOpenZap={handleOpenZap}
+          adsGramReady={adsGramReady}
+          watchingAd={watchingAd}
+          onWatchRewardedAd={handleWatchRewardedAd}
           initialJoinCode={initialJoinCode}
           ready={sceneReady}
         />
@@ -293,6 +405,10 @@ function App() {
           base={inspectedBase}
           onClose={handleCloseBaseModal}
         />
+      )}
+
+      {!isDemoMode && showZapModal && (
+        <ZapModal onClose={handleCloseZap} />
       )}
     </div>
   );

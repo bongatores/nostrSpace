@@ -18,14 +18,14 @@ const KeyRow = ({ keys, label }) => (
   </div>
 );
 
-function getInitialCallsign(playerName) {
+function getInitialCallsign(playerName, initialCallsign) {
   try {
     const saved = localStorage.getItem('nostr-callsign');
     if (saved) return saved;
   } catch {
     // Ignore storage access errors
   }
-  return playerName || '';
+  return initialCallsign || playerName || '';
 }
 
 function formatUpdatedAgo(updatedAt) {
@@ -51,8 +51,13 @@ export const LobbyModal = ({
   nostrConnected = false,
   hasNostrExtension,
   playerName = '',
+  initialCallsign = '',
   currentLobby = null,
   onCopyInvite,
+  onOpenZap,
+  adsGramReady = false,
+  watchingAd = false,
+  onWatchRewardedAd,
   initialJoinCode = '',
   ready = false,
 }) => {
@@ -64,7 +69,7 @@ export const LobbyModal = ({
   const [activeTab, setActiveTab] = useState('play');
   const [useExtension, setUseExtension] = useState(() => extensionAvailable);
   const [userToggledExtension, setUserToggledExtension] = useState(false);
-  const [callsign, setCallsign] = useState(() => getInitialCallsign(playerName));
+  const [callsign, setCallsign] = useState(() => getInitialCallsign(playerName, initialCallsign));
   const [userEditedCallsign, setUserEditedCallsign] = useState(false);
   const [lobbyName, setLobbyName] = useState('My Nostr Galaxy');
   const [joinCode, setJoinCode] = useState(initialJoinCode || '');
@@ -77,10 +82,13 @@ export const LobbyModal = ({
   }, [extensionAvailable, userToggledExtension]);
 
   useEffect(() => {
-    if (!userEditedCallsign && !callsign && playerName) {
+    if (userEditedCallsign) return;
+    if (initialCallsign && (!callsign || callsign === 'Guest Pilot')) {
+      setCallsign(initialCallsign);
+    } else if (!callsign && playerName) {
       setCallsign(playerName);
     }
-  }, [playerName, callsign, userEditedCallsign]);
+  }, [playerName, initialCallsign, callsign, userEditedCallsign]);
 
   useEffect(() => {
     if (initialJoinCode) {
@@ -542,6 +550,36 @@ export const LobbyModal = ({
             <div className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs text-slate-400">
               <span className="font-semibold text-slate-200">Active Relays:</span>{' '}
               {NOSTR_CONSTANTS.RELAYS.join(' · ')}
+            </div>
+          </div>
+        )}
+
+        {/* Footer utility actions */}
+        {(onOpenZap || (adsGramReady && onWatchRewardedAd)) && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
+            <span className="text-[11px] text-slate-400">
+              Open-source Nostr spaceflight · Support or earn bonus alloy
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {adsGramReady && onWatchRewardedAd && (
+                <button
+                  type="button"
+                  onClick={onWatchRewardedAd}
+                  disabled={watchingAd}
+                  className="cursor-pointer rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {watchingAd ? 'Loading ad…' : '+150 Alloy (Ad)'}
+                </button>
+              )}
+              {onOpenZap && (
+                <button
+                  type="button"
+                  onClick={onOpenZap}
+                  className="cursor-pointer rounded-lg border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25"
+                >
+                  ⚡ Zap
+                </button>
+              )}
             </div>
           </div>
         )}
