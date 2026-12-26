@@ -1,7 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { parseTelegramStartLobby, buildLobbyInviteUrl } from './telegram.js'
+import {
+  parseTelegramStartLobby,
+  buildLobbyInviteUrl,
+  isTelegramMobile,
+} from './telegram.js'
 import { isAdsGramAvailable, showAdsGramRewardedAd } from './adsgram.js'
 
 test('parseTelegramStartLobby extracts peerId from lobby_<peerId>', () => {
@@ -43,24 +47,75 @@ test('buildLobbyInviteUrl builds standard web URL outside Telegram or without bo
   assert.equal(fallbackUrl, 'https://nostr-space.vercel.app/#/?lobby=peer-77')
 })
 
-test('isAdsGramAvailable and showAdsGramRewardedAd fail safely in Node', async () => {
-  assert.equal(isAdsGramAvailable(), false)
+test('isTelegramMobile allows only mobile Telegram clients and rejects desktop/web', () => {
+  const originalWindow = globalThis.window
+  try {
+    assert.equal(isTelegramMobile(), false)
 
-  const noBlockResult = await showAdsGramRewardedAd()
-  assert.equal(noBlockResult.ok, false)
-  assert.equal(noBlockResult.rewarded, false)
-  assert.equal(typeof noBlockResult.reason, 'string')
+    for (const platform of ['android', 'android_x', 'ios']) {
+      globalThis.window = { Telegram: { WebApp: { initData: 'user=1', platform } } }
+      assert.equal(isTelegramMobile(), true, `expected ${platform} to be mobile Telegram`)
+    }
 
-  const noWindowResult = await showAdsGramRewardedAd({ blockId: '12345' })
-  assert.equal(noWindowResult.ok, false)
-  assert.equal(noWindowResult.rewarded, false)
-  assert.equal(noWindowResult.reason, 'adsgram_unavailable')
+    for (const platform of ['tdesktop', 'macos', 'web', 'weba', 'webk', 'unigram']) {
+      globalThis.window = { Telegram: { WebApp: { initData: 'user=1', platform } } }
+      assert.equal(isTelegramMobile(), false, `expected ${platform} to be rejected`)
+    }
+
+    // Outside Telegram (no initData), even if platform says android
+    globalThis.window = { Telegram: { WebApp: { initData: '', platform: 'android' } } }
+    assert.equal(isTelegramMobile(), false)
+  } finally {
+    if (originalWindow === undefined) {
+      delete globalThis.window
+    } else {
+      globalThis.window = originalWindow
+    }
+  }
 })
 
-test('showAdsGramRewardedAd handles resolved, skipped, and rejected controller responses', async () => {
+test('isAdsGramAvailable and showAdsGramRewardedAd fail safely in Node and on Telegram Desktop', async () => {
+  assert.equal(isAdsGramAvailable(), false)
+
+  const noTelegramResult = await showAdsGramRewardedAd({ blockId: '12345' })
+  assert.equal(noTelegramResult.ok, false)
+  assert.equal(noTelegramResult.rewarded, false)
+  assert.equal(noTelegramResult.reason, 'telegram_mobile_only')
+
   const originalWindow = globalThis.window
   try {
     globalThis.window = {
+      Telegram: { WebApp: { initData: 'user=1', platform: 'tdesktop' } },
+      Adsgram: { init: () => ({ show: async () => ({ done: true }) }) },
+    }
+    assert.equal(isAdsGramAvailable(), false)
+    const desktopResult = await showAdsGramRewardedAd({ blockId: '12345' })
+    assert.equal(desktopResult.ok, false)
+    assert.equal(desktopResult.rewarded, false)
+    assert.equal(desktopResult.reason, 'telegram_mobile_only')
+
+    globalThis.window = {
+      Telegram: { WebApp: { initData: 'user=1', platform: 'android' } },
+    }
+    const noSdkResult = await showAdsGramRewardedAd({ blockId: '12345' })
+    assert.equal(noSdkResult.ok, false)
+    assert.equal(noSdkResult.rewarded, false)
+    assert.equal(noSdkResult.reason, 'adsgram_unavailable')
+  } finally {
+    if (originalWindow === undefined) {
+      delete globalThis.window
+    } else {
+      globalThis.window = originalWindow
+    }
+  }
+})
+
+test('showAdsGramRewardedAd handles resolved, skipped, and rejected controller responses on Telegram mobile', async () => {
+  const originalWindow = globalThis.window
+  const mobileTelegram = { WebApp: { initData: 'user=1', platform: 'ios' } }
+  try {
+    globalThis.window = {
+      Telegram: mobileTelegram,
       Adsgram: {
         init: ({ blockId }) => {
           assert.equal(blockId, 'block-1')
@@ -74,6 +129,7 @@ test('showAdsGramRewardedAd handles resolved, skipped, and rejected controller r
     assert.deepEqual(okRes, { ok: true, rewarded: true })
 
     globalThis.window = {
+      Telegram: mobileTelegram,
       Adsgram: {
         init: () => ({
           show: async () => ({ done: false, description: 'User skipped ad' }),
@@ -84,6 +140,7 @@ test('showAdsGramRewardedAd handles resolved, skipped, and rejected controller r
     assert.deepEqual(skipRes, { ok: false, rewarded: false, reason: 'User skipped ad' })
 
     globalThis.window = {
+      Telegram: mobileTelegram,
       Adsgram: {
         init: () => ({
           show: async () => {

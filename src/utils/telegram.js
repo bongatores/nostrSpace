@@ -1,5 +1,17 @@
+const TELEGRAM_MOBILE_PLATFORMS = new Set(['android', 'android_x', 'ios'])
+const TELEGRAM_DESKTOP_PLATFORMS = new Set(['tdesktop', 'macos', 'web', 'weba', 'webk', 'unigram'])
+
 export function isTelegramMiniApp() {
   return typeof window !== 'undefined' && Boolean(window.Telegram?.WebApp?.initData)
+}
+
+export function isTelegramMobile() {
+  if (!isTelegramMiniApp()) return false
+  const platform = String(window.Telegram?.WebApp?.platform || '').trim().toLowerCase()
+  if (TELEGRAM_MOBILE_PLATFORMS.has(platform)) return true
+  if (TELEGRAM_DESKTOP_PLATFORMS.has(platform)) return false
+  const ua = typeof navigator !== 'undefined' ? String(navigator.userAgent || '') : ''
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(ua)
 }
 
 export function getTelegramUserName() {
