@@ -8,6 +8,9 @@
  * gravity captures it into a decaying inspiral until it crashes into the body.
  */
 
+import { blackHoleGravityAt, starGravityAt } from './celestialGravity.js';
+import { gravityAt } from './planets.js';
+
 export const BASE_CRASH_MARGIN = {
   planet: 2.2,
   star: 2.6,
@@ -224,7 +227,21 @@ export function stepBaseOrbit(orbit, dt) {
         1 - (orbit.orbitRadius - orbit.crashRadius) / Math.max(1, orbit.minSafeOrbit - orbit.crashRadius)
       )
     );
-    const accel = orbit.gravityAccel * (1 + proximity * 1.8);
+    // Use the exact same celestial gravity pull curve felt by the player and enemies
+    const c = orbit.bodyRef.position;
+    const probePos = { x: c.x + orbit.orbitRadius, y: c.y, z: c.z };
+    let realPull = orbit.gravityAccel;
+    if (orbit.bodyType === 'planet') {
+      const g = gravityAt(orbit.bodyRef, probePos);
+      realPull = Math.max(orbit.gravityAccel, g.strength || 0);
+    } else if (orbit.bodyType === 'star') {
+      const g = starGravityAt(orbit.bodyRef, probePos);
+      realPull = Math.max(orbit.gravityAccel, g.strength || 0);
+    } else if (orbit.bodyType === 'blackhole') {
+      const g = blackHoleGravityAt(orbit.bodyRef, probePos);
+      realPull = Math.max(orbit.gravityAccel, g.strength || 0);
+    }
+    const accel = realPull * (0.65 + proximity * 0.85);
     orbit.fallSpeed += accel * safeDt;
     orbit.orbitRadius = Math.max(0, orbit.orbitRadius - orbit.fallSpeed * safeDt);
     // Conservation-of-angular-momentum feel: spin faster as it spirals inward

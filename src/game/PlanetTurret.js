@@ -16,6 +16,7 @@ export class PlanetTurret {
   constructor() {
     this.active = false;
     this.base = null;
+    this.isSpaceBase = false;
     this.yaw = 0;
     this.pitch = 0.14;
     this.barrelSide = 0;
@@ -263,14 +264,15 @@ export class PlanetTurret {
     return rig;
   }
 
-  enter(planetBaseView, camera, scene) {
+  enter(baseView, camera, scene) {
     if (this.active && scene) {
       this.leave(scene);
     }
     this.active = true;
-    this.base = planetBaseView;
+    this.base = baseView;
+    this.isSpaceBase = Boolean(baseView?.isSpaceBase);
     this.yaw = 0;
-    this.pitch = 0.14;
+    this.pitch = this.isSpaceBase ? 0.04 : 0.14;
     this.barrelSide = 0;
     this.recoilL = 0;
     this.recoilR = 0;
@@ -320,12 +322,15 @@ export class PlanetTurret {
     this.flashMeshR = null;
     this.active = false;
     this.base = null;
+    this.isSpaceBase = false;
   }
 
   look(dx, dy) {
     if (!this.active) return;
     this.yaw -= dx * 0.0034;
-    this.pitch = THREE.MathUtils.clamp(this.pitch - dy * 0.0032, -0.34, 1.38);
+    const minPitch = this.isSpaceBase ? -1.25 : -0.34;
+    const maxPitch = this.isSpaceBase ? 1.32 : 1.38;
+    this.pitch = THREE.MathUtils.clamp(this.pitch - dy * 0.0032, minPitch, maxPitch);
   }
 
   fire(camera) {
@@ -371,14 +376,23 @@ export class PlanetTurret {
   update(dt, camera) {
     if (!this.active || !this.base) return;
 
-    const wUp = planetLocalToWorldDir(this.base.planetDef, this.base.localDir);
-    const wFwd = planetLocalToWorldDir(this.base.planetDef, this.base.localTangent);
-    this._worldUp.set(wUp.x, wUp.y, wUp.z).normalize();
-    this._baseFwd.set(wFwd.x, wFwd.y, wFwd.z).normalize();
-    this._baseRight.crossVectors(this._baseFwd, this._worldUp).normalize();
-
-    // Elevated panoramic cupola camera anchor
-    this._eye.copy(this.base.group.position).addScaledVector(this._worldUp, 2.05);
+    if (this.isSpaceBase) {
+      const station = this.base.baseObj;
+      if (!station) return;
+      this._worldUp.set(0, 1, 0).applyQuaternion(station.quaternion).normalize();
+      this._baseFwd.set(0, 0, 1).applyQuaternion(station.quaternion).normalize();
+      this._baseRight.crossVectors(this._baseFwd, this._worldUp).normalize();
+      // Dorsal cupola mount on top of the orbital space base with clear 360° view of space
+      this._eye.copy(station.position).addScaledVector(this._worldUp, 2.45);
+    } else {
+      const wUp = planetLocalToWorldDir(this.base.planetDef, this.base.localDir);
+      const wFwd = planetLocalToWorldDir(this.base.planetDef, this.base.localTangent);
+      this._worldUp.set(wUp.x, wUp.y, wUp.z).normalize();
+      this._baseFwd.set(wFwd.x, wFwd.y, wFwd.z).normalize();
+      this._baseRight.crossVectors(this._baseFwd, this._worldUp).normalize();
+      // Elevated panoramic cupola camera anchor
+      this._eye.copy(this.base.group.position).addScaledVector(this._worldUp, 2.05);
+    }
 
     // Animate recoil, muzzle flashes, and rotary barrel spin
     this.recoilL = Math.max(0, this.recoilL - dt * 11);
@@ -390,7 +404,8 @@ export class PlanetTurret {
 
     // Slight recoil kick into the aim pitch
     const kickPitch = (this.recoilL + this.recoilR) * 0.008;
-    const effPitch = THREE.MathUtils.clamp(this.pitch + kickPitch, -0.34, 1.42);
+    const minPitch = this.isSpaceBase ? -1.25 : -0.34;
+    const effPitch = THREE.MathUtils.clamp(this.pitch + kickPitch, minPitch, 1.42);
     const cosP = Math.cos(effPitch);
     const sinP = Math.sin(effPitch);
     const cosY = Math.cos(this.yaw);
@@ -447,8 +462,18 @@ export class PlanetTurret {
   }
 
   hudState() {
+    if (this.isSpaceBase) {
+      return {
+        kind: 'planetTurret',
+        isSpaceBase: true,
+        name: this.base?.ownerName ? `${this.base.ownerName}'s Space Base` : 'Space Base',
+        ownerName: this.base?.ownerName || 'Space Base',
+        own: Boolean(this.base?.isOwn),
+      };
+    }
     return {
       kind: 'planetTurret',
+      isSpaceBase: false,
       name: this.base?.planetDef?.name || 'Planet',
       ownerName: this.base?.ownerName || 'Outpost',
       own: Boolean(this.base?.isOwn),

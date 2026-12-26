@@ -2593,7 +2593,7 @@ export class MainScene extends Scene3D {
       !this.third?.camera ||
       this.uiBlocked ||
       this.isRespawning ||
-      this.walk.active
+      (this.walk.active && !this.planetTurret.active)
     ) return;
     const now = performance.now();
     const cooldown = this.planetTurret.active ? 95 : GAME_CONSTANTS.PLAYER_FIRE_COOLDOWN_MS;
@@ -2628,8 +2628,9 @@ export class MainScene extends Scene3D {
       speed,
       damage: 1,
       lifetimeMs: GAME_CONSTANTS.BULLET_LIFETIME_MS,
-      // Surface shots fly straight so they land exactly on the crosshair
-      noGravity: this.planetWalk.active,
+      sourceBase: this.planetTurret.active && this.planetTurret.isSpaceBase ? this.planetTurret.base?.baseObj || null : null,
+      // Surface & space-base turret shots fly straight so they land exactly on the crosshair
+      noGravity: this.planetWalk.active || (this.planetTurret.active && this.planetTurret.isSpaceBase),
     });
 
     this.broadcastPeerMessage({
@@ -3436,8 +3437,41 @@ export class MainScene extends Scene3D {
           continue;
         }
         for (const def of PLANET_DEFS) {
+          applyPlanetGravity(mesh.position, enemy.velocity, def, dt);
           resolvePlanetCollision(mesh.position, enemy.velocity, enemy.radius, def, 0.35);
         }
+        // Apply the same 3D stellar & black-hole gravity pull (and fatal crashes) to space enemies
+        let enemyDestroyed = false;
+        for (const sys of GALAXY_LAYOUT.systems) {
+          const sg = starGravityAt(sys, mesh.position);
+          if (sg.dist <= sys.sunRadius + enemy.radius) {
+            this.spawnExplosion(mesh.position, sys.coronaColor || 0xfbbf24, 18);
+            this.damageEnemy(enemy, enemy.hp, null, 'star');
+            enemyDestroyed = true;
+            break;
+          }
+          if (sg.inGravity) {
+            enemy.velocity.x -= sg.up.x * sg.strength * dt;
+            enemy.velocity.y -= sg.up.y * sg.strength * dt;
+            enemy.velocity.z -= sg.up.z * sg.strength * dt;
+          }
+        }
+        if (enemyDestroyed) continue;
+        for (const h of this.hazards) {
+          if (h.type !== 'blackhole') continue;
+          const bg = blackHoleGravityAt(h, mesh.position);
+          if (bg.dist <= h.radius + enemy.radius) {
+            this.damageEnemy(enemy, enemy.hp, null, 'blackhole');
+            enemyDestroyed = true;
+            break;
+          }
+          if (bg.inGravity) {
+            enemy.velocity.x -= bg.up.x * bg.strength * dt;
+            enemy.velocity.y -= bg.up.y * bg.strength * dt;
+            enemy.velocity.z -= bg.up.z * bg.strength * dt;
+          }
+        }
+        if (enemyDestroyed) continue;
         for (const p of world.players) {
           if (!p.alive) continue;
           const isLocal = p.id === this.netId;
@@ -3926,26 +3960,7 @@ export class MainScene extends Scene3D {
       const pullStrength = bh.pullStrength || GAME_CONSTANTS.BLACKHOLE_PULL_STRENGTH;
       const orbitSwirl = bh.orbitSwirl || GAME_CONSTANTS.BLACKHOLE_ORBIT_SWIRL;
 
-      // Player black-hole & stellar gravity, heat, and orbits are applied inside updatePlayer().
-      // 2) Pull nearby enemy ships into orbit & destroy them on touching the black sphere
-      for (const enemy of this.hasEnemyAuthority(now) ? this.enemies.values() : []) {
-        const toBh = this._tmpVecA.copy(bhPos).sub(enemy.mesh.position);
-        const distSq = toBh.lengthSq();
-        const enemyHitR = horizon + enemy.radius;
-        if (distSq <= enemyHitR * enemyHitR) {
-          this.damageEnemy(enemy, enemy.hp, null, 'blackhole');
-        } else if (distSq < rangeSq && distSq > 0.01) {
-          const dist = Math.sqrt(distSq);
-          const falloff = Math.pow(1 - dist / range, 1.25);
-          toBh.divideScalar(dist);
-          const tangent = this._tmpVecB.crossVectors(toBh, this._tmpUp);
-          if (tangent.lengthSq() < 0.0001) tangent.set(1, 0, 0);
-          tangent.normalize();
-          enemy.mesh.position.addScaledVector(toBh, pullStrength * 1.15 * falloff * dt);
-          enemy.mesh.position.addScaledVector(tangent, orbitSwirl * 1.25 * falloff * dt);
-        }
-      }
-
+      // Player & enemy black-hole/stellar gravity and crashes are applied uniformly in updatePlayer() and updateEnemies().
       // 3) Gravitational lensing on projectiles & destroy on touching the black sphere
       const projHitR = horizon + 0.4;
       for (let j = this.projectiles.length - 1; j >= 0; j -= 1) {
@@ -4120,6 +4135,9 @@ export class MainScene extends Scene3D {
 
   boardShip() {
     if (!this.walk.active) return;
+    if (this.planetTurret.active && this.planetTurret.isSpaceBase) {
+      this.leaveSpaceBaseTurret();
+    }
     const { base } = this.walk.view;
     this.walk.leave();
     this.player.visible = true;
@@ -4136,6 +4154,42 @@ export class MainScene extends Scene3D {
     this.pushHudState(true);
   }
 
+  enterSpaceBaseTurret() {
+    if (!this.walk.active || this.planetTurret.active) return;
+    const baseObj = this.walk.view?.base;
+    if (!baseObj) return;
+    if (this.walk.view.room) this.walk.view.room.visible = false;
+    if (this.walk.view.exterior) this.walk.view.exterior.visible = true;
+    if (this.walk.body?.root) this.walk.body.root.visible = false;
+    this.planetTurret.enter(
+      {
+        isSpaceBase: true,
+        baseObj,
+        ownerName: this.walk.name || 'Space Base',
+        isOwn: this.walk.own,
+        pubkey: this.walk.pubkey,
+      },
+      this.third.camera,
+      this.third.scene
+    );
+    this.takeMouse();
+    this.emitToast('Mounted space base machine gun — Click/F to fire, E to exit', 'info');
+    this.pushHudState(true);
+  }
+
+  leaveSpaceBaseTurret() {
+    if (!this.planetTurret.active || !this.planetTurret.isSpaceBase) return;
+    this.planetTurret.leave(this.third.scene);
+    if (this.walk.active) {
+      if (this.walk.view?.room) this.walk.view.room.visible = true;
+      if (this.walk.view?.exterior) this.walk.view.exterior.visible = false;
+      if (this.walk.body?.root) this.walk.body.root.visible = true;
+      this.walk.updateCamera(this.third.camera);
+    }
+    this.takeMouse();
+    this.pushHudState(true);
+  }
+
   /** The mouse steers again at once, and leftover movement does not carry over. */
   takeMouse() {
     this.moveRight = 0;
@@ -4149,6 +4203,14 @@ export class MainScene extends Scene3D {
     if (!walk.active) return;
     if (action === 'leave') {
       this.boardShip();
+      return;
+    }
+    if (action === 'turret') {
+      if (this.planetTurret.active && this.planetTurret.isSpaceBase) {
+        this.leaveSpaceBaseTurret();
+      } else {
+        this.enterSpaceBaseTurret();
+      }
       return;
     }
     if (action !== 'upgrade' || !walk.own || walk.bay === null) return;
@@ -4172,6 +4234,37 @@ export class MainScene extends Scene3D {
       this.boardShip();
       return;
     }
+
+    // First-person mounted rotary machine gun on the space base dorsal cupola
+    if (this.planetTurret.active && this.planetTurret.isSpaceBase) {
+      if (isTouchDevice) {
+        if (!this.uiBlocked) {
+          this.planetTurret.look(this.moveRight * 2.4, -this.moveTop * 2.0);
+        }
+      } else {
+        this.planetTurret.look(this.moveRight, -this.moveTop);
+        this.moveRight = 0;
+        this.moveTop = 0;
+      }
+      if (pressed(keys.e)) {
+        this.leaveSpaceBaseTurret();
+        return;
+      }
+      if (pressed(keys.b)) {
+        this.boardShip();
+        return;
+      }
+      if (held(keys.f, keys.space) || this.mouseFireHeld) {
+        this.shoot();
+      }
+      this.planetTurret.update(dt, this.third.camera);
+      this.player.body.setVelocity(0, 0, 0);
+      this.player.body.setAngularVelocity(0, 0, 0);
+      this.boostEnergy = Math.min(100, this.boostEnergy + dt * 22);
+      this.updateWorld(dt, now);
+      return;
+    }
+
     const axis = (plus, minus) => (plus ? 1 : 0) - (minus ? 1 : 0);
     let x = axis(held(keys.d, keys.right), held(keys.a, keys.left));
     let z = axis(held(keys.w, keys.up), held(keys.s, keys.down));
@@ -4188,6 +4281,10 @@ export class MainScene extends Scene3D {
       this.moveTop = 0;
     }
 
+    if (pressed(keys.e)) {
+      this.enterSpaceBaseTurret();
+      return;
+    }
     if (pressed(keys.f)) this.footAction('upgrade');
     if (pressed(keys.b)) {
       this.boardShip();
@@ -4408,7 +4505,10 @@ export class MainScene extends Scene3D {
     if (this.uiBlocked || this.isRespawning) return;
     if (this.planetWalk.active) {
       if (action === 'enterPlanetBase') this.enterPlanetBase();
-      else if (action === 'exitPlanetBase') this.exitPlanetBase();
+      else if (action === 'exitPlanetBase') {
+        if (this.planetTurret.isSpaceBase) this.leaveSpaceBaseTurret();
+        else this.exitPlanetBase();
+      }
       else if (action === 'leave') this.leavePlanet();
       else if (action === 'claimPlanetBase') this.occupyPlanetBase();
       else if (action === 'upgradePlanetBase') this.upgradeOwnPlanetBase();

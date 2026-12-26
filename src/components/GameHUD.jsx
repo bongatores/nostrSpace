@@ -506,7 +506,7 @@ export const GameHUD = ({
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <Action
                   keyName="E"
-                  label="Exit base"
+                  label={hud.onFoot.isSpaceBase ? 'Exit gun' : 'Exit base'}
                   touch={hud.touch}
                   onClick={() => onAction('exitPlanetBase')}
                 />

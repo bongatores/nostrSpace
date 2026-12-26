@@ -50,6 +50,7 @@ export const BaseHUD = ({ foot, alloy, touch, onAction }) => {
             <Alloy amount={foot.cost} tone={alloy < foot.cost ? 'text-rose-300' : 'text-white'} />
           </Action>
         )}
+        <Action keyName="E" label="Machine gun" touch={touch} onClick={() => onAction('turret')} />
         <Action keyName="B" label="Back to ship" touch={touch} onClick={() => onAction('leave')} />
       </div>
     </div>
