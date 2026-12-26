@@ -1,5 +1,17 @@
 import { THREE } from '@enable3d/phaser-extension';
-import { BASE_EXTERIOR_SCALE } from './BaseView';
+import { bayAngle } from './base';
+import {
+  computeBaseOrbitPosition,
+  createBaseOrbitState,
+  findGoverningBody,
+  stepBaseOrbit,
+} from './baseOrbit';
+import {
+  BASE_EXTERIOR_SCALE,
+  BaseView,
+  CONSOLE_RADIUS,
+  buildAstronaut,
+} from './BaseView';
 import { GALAXY_LAYOUT } from './galaxy';
 import {
   PLANET_DEFS,
@@ -349,6 +361,28 @@ export class DemoDirector {
         rock.mesh.material?.dispose?.();
       }
       this._apocRocks.length = 0;
+    }
+
+    if (this._demoBaseView) {
+      this._demoBaseView.closeRoom();
+      if (this._demoBaseAstronaut?.root) {
+        this._demoBaseView.base.remove(this._demoBaseAstronaut.root);
+      }
+      if (this._demoBaseLight) {
+        this._demoBaseView.base.remove(this._demoBaseLight);
+        this._demoBaseLight = null;
+      }
+      scene.third.scene.remove(this._demoBaseView.base);
+      this._demoBaseView = null;
+      this._demoBaseAstronaut = null;
+    }
+
+    if (this.showcaseStation) {
+      this.showcaseStation.rotation.set(0, 0, 0);
+      if (this.showcaseStation.userData?.defenseRingMat) {
+        this.showcaseStation.userData.defenseRingMat.color.setHex(0xa78bfa);
+        this.showcaseStation.userData.defenseRingMat.opacity = 0.45;
+      }
     }
 
     if (scene.reentryMesh) {
@@ -1017,6 +1051,243 @@ export class DemoDirector {
         cam.fov = 58;
         cam.updateProjectionMatrix();
       }
+    } else if (name === 'orbit_planet_crash') {
+      // Act 1: Player drops a space base way too close to Orunia's atmosphere -> falls & crashes at t=6.15s
+      const planet = findPlanet('orunia', 0);
+      const sun = planet.sunPosition || GALAXY_LAYOUT.systems[0].position;
+      const toSun = new THREE.Vector3(
+        sun.x - planet.position.x,
+        sun.y - planet.position.y,
+        sun.z - planet.position.z
+      ).normalize();
+      const side = new THREE.Vector3().crossVectors(UP, toSun).normalize();
+      const deployDir = toSun.clone().multiplyScalar(0.74).addScaledVector(side, 0.56).addScaledVector(UP, 0.36).normalize();
+
+      const station = this._ensureShowcaseStation();
+      station.visible = false;
+      station.rotation.set(0, 0, 0);
+
+      // Start inside unsafe margin (atmoRadius + 3.2 < minSafeOrbit = atmoRadius + 6)
+      const deployRadius = planet.atmoRadius + 2.4;
+      const deployPos = new THREE.Vector3(
+        planet.position.x + deployDir.x * deployRadius,
+        planet.position.y + deployDir.y * deployRadius,
+        planet.position.z + deployDir.z * deployRadius
+      );
+
+      scene.playerShipModel?.setLandingGear(0);
+      if (scene.shipPivot) scene.shipPivot.visible = true;
+
+      this._state = {
+        planet,
+        deployDir,
+        side,
+        toSun,
+        deployPos,
+        station,
+        deployed: false,
+        crashed: false,
+        orbit: null,
+        lastSpark: 0,
+        crashPos: deployPos.clone(),
+      };
+      if (cam.isPerspectiveCamera) {
+        cam.fov = 54;
+        cam.updateProjectionMatrix();
+      }
+    } else if (name === 'orbit_planet_stable') {
+      // Act 2: Player places a base at safe altitude around a ringed planet -> locks into smooth 3D orbit
+      const planet = findRingedPlanet();
+      const sun = planet.sunPosition || GALAXY_LAYOUT.systems[0].position;
+      const toSun = new THREE.Vector3(
+        sun.x - planet.position.x,
+        sun.y - planet.position.y,
+        sun.z - planet.position.z
+      ).normalize();
+      const side = new THREE.Vector3().crossVectors(UP, toSun).normalize();
+      const deployDir = toSun.clone().multiplyScalar(0.68).addScaledVector(side, 0.65).addScaledVector(UP, 0.34).normalize();
+
+      const station = this._ensureShowcaseStation();
+      station.visible = false;
+      station.rotation.set(0, 0, 0);
+
+      const safeRadius = planet.atmoRadius + 15.5;
+      const deployPos = new THREE.Vector3(
+        planet.position.x + deployDir.x * safeRadius,
+        planet.position.y + deployDir.y * safeRadius,
+        planet.position.z + deployDir.z * safeRadius
+      );
+
+      scene.playerShipModel?.setLandingGear(0);
+      if (scene.shipPivot) scene.shipPivot.visible = true;
+
+      this._state = {
+        planet,
+        deployDir,
+        side,
+        toSun,
+        deployPos,
+        station,
+        deployed: false,
+        orbit: null,
+      };
+      if (cam.isPerspectiveCamera) {
+        cam.fov = 52;
+        cam.updateProjectionMatrix();
+      }
+    } else if (name === 'orbit_base_upgrade') {
+      // Act 3: Astronaut walks inside the orbiting space base upgrading turret bays, then exterior barrage!
+      if (this.showcaseStation) this.showcaseStation.visible = false;
+      if (scene.shipPivot) scene.shipPivot.visible = false;
+      this._setThrusters(0);
+
+      const planet = findRingedPlanet();
+      const sun = planet.sunPosition || GALAXY_LAYOUT.systems[0].position;
+      const toSun = new THREE.Vector3(
+        sun.x - planet.position.x,
+        sun.y - planet.position.y,
+        sun.z - planet.position.z
+      ).normalize();
+      const side = new THREE.Vector3().crossVectors(UP, toSun).normalize();
+
+      const baseGroup = new THREE.Group();
+      baseGroup.name = 'demo_upgrade_base';
+      const exterior = new THREE.Group();
+      exterior.scale.setScalar(BASE_EXTERIOR_SCALE * 1.2);
+      const built = buildSpaceStationModel({ accentHex: 0xa78bfa });
+      exterior.add(built.group);
+      const defenseRing = new THREE.Mesh(
+        new THREE.TorusGeometry(6.2, 0.14, 8, 40),
+        new THREE.MeshBasicMaterial({ color: 0xa78bfa, transparent: true, opacity: 0.45 })
+      );
+      defenseRing.rotation.x = Math.PI / 2;
+      exterior.add(defenseRing);
+      baseGroup.add(exterior);
+
+      const orbitDist = planet.atmoRadius + 19;
+      baseGroup.position.set(
+        planet.position.x + toSun.x * orbitDist * 0.62 + side.x * orbitDist * 0.72,
+        planet.position.y + 8,
+        planet.position.z + toSun.z * orbitDist * 0.62 + side.z * orbitDist * 0.72
+      );
+      // Orient bay 0 (+Z) toward the ringed planet so the planet fills the panoramic window!
+      const toPlanet = new THREE.Vector3().subVectors(planet.position, baseGroup.position);
+      const faceYaw = Math.atan2(toPlanet.x, toPlanet.z);
+      baseGroup.rotation.set(0, faceYaw, 0);
+
+      const view = new BaseView(baseGroup, exterior);
+      view.setBays([0, 0, 0, 0, 0, 0]);
+      view.openRoom();
+
+      const astro = buildAstronaut(0.56);
+      baseGroup.add(astro.root);
+
+      const deckLight = new THREE.PointLight(0x93c5fd, 2.2, 18);
+      deckLight.position.set(0, 3.1, 0);
+      baseGroup.add(deckLight);
+
+      scene.third.scene.add(baseGroup);
+      this._demoBaseView = view;
+      this._demoBaseAstronaut = astro;
+      this._demoBaseLight = deckLight;
+
+      const enemies = this._ensureShowcaseEnemies();
+      for (let i = 0; i < 3; i += 1) {
+        enemies[i].mesh.visible = false;
+      }
+
+      this._state = {
+        planet,
+        baseGroup,
+        view,
+        astro,
+        ringGroup: built.ringGroup,
+        upgradeStep: 0,
+        switchedExterior: false,
+        nextFire: 4.85,
+        didKillBoom: false,
+        toSun,
+        side,
+      };
+      if (cam.isPerspectiveCamera) {
+        cam.fov = 60;
+        cam.updateProjectionMatrix();
+      }
+    } else if (name === 'orbit_star_plunge') {
+      // Act 4: Astronaut INSIDE a space base plunging straight into a blazing star -> detonation at t=8.15s (30.65s global)
+      if (this.showcaseStation) this.showcaseStation.visible = false;
+      if (scene.shipPivot) scene.shipPivot.visible = false;
+      this._setThrusters(0);
+
+      // Pick a massive warm golden-orange/red blazing star so "Solar Inferno" reads immediately
+      const warmStars = GALAXY_LAYOUT.systems.filter((s) => {
+        const c = s.color || s.coronaColor || 0;
+        const r = (c >> 16) & 255;
+        const b = c & 255;
+        return r > b + 40;
+      });
+      const starPool = warmStars.length > 0 ? warmStars : GALAXY_LAYOUT.systems;
+      const giantStar =
+        starPool.reduce(
+          (best, s) => ((s.sunRadius || 0) > (best?.sunRadius || 0) ? s : best),
+          starPool[0]
+        ) || GALAXY_LAYOUT.systems[0];
+      const starPos = new THREE.Vector3(giantStar.position.x, giantStar.position.y, giantStar.position.z);
+      const sunRadius = giantStar.sunRadius || 56;
+
+      const baseGroup = new THREE.Group();
+      baseGroup.name = 'demo_star_plunge_base';
+      const exterior = new THREE.Group();
+      exterior.scale.setScalar(BASE_EXTERIOR_SCALE * 1.2);
+      const built = buildSpaceStationModel({ accentHex: 0xf97316 });
+      exterior.add(built.group);
+      baseGroup.add(exterior);
+
+      const approachDir = new THREE.Vector3(0.84, 0.22, 0.49).normalize();
+      const startDist = sunRadius * 2.25;
+      baseGroup.position.copy(starPos).addScaledVector(approachDir, startDist);
+
+      // Orient bay 0 (+Z) directly toward the blazing star so it fills the main panoramic window!
+      const toStar = new THREE.Vector3().subVectors(starPos, baseGroup.position).normalize();
+      const baseYaw = Math.atan2(toStar.x, toStar.z);
+      baseGroup.rotation.set(0, baseYaw, 0);
+
+      const view = new BaseView(baseGroup, exterior);
+      view.setBays([3, 2, 2, 2, 2, 3]);
+      view.openRoom();
+
+      const astro = buildAstronaut(0.06);
+      astro.root.position.set(0.35, 0, 3.85);
+      astro.root.rotation.y = 0.08;
+      baseGroup.add(astro.root);
+
+      const alertLight = new THREE.PointLight(0xff4500, 3.2, 22);
+      alertLight.position.set(0, 3.0, 2.5);
+      baseGroup.add(alertLight);
+
+      scene.third.scene.add(baseGroup);
+      this._demoBaseView = view;
+      this._demoBaseAstronaut = astro;
+      this._demoBaseLight = alertLight;
+
+      this._state = {
+        star: giantStar,
+        starPos,
+        sunRadius,
+        approachDir,
+        baseGroup,
+        view,
+        astro,
+        alertLight,
+        baseYaw,
+        detonated: false,
+        lastSpark: 0,
+        boomPos: starPos.clone().addScaledVector(approachDir, sunRadius + 3.0),
+      };
+      if (cam.isPerspectiveCamera) {
+        cam.fov = 62;
+        cam.updateProjectionMatrix();
+      }
     }
 
     // Immediately stage frame 0 so hi-res planets & sky dome initialize cleanly
@@ -1080,20 +1351,35 @@ export class DemoDirector {
       case 'apoc_station_siege':
         this._stepApocStationSiege(safeDt, cam);
         break;
+      case 'orbit_planet_crash':
+        this._stepOrbitPlanetCrash(safeDt, cam);
+        break;
+      case 'orbit_planet_stable':
+        this._stepOrbitPlanetStable(safeDt, cam);
+        break;
+      case 'orbit_base_upgrade':
+        this._stepOrbitBaseUpgrade(safeDt, cam);
+        break;
+      case 'orbit_star_plunge':
+        this._stepOrbitStarPlunge(safeDt, cam);
+        break;
       default:
         break;
     }
 
     // Update universe, planets, particles, and projectiles
     scene.galaxy?.update(safeDt, this.elapsed + 12, cam);
-    // Keep planetary orbital clock gentle during surface/reentry shots so framing stays rock-solid
+    // Keep planetary orbital clock gentle during surface/reentry/orbit-demo shots so framing stays rock-solid
     const planetDt =
       this.shot === 'reentry' ||
       this.shot === 'planet' ||
       this.shot === 'turret' ||
       this.shot === 'apoc_volcanic' ||
       this.shot === 'apoc_glacier_night' ||
-      this.shot === 'apoc_predators'
+      this.shot === 'apoc_predators' ||
+      this.shot === 'orbit_planet_crash' ||
+      this.shot === 'orbit_planet_stable' ||
+      this.shot === 'orbit_base_upgrade'
         ? safeDt * 0.15
         : safeDt;
     scene.planets?.update(planetDt, cam.position);
@@ -2167,5 +2453,429 @@ export class DemoDirector {
 
     this._orientShipAlong(shipPos, toCore, UP, -0.52 + shipP * 0.35);
     this._setThrusters(1.0, true);
+  }
+
+  // --- Starfall Trailer (4-Act Orbital Mechanics & Star Plunge) ---
+
+  _stepOrbitPlanetCrash(dt, cam) {
+    const { scene } = this;
+    const st = this._state;
+    const { planet, deployDir, side, deployPos, station } = st;
+    const planetCenter = this._vC.set(planet.position.x, planet.position.y, planet.position.z);
+
+    // 1) Ship swoops down to atmosphere edge, deploys base at t=1.25s, then banks away to watch
+    const deployT = 1.25;
+    if (!st.deployed && this.elapsed >= deployT) {
+      st.deployed = true;
+      station.position.copy(deployPos);
+      station.visible = true;
+      const gov = findGoverningBody(station.position, {
+        planets: [planet],
+        stars: [],
+        blackHoles: [],
+      });
+      st.orbit = createBaseOrbitState(station.position, gov);
+      // Tune fall speed slightly so exact surface impact lands right on the 6.15s music sub-boom
+      st.orbit.gravityAccel = 1.65;
+      st.orbit.fallSpeed = 0.85;
+      scene.spawnExplosion(station.position, 0xf97316, 22);
+    }
+
+    if (this.elapsed < deployT) {
+      const p = easeOutCubic(this.elapsed / deployT);
+      const shipPos = this._vA
+        .copy(deployPos)
+        .addScaledVector(deployDir, THREE.MathUtils.lerp(18, 4.5, p))
+        .addScaledVector(side, THREE.MathUtils.lerp(-14, -4.0, p));
+      const fwd = this._vB.copy(deployPos).sub(shipPos).normalize();
+      this._orientShipAlong(shipPos, fwd, UP, (1 - p) * -0.4);
+      this._setThrusters(0.7 - p * 0.4, false);
+    } else {
+      const p = clamp01((this.elapsed - deployT) / 6.2);
+      const shipPos = this._vA
+        .copy(deployPos)
+        .addScaledVector(deployDir, 4.5 + p * 16.5)
+        .addScaledVector(side, -4.0 - p * 11.0)
+        .addScaledVector(UP, p * 5.5);
+      const fwd = this._vB.copy(side).multiplyScalar(-0.7).addScaledVector(deployDir, 0.7).normalize();
+      this._orientShipAlong(shipPos, fwd, UP, 0.35);
+      this._setThrusters(0.55, false);
+    }
+
+    // 2) Step real decaying orbit until impact at t=6.15s
+    if (st.deployed && !st.crashed) {
+      const fallProg = clamp01((this.elapsed - deployT) / (6.15 - deployT));
+      const step = stepBaseOrbit(st.orbit, dt);
+      // Guarantee crisp sync with the 6.15s music impact boom
+      const targetR = THREE.MathUtils.lerp(
+        planet.atmoRadius + 2.4,
+        st.orbit.crashRadius,
+        fallProg * fallProg * 0.72 + fallProg * 0.28
+      );
+      st.orbit.orbitRadius = Math.min(st.orbit.orbitRadius, targetR);
+      computeBaseOrbitPosition(st.orbit, station.position);
+
+      station.rotation.x += dt * (0.9 + fallProg * 1.9);
+      station.rotation.z += dt * (0.65 + fallProg * 1.4);
+
+      const ringMat = station.userData?.defenseRingMat;
+      if (ringMat) {
+        ringMat.color.setHex(0xef4444);
+        ringMat.opacity = 0.55 + 0.45 * Math.abs(Math.sin(this.elapsed * 16));
+      }
+
+      if (this.elapsed - st.lastSpark >= 0.085) {
+        st.lastSpark = this.elapsed;
+        scene.spawnExplosion(station.position, fallProg > 0.55 ? 0xfef08a : 0xf97316, 4);
+      }
+
+      if (step.crashed || this.elapsed >= 6.15) {
+        st.crashed = true;
+        st.crashPos.copy(station.position);
+        station.visible = false;
+        scene.spawnExplosion(st.crashPos, 0xff5500, 42);
+        scene.spawnExplosion(st.crashPos, 0xfef08a, 24);
+        scene.spawnExplosion(st.crashPos, 0xffffff, 14);
+      }
+    }
+
+    // 3) Tight hero tracking camera keeping the tumbling station dead-center with the planet looming behind it
+    const focus = st.deployed ? (st.crashed ? st.crashPos : station.position) : deployPos;
+    const camP = easeInOutCubic(this.elapsed / 8.0);
+    const shake =
+      st.crashed && this.elapsed < 7.0
+        ? (1 - (this.elapsed - 6.15) / 0.85) * 0.65
+        : 0;
+
+    const focusOut = this._vD.copy(focus).sub(planetCenter).normalize();
+    const camSide = this._vB.crossVectors(UP, focusOut).normalize();
+
+    cam.position
+      .copy(focus)
+      .addScaledVector(focusOut, THREE.MathUtils.lerp(9.5, 13.5, camP))
+      .addScaledVector(camSide, THREE.MathUtils.lerp(9.5, -7.5, camP))
+      .addScaledVector(UP, THREE.MathUtils.lerp(3.5, 5.5, camP));
+    if (shake > 0) {
+      cam.position.x += Math.sin(this.elapsed * 73) * shake;
+      cam.position.y += Math.cos(this.elapsed * 61) * shake;
+    }
+    cam.up.set(0, 1, 0);
+    cam.lookAt(focus.x, focus.y, focus.z);
+  }
+
+  _stepOrbitPlanetStable(dt, cam) {
+    const { scene } = this;
+    const st = this._state;
+    const { planet, deployDir, side, deployPos, station } = st;
+    const planetCenter = this._vC.set(planet.position.x, planet.position.y, planet.position.z);
+
+    const deployT = 1.15;
+    if (!st.deployed && this.elapsed >= deployT) {
+      st.deployed = true;
+      station.position.copy(deployPos);
+      station.rotation.set(0, 0, 0);
+      station.visible = true;
+      const gov = findGoverningBody(station.position, {
+        planets: [planet],
+        stars: [],
+        blackHoles: [],
+      });
+      st.orbit = createBaseOrbitState(station.position, gov);
+      // Slight cinematic boost so the 3D orbital glide around the ringed planet reads unmistakably in 6s
+      st.orbit.orbitSpeed *= 2.4;
+      const ringMat = station.userData?.defenseRingMat;
+      if (ringMat) {
+        ringMat.color.setHex(0x38f9d7);
+        ringMat.opacity = 0.75;
+      }
+      scene.spawnExplosion(station.position, 0x38f9d7, 22);
+      scene.spawnExplosion(station.position, 0xa78bfa, 14);
+    }
+
+    if (st.deployed && st.orbit) {
+      stepBaseOrbit(st.orbit, dt);
+      computeBaseOrbitPosition(st.orbit, station.position);
+      const ringMat = station.userData?.defenseRingMat;
+      if (ringMat) {
+        ringMat.color.setHex(0x67e8f9);
+        ringMat.opacity = 0.55 + 0.15 * Math.sin(this.elapsed * 4);
+      }
+    }
+
+    // Starship flies escort alongside the newly orbiting station
+    const targetPos = st.deployed ? station.position : deployPos;
+    const radialOut = this._vD.copy(targetPos).sub(planetCenter).normalize();
+    const orbitTangent = this._vB.crossVectors(UP, radialOut).normalize();
+
+    if (this.elapsed < deployT) {
+      const p = easeOutCubic(this.elapsed / deployT);
+      const shipPos = this._vA
+        .copy(deployPos)
+        .addScaledVector(orbitTangent, THREE.MathUtils.lerp(-14, -5.2, p))
+        .addScaledVector(radialOut, THREE.MathUtils.lerp(6, 1.5, p));
+      this._orientShipAlong(shipPos, orbitTangent, UP, -0.2 * (1 - p));
+      this._setThrusters(0.65, false);
+    } else {
+      const shipPos = this._vA
+        .copy(station.position)
+        .addScaledVector(orbitTangent, -6.2)
+        .addScaledVector(radialOut, 2.4)
+        .addScaledVector(UP, 1.4);
+      this._orientShipAlong(shipPos, orbitTangent, UP, -0.14);
+      this._setThrusters(0.45, false);
+    }
+
+    // Heroic sweeping camera showing the station gliding smoothly above the ringed planet
+    const camP = easeInOutCubic(this.elapsed / 7.0);
+    cam.position
+      .copy(targetPos)
+      .addScaledVector(radialOut, THREE.MathUtils.lerp(12.5, 19.5, camP))
+      .addScaledVector(orbitTangent, THREE.MathUtils.lerp(10.5, -13.0, camP))
+      .addScaledVector(UP, THREE.MathUtils.lerp(4.0, 9.5, camP));
+    cam.up.set(0, 1, 0);
+    cam.lookAt(
+      THREE.MathUtils.lerp(targetPos.x, planetCenter.x, 0.14),
+      THREE.MathUtils.lerp(targetPos.y, planetCenter.y, 0.14),
+      THREE.MathUtils.lerp(targetPos.z, planetCenter.z, 0.14)
+    );
+  }
+
+  _stepOrbitBaseUpgrade(dt, cam) {
+    const { scene } = this;
+    const st = this._state;
+    const { baseGroup, view, astro, ringGroup, planet } = st;
+    if (ringGroup) ringGroup.rotation.y += dt * 0.45;
+
+    // Trigger 3 rhythmic turret upgrades inside the deck (synced to chimes at 1.6s, 3.0s, 4.4s)
+    if (st.upgradeStep < 1 && this.elapsed >= 1.55) {
+      st.upgradeStep = 1;
+      view.setBays([1, 0, 0, 0, 0, 1]);
+      const pWorld = new THREE.Vector3(0, 0.85, CONSOLE_RADIUS).applyMatrix4(baseGroup.matrixWorld);
+      scene.spawnExplosion(pWorld, 0x6ee7a8, 12);
+    }
+    if (st.upgradeStep < 2 && this.elapsed >= 2.95) {
+      st.upgradeStep = 2;
+      view.setBays([2, 2, 0, 0, 0, 2]);
+      const a1 = bayAngle(1);
+      const pWorld = new THREE.Vector3(
+        Math.sin(a1) * CONSOLE_RADIUS,
+        0.85,
+        Math.cos(a1) * CONSOLE_RADIUS
+      ).applyMatrix4(baseGroup.matrixWorld);
+      scene.spawnExplosion(pWorld, 0x67e8f9, 14);
+    }
+    if (st.upgradeStep < 3 && this.elapsed >= 4.25) {
+      st.upgradeStep = 3;
+      view.setBays([3, 3, 3, 2, 2, 3]);
+      const a1 = bayAngle(1);
+      const pWorld = new THREE.Vector3(
+        Math.sin(a1) * CONSOLE_RADIUS,
+        0.85,
+        Math.cos(a1) * CONSOLE_RADIUS
+      ).applyMatrix4(baseGroup.matrixWorld);
+      scene.spawnExplosion(pWorld, 0xa78bfa, 16);
+    }
+
+    if (this.elapsed < 4.75) {
+      // Phase A: Inside the base deck — astronaut walks from Bay 0 console to Bay 1 console
+      const walkP = smoothstep(0.35, 3.2, this.elapsed);
+      const ang = THREE.MathUtils.lerp(bayAngle(0) - 0.14, bayAngle(1) - 0.08, walkP);
+      const rWalk = CONSOLE_RADIUS - 1.25;
+      astro.root.position.set(Math.sin(ang) * rWalk, 0, Math.cos(ang) * rWalk);
+      astro.root.rotation.y = ang + 0.18;
+      const speed = walkP > 0.02 && walkP < 0.98 ? 3.2 : 0;
+      astro.animate(dt, speed, false);
+
+      baseGroup.updateMatrixWorld(true);
+      // Camera glides behind/beside the astronaut looking toward the console pips & panoramic window
+      const camAng = ang - 0.52;
+      const camLocal = new THREE.Vector3(
+        Math.sin(camAng) * (rWalk - 1.55),
+        1.72,
+        Math.cos(camAng) * (rWalk - 1.55)
+      );
+      const lookLocal = new THREE.Vector3(
+        Math.sin(ang + 0.06) * (CONSOLE_RADIUS + 2.4),
+        1.25,
+        Math.cos(ang + 0.06) * (CONSOLE_RADIUS + 2.4)
+      );
+      cam.position.copy(camLocal.applyMatrix4(baseGroup.matrixWorld));
+      cam.up.set(0, 1, 0);
+      cam.lookAt(lookLocal.applyMatrix4(baseGroup.matrixWorld));
+      return;
+    }
+
+    // Phase B (4.75 -> 7.5s): Cut outside to see the freshly upgraded multi-barrel turrets firing!
+    if (!st.switchedExterior) {
+      st.switchedExterior = true;
+      view.closeRoom();
+      astro.root.visible = false;
+      view.setBays([3, 3, 3, 3, 3, 3]);
+      for (let i = 0; i < 3; i += 1) {
+        this.demoEnemies[i].mesh.visible = true;
+      }
+    }
+
+    const extP = clamp01((this.elapsed - 4.75) / 2.75);
+    const center = baseGroup.position;
+    const { side, toSun } = st;
+
+    for (let i = 0; i < 3; i += 1) {
+      const e = this.demoEnemies[i];
+      if (i === 0 && st.didKillBoom) {
+        e.mesh.visible = false;
+        continue;
+      }
+      const a = 0.6 + i * 1.9 + extP * 0.9;
+      const rad = 18 - extP * 4 + i * 2.5;
+      const pos = this._vA
+        .copy(center)
+        .addScaledVector(side, Math.cos(a) * rad)
+        .addScaledVector(toSun, Math.sin(a) * rad)
+        .addScaledVector(UP, 3.5 + i * 1.8);
+      const fwd = this._vB.copy(center).sub(pos).normalize();
+      this._orientMeshAlong(e.mesh, pos, fwd, UP, 0.35);
+    }
+
+    // Rapid turret barrage from the upgraded station
+    if (this.elapsed >= st.nextFire) {
+      st.nextFire += 0.22;
+      const targetIdx = st.didKillBoom ? 1 : 0;
+      const target = this.demoEnemies[targetIdx];
+      if (target) {
+        view.aimAt(target.mesh.position);
+        const dir = this._vD.copy(target.mesh.position).sub(center).normalize();
+        const origin = center.clone().addScaledVector(dir, 3.2).add(new THREE.Vector3(0, 0.8, 0));
+        this._spawnDemoProjectile({
+          owner: 'base',
+          origin,
+          direction: dir,
+          speed: 78,
+          lifetimeMs: 1200,
+        });
+      }
+    }
+
+    if (!st.didKillBoom && this.elapsed >= 6.35) {
+      st.didKillBoom = true;
+      scene.spawnExplosion(this.demoEnemies[0].mesh.position, 0xff7a18, 30);
+      scene.spawnExplosion(this.demoEnemies[0].mesh.position, 0xa78bfa, 18);
+      this.demoEnemies[0].mesh.visible = false;
+    }
+
+    const camAng = THREE.MathUtils.lerp(-0.9, 0.45, extP);
+    cam.position
+      .copy(center)
+      .addScaledVector(side, Math.cos(camAng) * 14.5)
+      .addScaledVector(toSun, Math.sin(camAng) * 14.5)
+      .addScaledVector(UP, 4.8 - extP * 1.4);
+    cam.up.set(0, 1, 0);
+    cam.lookAt(
+      THREE.MathUtils.lerp(center.x, planet.position.x, 0.14),
+      center.y + 0.4,
+      THREE.MathUtils.lerp(center.z, planet.position.z, 0.14)
+    );
+  }
+
+  _stepOrbitStarPlunge(dt, cam) {
+    const { scene } = this;
+    const st = this._state;
+    const { starPos, sunRadius, approachDir, baseGroup, view, astro, alertLight, baseYaw } = st;
+    const boomT = 8.15; // Exact 30.65s global sync (22.50 + 8.15)
+
+    if (this.elapsed < boomT) {
+      const p = clamp01(this.elapsed / boomT);
+      const accelP = p * p * 0.65 + p * 0.35;
+
+      // Plunge straight toward the blazing star's surface!
+      const dist = THREE.MathUtils.lerp(sunRadius * 2.25, sunRadius + 2.8, accelP);
+      baseGroup.position.copy(starPos).addScaledVector(approachDir, dist);
+
+      // Station shudders and tilts increasingly as solar gravity tears it apart
+      const tiltX = Math.sin(this.elapsed * 2.2) * (0.04 + p * 0.24) + p * 0.14;
+      const tiltZ = Math.cos(this.elapsed * 2.8) * (0.05 + p * 0.32);
+      baseGroup.rotation.set(tiltX, baseYaw + Math.sin(this.elapsed * 1.4) * p * 0.16, tiltZ);
+      baseGroup.updateMatrixWorld(true);
+
+      // Strobe fiery red-orange warning light inside the deck (brightening dramatically as we approach the corona)
+      const strobe = 0.55 + 0.45 * Math.sin(this.elapsed * (8 + p * 26));
+      alertLight.intensity = 4.5 + p * 18.0 * strobe;
+      alertLight.color.setHex(p > 0.78 ? 0xfef08a : 0xff3b00);
+
+      // Astronaut staggers near the panoramic window facing the roaring star
+      astro.root.position.set(
+        0.35 + Math.sin(this.elapsed * 5.2) * p * 0.22,
+        0,
+        3.85 + Math.cos(this.elapsed * 4.1) * p * 0.12
+      );
+      astro.animate(dt, 0.8 + p * 2.2, false);
+
+      // Solar corona sparks erupting right outside & inside the deck
+      if (this.elapsed - st.lastSpark >= Math.max(0.045, 0.16 - p * 0.11)) {
+        st.lastSpark = this.elapsed;
+        const sparkLocal = new THREE.Vector3(
+          (Math.sin(this.elapsed * 41) * 0.5) * 6.5,
+          1.2 + Math.cos(this.elapsed * 33) * 1.1,
+          5.2 + Math.sin(this.elapsed * 27) * 2.5
+        );
+        const sparkWorld = sparkLocal.applyMatrix4(baseGroup.matrixWorld);
+        scene.spawnExplosion(sparkWorld, p > 0.65 ? 0xfef08a : 0xff6b1a, 3);
+      }
+
+      // Camera INSIDE the panoramic room behind the astronaut looking straight out at the oncoming star!
+      const shake = (0.02 + p * p * 0.36);
+      const camLocal = new THREE.Vector3(
+        -0.55 + Math.sin(this.elapsed * 47) * shake,
+        1.52 + Math.cos(this.elapsed * 53) * shake * 0.7,
+        1.15 - p * 0.45
+      );
+      const lookLocal = new THREE.Vector3(
+        0.18 + Math.sin(this.elapsed * 37) * shake * 0.4,
+        1.35,
+        14.0
+      );
+      cam.position.copy(camLocal.applyMatrix4(baseGroup.matrixWorld));
+      const worldUp = new THREE.Vector3(0, 1, 0)
+        .applyQuaternion(baseGroup.quaternion)
+        .normalize();
+      cam.up.copy(worldUp);
+      cam.lookAt(lookLocal.applyMatrix4(baseGroup.matrixWorld));
+
+      if (cam.isPerspectiveCamera) {
+        cam.fov = THREE.MathUtils.lerp(62, 78, p * p);
+        cam.updateProjectionMatrix();
+      }
+      return;
+    }
+
+    // Cataclysmic solar detonation at t = 8.15s (30.65s global)!
+    if (!st.detonated) {
+      st.detonated = true;
+      st.boomPos.copy(baseGroup.position);
+      view.closeRoom();
+      baseGroup.visible = false;
+      scene.spawnExplosion(st.boomPos, 0xffffff, 52);
+      scene.spawnExplosion(st.boomPos, 0xfef08a, 46);
+      scene.spawnExplosion(st.boomPos, 0xff5500, 38);
+    }
+
+    const postP = clamp01((this.elapsed - boomT) / 3.35);
+    const pullDist = THREE.MathUtils.lerp(10, 42, easeOutCubic(postP));
+    const side = this._vB.crossVectors(UP, approachDir).normalize();
+    cam.position
+      .copy(st.boomPos)
+      .addScaledVector(approachDir, pullDist)
+      .addScaledVector(side, postP * 14)
+      .addScaledVector(UP, postP * 6);
+    cam.up.set(0, 1, 0);
+    cam.lookAt(
+      THREE.MathUtils.lerp(st.boomPos.x, starPos.x, 0.35),
+      THREE.MathUtils.lerp(st.boomPos.y, starPos.y, 0.35),
+      THREE.MathUtils.lerp(st.boomPos.z, starPos.z, 0.35)
+    );
+    if (cam.isPerspectiveCamera) {
+      cam.fov = 60;
+      cam.updateProjectionMatrix();
+    }
   }
 }
