@@ -4651,8 +4651,8 @@ export class MainScene extends Scene3D {
     this.walk.leave();
     this.player.visible = true;
 
-    // Dock/park the ship at the space base's external docking clamp until the player moves
-    const localOffset = new THREE.Vector3(10.5, 0.8, 4.5);
+    // Dock/park the ship physically right against the station's outer airlock collar (~1.81u hull + ship clearance)
+    const localOffset = new THREE.Vector3(2.38, 0.08, 0);
     const worldPos = base.position.clone().add(localOffset.clone().applyQuaternion(base.quaternion));
 
     let worldQuat;
@@ -4676,6 +4676,7 @@ export class MainScene extends Scene3D {
       localQuat,
     };
 
+    this.playerShipModel?.setLandingGear?.(1);
     this.syncParkedShipTransform(worldPos, worldQuat);
     this.controls.setOrientation(worldQuat);
     this.playerVelocity.set(0, 0, 0);
@@ -5516,6 +5517,9 @@ export class MainScene extends Scene3D {
             if (this.shipPivot) {
               this.shipPivot.quaternion.copy(this._tmpQuat);
             }
+            this.playerShipModel?.setLandingGear?.(0);
+            this.undockingBase = base;
+            this.undockGraceUntil = now + 1100;
             this.dockedAtBase = null;
             this.pushHudState(true);
             // Fall through to normal flight so player thruster input takes effect immediately
@@ -5665,6 +5669,7 @@ export class MainScene extends Scene3D {
       let hitAnyBase = false;
       for (const base of Object.values(this.profiles)) {
         if (!base) continue;
+        if (base === this.undockingBase && now < (this.undockGraceUntil || 0)) continue;
         const baseHit = resolveSphereStatic(
           this.player.position,
           this._tmpVel,
