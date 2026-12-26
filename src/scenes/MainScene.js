@@ -6,7 +6,6 @@ import {
   ExtendedObject3D,
   THREE,
   FLAT,
-  JoyStick,
 } from '@enable3d/phaser-extension';
 import makeBlockie from 'ethereum-blockies-base64';
 import { SimplePool, nip19 } from 'nostr-tools';
@@ -100,7 +99,9 @@ import {
 } from '../game/world';
 
 const relays = NOSTR_CONSTANTS.RELAYS;
-const isTouchDevice = typeof window !== 'undefined' && 'ontouchstart' in window;
+const isTouchDevice =
+  typeof window !== 'undefined' &&
+  ('ontouchstart' in window || (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0));
 const delay = (ms) => new Promise((res) => setTimeout(res, ms));
 const pool = new SimplePool({ enablePing: true, enableReconnect: true });
 const NOSTR_ASSETS_PUBKEY = NOSTR_CONSTANTS.NOSTR_ASSETS_PUBKEY;
@@ -277,6 +278,14 @@ export class MainScene extends Scene3D {
     this.takeoffGraceUntil = 0;
     this.claimStamps = Object.create(null); // newest claim seen per pilot
     this.touchRoll = 0;
+    this.touchStickX = 0;
+    this.touchStickY = 0;
+    this.touchLookX = 0;
+    this.touchLookY = 0;
+    this.touchFireHeld = false;
+    this.touchBrakeHeld = false;
+    this.touchUpHeld = false;
+    this.touchJumpHeld = false;
     this.publishLayoutAt = 0;
     this.edge = 0;
     this.playerVelocity = new THREE.Vector3();
@@ -348,7 +357,8 @@ export class MainScene extends Scene3D {
   pushHudState(force = false) {
     if (!this.onHudUpdate) return;
     const now = performance.now();
-    if (!force && now - this.lastHudPush < 80) return;
+    const hudInterval = isTouchDevice ? 150 : 80;
+    if (!force && now - this.lastHudPush < hudInterval) return;
     this.lastHudPush = now;
 
     const pos = this.player
@@ -838,6 +848,16 @@ export class MainScene extends Scene3D {
   async create() {
     const { lights } = await this.third.warpSpeed('-ground', '-orbitControls', '-sky');
     this.mainDirLight = lights?.directionalLight || null;
+    if (isTouchDevice) {
+      // Mobile GPU optimization: skip expensive real-time shadow maps and cap DPR to 1
+      if (this.third.renderer) {
+        this.third.renderer.setPixelRatio(1);
+        this.third.renderer.shadowMap.enabled = false;
+      }
+      if (lights?.directionalLight) {
+        lights.directionalLight.castShadow = false;
+      }
+    }
     if (lights) {
       lights.hemisphereLight.intensity = 0.85;
       lights.ambientLight.intensity = 0.65;
@@ -852,7 +872,7 @@ export class MainScene extends Scene3D {
 
     this.third.physics.setGravity(0, 0, 0);
 
-    this.third.camera.far = Math.max(this.third.camera.far || 1000, 9600);
+    this.third.camera.far = Math.max(this.third.camera.far || 1000, isTouchDevice ? 5200 : 9600);
     this.third.camera.updateProjectionMatrix();
 
     this.docked = true;
@@ -1002,54 +1022,39 @@ export class MainScene extends Scene3D {
     // Unlock Web Audio on first pointer or keyboard gesture
     this.input.on('pointerdown', () => this.planetAudio?.unlock());
     this.input.keyboard.on('keydown', () => this.planetAudio?.unlock());
+  }
 
-    if (isTouchDevice) {
-      const joystick = new JoyStick();
-      const axis = joystick.add.axis({
-        styles: { left: 35, bottom: 35, size: 100 },
-      });
-      axis.onMove((event) => {
-        const { top, right } = event;
-        this.moveTop = top * 2.6;
-        this.moveRight = right * 2.6;
-      });
-      const buttonF = joystick.add.button({
-        letter: 'Fire',
-        styles: { right: 35, bottom: 110, size: 80 },
-      });
-      buttonF.onClick(() => this.shoot());
+  setTouchStick(x, y) {
+    this.planetAudio?.unlock();
+    this.touchStickX = Number.isFinite(x) ? THREE.MathUtils.clamp(x, -1, 1) : 0;
+    this.touchStickY = Number.isFinite(y) ? THREE.MathUtils.clamp(y, -1, 1) : 0;
+  }
 
-      const buttonB = joystick.add.button({
-        letter: 'Fly',
-        styles: { right: 120, bottom: 35, size: 80 },
-      });
-      buttonB.onClick(() => {
-        this.move = true;
-      });
-      buttonB.onRelease(() => {
-        this.move = false;
-      });
+  addTouchLookDelta(dx, dy) {
+    this.planetAudio?.unlock();
+    if (this.uiBlocked || this.isRespawning) return;
+    if (Number.isFinite(dx)) this.touchLookX += dx;
+    if (Number.isFinite(dy)) this.touchLookY += dy;
+  }
 
-      const buttonBoost = joystick.add.button({
-        letter: 'Boost',
-        styles: { right: 130, bottom: 125, size: 60 },
-      });
-      buttonBoost.onClick(() => {
-        this.boostHeld = true;
-      });
-      buttonBoost.onRelease(() => {
-        this.boostHeld = false;
-      });
-
-      [['⟲', 35, -1], ['⟳', 95, 1]].forEach(([letter, left, direction]) => {
-        const button = joystick.add.button({ letter, styles: { left, bottom: 150, size: 46 } });
-        button.onClick(() => {
-          this.touchRoll = direction;
-        });
-        button.onRelease(() => {
-          this.touchRoll = 0;
-        });
-      });
+  setTouchControl(control, value) {
+    this.planetAudio?.unlock();
+    const on = Boolean(value);
+    if (control === 'fire') {
+      this.touchFireHeld = on;
+      if (on && !this.uiBlocked && !this.isRespawning) this.shoot();
+    } else if (control === 'fly') {
+      this.move = on;
+    } else if (control === 'boost') {
+      this.boostHeld = on;
+    } else if (control === 'brake') {
+      this.touchBrakeHeld = on;
+    } else if (control === 'up') {
+      this.touchUpHeld = on;
+    } else if (control === 'jump') {
+      this.touchJumpHeld = on;
+    } else if (control === 'roll') {
+      this.touchRoll = Number(value) || 0;
     }
   }
 
@@ -1932,7 +1937,7 @@ export class MainScene extends Scene3D {
   }
 
   async announceLobby() {
-    if (!this.lobby?.isHost || !this.connected || !this.nostrPubKey || !this.peerId) return;
+    if (!this.lobby?.isHost || this.lobby?.isPublic === false || !this.connected || !this.nostrPubKey || !this.peerId) return;
     try {
       const activePlayers = this.connections.filter((c) => c.open).length + 1;
       const event = {
@@ -2039,7 +2044,7 @@ export class MainScene extends Scene3D {
     }
   }
 
-  async createLobby({ name, callsign, useExtension } = {}) {
+  async createLobby({ name, callsign, useExtension, isPublic = true } = {}) {
     this.planetAudio?.unlock();
     await this.connect({ callsign, useExtension });
     this._closeActivePeerLinks();
@@ -2049,6 +2054,7 @@ export class MainScene extends Scene3D {
       code: this.peerId,
       hostPeerId: this.peerId,
       isHost: true,
+      isPublic: Boolean(isPublic),
       maxPlayers: GAME_CONSTANTS.MAX_LOBBY_PLAYERS,
     };
     if (this.peerInstance) {
@@ -2061,12 +2067,15 @@ export class MainScene extends Scene3D {
     this.invulnUntil = Date.now() + GAME_CONSTANTS.PLAYER_RESPAWN_INVULN_MS;
     this.lobbyHeartbeatAt = performance.now();
     this.lastWorldSyncAt = performance.now();
-    this.announceLobby();
+    if (this.lobby.isPublic) {
+      this.announceLobby();
+    }
     const spawnedInBase = this.spawnAtOwnSpaceBase();
+    const visibilityNote = this.lobby.isPublic ? 'public' : 'private (invite only)';
     this.emitToast(
       spawnedInBase
-        ? `Lobby "${this.lobby.name}" live — spawned at your space base!`
-        : `Lobby "${this.lobby.name}" live! Share your invite link.`,
+        ? `Lobby "${this.lobby.name}" (${visibilityNote}) — spawned at your space base!`
+        : `Lobby "${this.lobby.name}" (${visibilityNote}) live!`,
       'success'
     );
     this.pushHudState(true);
@@ -4860,15 +4869,17 @@ export class MainScene extends Scene3D {
 
     // First-person mounted rotary machine gun on the space base dorsal cupola
     if (this.planetTurret.active && this.planetTurret.isSpaceBase) {
-      if (isTouchDevice) {
-        if (!this.uiBlocked) {
-          this.planetTurret.look(this.moveRight * 2.4, -this.moveTop * 2.0);
+      if (!this.uiBlocked) {
+        const lookDx = this.moveRight + this.touchLookX * 1.25;
+        const lookDy = -this.moveTop + this.touchLookY * 1.25;
+        if (lookDx !== 0 || lookDy !== 0) {
+          this.planetTurret.look(lookDx, lookDy);
         }
-      } else {
-        this.planetTurret.look(this.moveRight, -this.moveTop);
-        this.moveRight = 0;
-        this.moveTop = 0;
       }
+      this.moveRight = 0;
+      this.moveTop = 0;
+      this.touchLookX = 0;
+      this.touchLookY = 0;
       if (pressed(keys.e)) {
         this.leaveSpaceBaseTurret();
         return;
@@ -4880,7 +4891,7 @@ export class MainScene extends Scene3D {
       if (pressed(keys.x)) {
         this.broadcastPosition();
       }
-      if (held(keys.f, keys.space) || this.mouseFireHeld) {
+      if (held(keys.f, keys.space) || this.mouseFireHeld || this.touchFireHeld) {
         this.shoot();
       }
       this.planetTurret.update(dt, this.third.camera);
@@ -4894,18 +4905,21 @@ export class MainScene extends Scene3D {
     const axis = (plus, minus) => (plus ? 1 : 0) - (minus ? 1 : 0);
     let x = axis(held(keys.d, keys.right), held(keys.a, keys.left));
     let z = axis(held(keys.w, keys.up), held(keys.s, keys.down));
-    if (isTouchDevice) {
-      // The stick walks and turns
-      if (!this.uiBlocked) {
-        walk.look(this.moveRight * 3, 0);
-        z = THREE.MathUtils.clamp(this.moveTop / 2, -1, 1) || (this.move ? 1 : 0);
-        x = 0;
+    if (!this.uiBlocked) {
+      if (isTouchDevice) {
+        x = THREE.MathUtils.clamp(x + this.touchStickX, -1, 1);
+        z = THREE.MathUtils.clamp(z + this.touchStickY, -1, 1) || (this.move ? 1 : 0);
       }
-    } else {
-      walk.look(this.moveRight, -this.moveTop);
-      this.moveRight = 0;
-      this.moveTop = 0;
+      const lookDx = this.moveRight + this.touchLookX * 1.25;
+      const lookDy = -this.moveTop + this.touchLookY * 1.25;
+      if (lookDx !== 0 || lookDy !== 0) {
+        walk.look(lookDx, lookDy);
+      }
     }
+    this.moveRight = 0;
+    this.moveTop = 0;
+    this.touchLookX = 0;
+    this.touchLookY = 0;
 
     if (pressed(keys.e)) {
       this.enterSpaceBaseTurret();
@@ -4918,7 +4932,12 @@ export class MainScene extends Scene3D {
       return;
     }
 
-    walk.update(dt, { x, z, run: held(keys.shift) || this.boostHeld, jump: held(keys.space) });
+    walk.update(dt, {
+      x,
+      z,
+      run: held(keys.shift) || this.boostHeld,
+      jump: held(keys.space) || this.touchJumpHeld,
+    });
     walk.updateCamera(this.third.camera);
 
     this.player.body.setVelocity(0, 0, 0);
@@ -5032,10 +5051,16 @@ export class MainScene extends Scene3D {
 
     if (this.planetTurret.active) {
       if (!this.uiBlocked) {
-        this.planetTurret.look(this.moveRight, -this.moveTop);
+        const lookDx = this.moveRight + this.touchLookX * 1.25;
+        const lookDy = -this.moveTop + this.touchLookY * 1.25;
+        if (lookDx !== 0 || lookDy !== 0) {
+          this.planetTurret.look(lookDx, lookDy);
+        }
       }
       this.moveRight = 0;
       this.moveTop = 0;
+      this.touchLookX = 0;
+      this.touchLookY = 0;
 
       if (pressed(keys.e) || pressed(keys.b)) {
         this.exitPlanetBase();
@@ -5047,7 +5072,7 @@ export class MainScene extends Scene3D {
       if (pressed(keys.x)) {
         this.broadcastPosition();
       }
-      if (held(keys.f) || this.mouseFireHeld) {
+      if (held(keys.f, keys.space) || this.mouseFireHeld || this.touchFireHeld) {
         this.shoot();
       }
 
@@ -5071,17 +5096,21 @@ export class MainScene extends Scene3D {
     const axis = (plus, minus) => (plus ? 1 : 0) - (minus ? 1 : 0);
     let x = axis(held(keys.d, keys.right), held(keys.a, keys.left));
     let z = axis(held(keys.w, keys.up), held(keys.s, keys.down));
-    if (isTouchDevice) {
-      if (!this.uiBlocked) {
-        planetWalk.look(this.moveRight * 3, 0);
-        z = THREE.MathUtils.clamp(this.moveTop / 2, -1, 1) || (this.move ? 1 : 0);
-        x = 0;
+    if (!this.uiBlocked) {
+      if (isTouchDevice) {
+        x = THREE.MathUtils.clamp(x + this.touchStickX, -1, 1);
+        z = THREE.MathUtils.clamp(z + this.touchStickY, -1, 1) || (this.move ? 1 : 0);
       }
-    } else {
-      planetWalk.look(this.moveRight, -this.moveTop);
-      this.moveRight = 0;
-      this.moveTop = 0;
+      const lookDx = this.moveRight + this.touchLookX * 1.25;
+      const lookDy = -this.moveTop + this.touchLookY * 1.25;
+      if (lookDx !== 0 || lookDy !== 0) {
+        planetWalk.look(lookDx, lookDy);
+      }
     }
+    this.moveRight = 0;
+    this.moveTop = 0;
+    this.touchLookX = 0;
+    this.touchLookY = 0;
 
     if (pressed(keys.e)) {
       this.enterPlanetBase();
@@ -5105,16 +5134,17 @@ export class MainScene extends Scene3D {
       this.broadcastPosition();
     }
 
-    if (held(keys.f) || this.mouseFireHeld) {
+    if (held(keys.f) || this.mouseFireHeld || this.touchFireHeld) {
       this.shoot();
     }
 
-    const willJump = held(keys.space) && planetWalk.altitude <= 0.02;
+    const jumpInput = held(keys.space) || this.touchJumpHeld;
+    const willJump = jumpInput && planetWalk.altitude <= 0.02;
     planetWalk.update(dt, {
       x,
       z,
       run: held(keys.shift) || this.boostHeld,
-      jump: held(keys.space),
+      jump: jumpInput,
     });
     if (willJump) {
       this.planetAudio?.playJump();
@@ -5145,12 +5175,20 @@ export class MainScene extends Scene3D {
       this.broadcastPosition();
       return;
     }
-    if (this.planetWalk.active) {
-      if (action === 'enterPlanetBase') this.enterPlanetBase();
-      else if (action === 'exitPlanetBase') {
+    if (this.planetTurret.active) {
+      if (action === 'exitPlanetBase') {
         if (this.planetTurret.isSpaceBase) this.leaveSpaceBaseTurret();
         else this.exitPlanetBase();
+        return;
       }
+      if (action === 'upgradePlanetBase' && !this.planetTurret.isSpaceBase) {
+        this.upgradeOwnPlanetBase();
+        return;
+      }
+    }
+    if (this.planetWalk.active) {
+      if (action === 'enterPlanetBase') this.enterPlanetBase();
+      else if (action === 'exitPlanetBase') this.exitPlanetBase();
       else if (action === 'leave') this.leavePlanet();
       else if (action === 'claimPlanetBase') this.occupyPlanetBase();
       else if (action === 'upgradePlanetBase') this.upgradeOwnPlanetBase();
@@ -5448,7 +5486,7 @@ export class MainScene extends Scene3D {
         }
 
         // Liftoff along radial up
-        if (held(this.keys.r) || held(this.keys.w, this.keys.up) || this.move) {
+        if (held(this.keys.r) || held(this.keys.w, this.keys.up) || this.move || this.touchUpHeld) {
           const launchPos = {
             x: this.player.position.x + wUp.x * 0.75,
             y: this.player.position.y + wUp.y * 0.75,
@@ -5471,7 +5509,7 @@ export class MainScene extends Scene3D {
           return;
         }
 
-        if (held(this.keys.f, this.keys.space)) {
+        if (held(this.keys.f, this.keys.space) || this.mouseFireHeld || this.touchFireHeld) {
           this.shoot();
         }
         if (pressed(this.keys.o)) {
@@ -5517,7 +5555,9 @@ export class MainScene extends Scene3D {
             held(this.keys.r) ||
             held(this.keys.shift) ||
             this.move ||
-            this.boostHeld;
+            this.boostHeld ||
+            this.touchUpHeld ||
+            this.touchBrakeHeld;
 
           if (wantsUndock) {
             const launchVel = baseVel.clone();
@@ -5619,20 +5659,24 @@ export class MainScene extends Scene3D {
         }
       }
 
-      const turnInput = this.moveRight;
+      const stickTurnX = isTouchDevice && !this.uiBlocked ? this.touchStickX * 2.4 : 0;
+      const stickTurnY = isTouchDevice && !this.uiBlocked ? this.touchStickY * 2.4 : 0;
+      const lookYaw = this.moveRight * 1.9 + stickTurnX * 1.9 + this.touchLookX * 2.2;
+      const lookPitch = -this.moveTop * 1.9 - stickTurnY * 1.9 + this.touchLookY * 2.2;
+      const turnInput = this.moveRight + stickTurnX + this.touchLookX * 0.5;
       const rollInput =
         (held(this.keys.e) ? 1 : 0) - (held(this.keys.q) ? 1 : 0) + (this.uiBlocked ? 0 : this.touchRoll);
       this.controls.update(
         this.player.position,
-        this.moveRight * 1.9,
-        -this.moveTop * 1.9,
+        lookYaw,
+        lookPitch,
         rollInput,
         dt
       );
-      if (!isTouchDevice) {
-        this.moveRight = 0;
-        this.moveTop = 0;
-      }
+      this.moveRight = 0;
+      this.moveTop = 0;
+      this.touchLookX = 0;
+      this.touchLookY = 0;
 
       // Camera forward direction in full 3D
       const camDir = this._tmpForward.copy(this.controls.forward);
@@ -5644,12 +5688,12 @@ export class MainScene extends Scene3D {
       const shipUp = this._tmpVecA.copy(this.controls.up);
       const desired = this._tmpDesired.set(0, 0, 0);
       let strafeInput = 0;
-      const braking = held(this.keys.s, this.keys.down);
+      const braking = held(this.keys.s, this.keys.down) || this.touchBrakeHeld;
 
       if (held(this.keys.w, this.keys.up) || this.move) {
         desired.add(camDir);
       }
-      if (held(this.keys.r)) {
+      if (held(this.keys.r) || this.touchUpHeld) {
         desired.addScaledVector(shipUp, 0.78);
       }
       if (held(this.keys.a, this.keys.left)) {
@@ -6091,7 +6135,7 @@ export class MainScene extends Scene3D {
       this.controls.targetRadius = 1.75 + this.edge * 1.4;
 
       // Shooting (works immediately for Guest Pilots too!)
-      if (held(this.keys.f, this.keys.space)) {
+      if (held(this.keys.f, this.keys.space) || this.mouseFireHeld || this.touchFireHeld) {
         this.shoot();
       }
 

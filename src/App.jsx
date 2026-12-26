@@ -5,6 +5,7 @@ import Peer from 'peerjs';
 import { MainScene } from './scenes/MainScene';
 import { LobbyModal } from './components/LobbyModal';
 import { GameHUD } from './components/GameHUD';
+import { TouchControls } from './components/TouchControls';
 import { BaseInfoModal } from './components/BaseInfoModal';
 import { ZapModal } from './components/ZapModal';
 import {
@@ -144,6 +145,16 @@ function App() {
     });
     mainSceneRef.current = scene;
 
+    const isTouchMobile =
+      typeof window !== 'undefined' &&
+      ('ontouchstart' in window || navigator.maxTouchPoints > 0) &&
+      window.innerWidth < 1024;
+    const resolutionScale = isDemoMode
+      ? 1
+      : isTouchMobile
+      ? 0.85
+      : Math.max(1, window.devicePixelRatio / 2);
+
     const config = {
       type: Phaser.WEBGL,
       transparent: true,
@@ -151,15 +162,11 @@ function App() {
       scale: {
         mode: Phaser.Scale.FIT,
         autoCenter: Phaser.Scale.CENTER_BOTH,
-        width: isDemoMode
-          ? window.innerWidth
-          : window.innerWidth * Math.max(1, window.devicePixelRatio / 2),
-        height: isDemoMode
-          ? window.innerHeight
-          : window.innerHeight * Math.max(1, window.devicePixelRatio / 2),
+        width: Math.round(window.innerWidth * resolutionScale),
+        height: Math.round(window.innerHeight * resolutionScale),
       },
       scene,
-      ...Canvas({ antialias: true }),
+      ...Canvas({ antialias: !isTouchMobile }),
     };
 
     enable3d(() => {
@@ -234,8 +241,8 @@ function App() {
     handleRefreshLobbies();
   }, [handleRefreshLobbies]);
 
-  const handleCreateLobby = useCallback(async (lobbyName, callsign, useExtension) => {
-    await mainSceneRef.current?.createLobby?.({ name: lobbyName, callsign, useExtension });
+  const handleCreateLobby = useCallback(async (lobbyName, callsign, useExtension, isPublic = true) => {
+    await mainSceneRef.current?.createLobby?.({ name: lobbyName, callsign, useExtension, isPublic });
     setEnteredGame(true);
     setShowLobby(false);
     mainSceneRef.current?.lockPointer?.();
@@ -322,6 +329,18 @@ function App() {
     mainSceneRef.current?.toggleMute?.();
   }, []);
 
+  const handleTouchStick = useCallback((x, y) => {
+    mainSceneRef.current?.setTouchStick?.(x, y);
+  }, []);
+
+  const handleTouchLook = useCallback((dx, dy) => {
+    mainSceneRef.current?.addTouchLookDelta?.(dx, dy);
+  }, []);
+
+  const handleTouchControl = useCallback((control, value) => {
+    mainSceneRef.current?.setTouchControl?.(control, value);
+  }, []);
+
   const sceneReady = Boolean(hudState?.ready);
 
   // Populate public lobbies automatically once the scene is ready
@@ -357,22 +376,40 @@ function App() {
       )}
 
       {!isDemoMode && sceneReady && enteredGame && (
-        <GameHUD
-          hudState={hudState}
-          showInstructions={showLobby}
-          onConnectNostr={handleConnectNostr}
-          onBroadcastPosition={handleBroadcastPosition}
-          onOpenHelp={handleOpenHelp}
-          onToggleMute={handleToggleMute}
-          onLockPointer={handleLockPointer}
-          onAction={handleAction}
-          onCopyInvite={handleCopyInvite}
-          onOpenZap={handleOpenZap}
-          adsGramReady={adsGramReady}
-          watchingAd={watchingAd}
-          onWatchRewardedAd={handleWatchRewardedAd}
-          currentLobby={hudState?.lobby || null}
-        />
+        <>
+          {hudState?.touch && !showLobby && !inspectedBase && !showZapModal && !hudState?.isRespawning && (
+            <TouchControls
+              mode={
+                hudState?.onFoot?.kind === 'planetTurret'
+                  ? 'turret'
+                  : hudState?.onFoot?.kind === 'planet'
+                  ? 'planet'
+                  : hudState?.onFoot
+                  ? 'base'
+                  : 'space'
+              }
+              onStickChange={handleTouchStick}
+              onLookDelta={handleTouchLook}
+              onControlChange={handleTouchControl}
+            />
+          )}
+          <GameHUD
+            hudState={hudState}
+            showInstructions={showLobby}
+            onConnectNostr={handleConnectNostr}
+            onBroadcastPosition={handleBroadcastPosition}
+            onOpenHelp={handleOpenHelp}
+            onToggleMute={handleToggleMute}
+            onLockPointer={handleLockPointer}
+            onAction={handleAction}
+            onCopyInvite={handleCopyInvite}
+            onOpenZap={handleOpenZap}
+            adsGramReady={adsGramReady}
+            watchingAd={watchingAd}
+            onWatchRewardedAd={handleWatchRewardedAd}
+            currentLobby={hudState?.lobby || null}
+          />
+        </>
       )}
 
       {!isDemoMode && showLobby && sceneReady && (

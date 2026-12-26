@@ -13,9 +13,13 @@ export const Alloy = ({ amount, tone = 'text-white' }) => (
 /** One thing the pilot can do right now: shows its key, and works as a button. */
 export const Action = ({ keyName, label, onClick, touch, disabled, children }) => (
   <button
+    type="button"
     onClick={onClick}
     disabled={disabled}
-    className="pointer-events-auto flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg border border-white/20 bg-slate-950/80 px-3 py-1.5 text-sm font-semibold text-white transition hover:border-cyan-400/60 disabled:cursor-not-allowed disabled:opacity-60"
+    style={{ touchAction: 'manipulation' }}
+    className={`pointer-events-auto flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/25 bg-slate-950/85 font-semibold text-white transition active:scale-95 hover:border-cyan-400/60 disabled:cursor-not-allowed disabled:opacity-60 ${
+      touch ? 'min-h-[38px] px-3 py-1.5 text-xs' : 'px-3 py-1.5 text-sm'
+    }`}
   >
     {!touch && (
       <kbd className="rounded bg-white/15 px-1.5 py-0.5 font-mono text-[11px] font-normal">{keyName}</kbd>

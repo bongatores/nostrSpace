@@ -72,6 +72,7 @@ export const LobbyModal = ({
   const [callsign, setCallsign] = useState(() => getInitialCallsign(playerName, initialCallsign));
   const [userEditedCallsign, setUserEditedCallsign] = useState(false);
   const [lobbyName, setLobbyName] = useState('My Nostr Galaxy');
+  const [isPublicLobby, setIsPublicLobby] = useState(true);
   const [joinCode, setJoinCode] = useState(initialJoinCode || '');
   const [copiedInvite, setCopiedInvite] = useState(false);
 
@@ -114,7 +115,7 @@ export const LobbyModal = ({
   const handleCreate = (e) => {
     e?.preventDefault?.();
     if (connecting || !ready) return;
-    onCreateLobby?.(trimmedLobbyName, trimmedCallsign, effectiveUseExtension);
+    onCreateLobby?.(trimmedLobbyName, trimmedCallsign, effectiveUseExtension, isPublicLobby);
   };
 
   const handleJoinCode = (e) => {
@@ -299,6 +300,17 @@ export const LobbyModal = ({
                       <span className="rounded-md border border-emerald-400/40 bg-emerald-500/20 px-2 py-0.5 text-[11px] font-semibold text-emerald-200">
                         {currentLobby.isHost ? 'Host' : 'Connected'}
                       </span>
+                      {currentLobby.isHost && (
+                        <span
+                          className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                            currentLobby.isPublic === false
+                              ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                              : 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200'
+                          }`}
+                        >
+                          {currentLobby.isPublic === false ? 'Private' : 'Public'}
+                        </span>
+                      )}
                       <span className="font-mono text-xs text-cyan-200">
                         {currentLobby.playerCount} / {currentLobby.maxPlayers} pilots
                       </span>
@@ -356,6 +368,35 @@ export const LobbyModal = ({
                     aria-label="Lobby Name"
                     className="mt-2.5 w-full rounded-lg border border-white/15 bg-slate-950/90 px-3 py-2 text-sm text-white placeholder-slate-500 outline-none transition focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400/40"
                   />
+                  <div className="mt-2.5 flex items-center gap-1.5 rounded-lg border border-white/10 bg-slate-950/75 p-1">
+                    <button
+                      type="button"
+                      onClick={() => setIsPublicLobby(true)}
+                      className={`flex-1 cursor-pointer rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
+                        isPublicLobby
+                          ? 'bg-cyan-500/25 text-cyan-100 ring-1 ring-cyan-400/50'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Public
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsPublicLobby(false)}
+                      className={`flex-1 cursor-pointer rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
+                        !isPublicLobby
+                          ? 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-400/50'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Private
+                    </button>
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    {isPublicLobby
+                      ? 'Listed publicly so other pilots can discover and join.'
+                      : 'Hidden from public list — joinable only with your invite link.'}
+                  </p>
                 </div>
                 <button
                   type="submit"
@@ -484,7 +525,7 @@ export const LobbyModal = ({
             <KeyRow keys={['Mouse']} label="Aim Camera (or Drag)" />
             <KeyRow keys={['Shift']} label="Afterburner Boost" />
             <KeyRow keys={['Space', 'F']} label="Fire Lasers (or Click)" />
-            <KeyRow keys={['X']} label="Call In Enemy Scouts" />
+            <KeyRow keys={['X']} label="Broadcast Position Beacon to Pilots" />
             <KeyRow keys={['Q', 'E']} label="Roll Left / Right" />
             <KeyRow keys={['O']} label="Claim Space / Build or Move Planet Base" />
             <KeyRow keys={['U']} label="Upgrade Planet Base Turret (On Foot)" />

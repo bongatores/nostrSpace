@@ -53,7 +53,8 @@ const initialHud = {
   dockedAtBase: null,
 };
 
-const PANEL = 'rounded-xl border border-white/10 bg-slate-950/70 backdrop-blur-md';
+const PANEL_DESKTOP = 'rounded-xl border border-white/10 bg-slate-950/70 backdrop-blur-md';
+const PANEL_TOUCH = 'rounded-lg border border-white/15 bg-slate-950/80';
 
 const Key = ({ children }) => (
   <kbd className="rounded bg-white/15 px-1.5 py-0.5 font-mono text-[11px] text-white">{children}</kbd>
@@ -145,6 +146,7 @@ export const GameHUD = ({
   const near = hud.nearestBase;
   const hpPct = (hud.hp / hud.maxHp) * 100;
   const hpColor = hpPct > 55 ? 'bg-emerald-400' : hpPct > 25 ? 'bg-amber-400' : 'bg-rose-500';
+  const PANEL = hud.touch ? PANEL_TOUCH : PANEL_DESKTOP;
   const status = hud.connected
     ? hud.isEphemeral
       ? 'Temporary Nostr key'
@@ -242,12 +244,12 @@ export const GameHUD = ({
             ? 'Black hole gravity well'
             : 'Gravity well';
           return (
-            <div className={`rounded-lg border px-3.5 py-1.5 backdrop-blur-md ${borderTone}`}>
-              <div className="text-sm font-semibold">
+            <div className={`rounded-lg border ${hud.touch ? 'px-2.5 py-1' : 'px-3.5 py-1.5 backdrop-blur-md'} ${borderTone}`}>
+              <div className={hud.touch ? 'text-xs font-semibold' : 'text-sm font-semibold'}>
                 {gw.name} ·{' '}
                 <span className={`font-mono ${gColor}`}>{gw.pullG.toFixed(2)}g</span>
               </div>
-              <div className="text-xs text-slate-300">
+              <div className={hud.touch ? 'text-[10px] text-slate-300' : 'text-xs text-slate-300'}>
                 {statusLine} · Alt {gw.altitude} u
                 {!gw.inAtmosphere && gw.orbitalSpeed > 0 ? ` · Orbit ${gw.orbitalSpeed} u/s` : ''}
               </div>
@@ -492,7 +494,7 @@ export const GameHUD = ({
         </div>
         {showRadar && (
           <Radar
-            className={hud.touch ? 'h-16 w-16' : 'h-40 w-40'}
+            className={hud.touch ? 'h-14 w-14' : 'h-40 w-40'}
             contacts={hud.contacts}
             rim={hud.rim}
             label={`Radar: ${hud.enemyCount} hostiles, ${hud.lockedBy} locked on you`}
@@ -608,11 +610,11 @@ export const GameHUD = ({
         </div>
       )}
 
-      {/* Bottom centre: the next useful thing to press */}
+      {/* Bottom centre: contextual action buttons (positioned cleanly above touch controls on mobile) */}
       {active && (
         <div
-          className={`fixed left-1/2 flex -translate-x-1/2 flex-col items-center gap-2 ${
-            hud.touch ? 'bottom-4 portrait:bottom-64' : 'bottom-4'
+          className={`fixed left-1/2 z-30 flex -translate-x-1/2 flex-col items-center gap-1.5 ${
+            hud.touch ? 'bottom-36 max-w-[92vw] sm:bottom-4' : 'bottom-4'
           }`}
         >
           {hud.onFoot && hud.onFoot.kind !== 'planet' && hud.onFoot.kind !== 'planetTurret' && (
@@ -715,9 +717,11 @@ export const GameHUD = ({
                     touch={hud.touch}
                     onClick={() => onAction('board')}
                   />
-                  <div className="rounded-lg border border-cyan-300/40 bg-slate-950/75 px-3 py-1.5 text-xs text-cyan-100 backdrop-blur-md">
-                    Docked at {hud.dockedAtBase.name} · Press <Key>W</Key> or <Key>Shift</Key> to launch, or <Key>B</Key> to re-enter
-                  </div>
+                  {!hud.touch && (
+                    <div className="rounded-lg border border-cyan-300/40 bg-slate-950/75 px-3 py-1.5 text-xs text-cyan-100 backdrop-blur-md">
+                      Docked at {hud.dockedAtBase.name} · Press <Key>W</Key> or <Key>Shift</Key> to launch, or <Key>B</Key> to re-enter
+                    </div>
+                  )}
                 </>
               )}
               {!hud.dockedAtBase && near && (
@@ -736,12 +740,14 @@ export const GameHUD = ({
                     touch={hud.touch}
                     onClick={() => onAction('boardPlanet')}
                   />
-                  <div className="rounded-lg border border-teal-300/35 bg-slate-950/75 px-3 py-1.5 text-xs text-teal-100 backdrop-blur-md">
-                    Landed on {hud.nearPlanet.name} · Press <Key>R</Key> or <Key>W</Key> to take off
-                  </div>
+                  {!hud.touch && (
+                    <div className="rounded-lg border border-teal-300/35 bg-slate-950/75 px-3 py-1.5 text-xs text-teal-100 backdrop-blur-md">
+                      Landed on {hud.nearPlanet.name} · Press <Key>R</Key> or <Key>W</Key> to take off
+                    </div>
+                  )}
                 </>
               )}
-              {!near && !hud.nearPlanet?.landed && hud.nearPlanet?.inAtmosphere && (
+              {!near && !hud.nearPlanet?.landed && hud.nearPlanet?.inAtmosphere && !hud.touch && (
                 <div className="rounded-lg border border-teal-300/35 bg-slate-950/75 px-3 py-1.5 text-xs text-teal-100 backdrop-blur-md">
                   Approaching {hud.nearPlanet.name} · Alt {hud.nearPlanet.altitude} u
                   {hud.nearPlanet.gearDeployed ? ' · Landing gear deployed — touch down gently' : ''}
