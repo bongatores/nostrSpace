@@ -49,6 +49,8 @@ const initialHud = {
   edge: 0,
   dilation: 1,
   touch: false,
+  muted: false,
+  dockedAtBase: null,
 };
 
 const PANEL = 'rounded-xl border border-white/10 bg-slate-950/70 backdrop-blur-md';
@@ -107,6 +109,7 @@ export const GameHUD = ({
   onConnectNostr,
   onBroadcastPosition,
   onOpenHelp,
+  onToggleMute,
   onLockPointer,
   onAction,
   onCopyInvite,
@@ -387,6 +390,17 @@ export const GameHUD = ({
             {hud.beaconActive ? 'Beacon active [X]' : 'Share position [X]'}
           </button>
           <button
+            onClick={onToggleMute}
+            aria-pressed={Boolean(hud.muted)}
+            className={`cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+              hud.muted
+                ? 'border-amber-400/50 bg-amber-950/70 text-amber-200 hover:bg-amber-900/75'
+                : 'border-white/20 bg-slate-950/70 text-slate-200 hover:border-cyan-400/60'
+            }`}
+          >
+            {hud.muted ? 'Muted' : 'Sound'}
+          </button>
+          <button
             onClick={onOpenHelp}
             className="cursor-pointer rounded-lg border border-white/20 bg-slate-950/70 px-2.5 py-1 text-xs font-semibold text-slate-200 transition hover:border-cyan-400/60"
           >
@@ -599,7 +613,20 @@ export const GameHUD = ({
           )}
           {flying && (
             <div className="flex flex-wrap items-center justify-center gap-2">
-              {near && (
+              {hud.dockedAtBase && (
+                <>
+                  <Action
+                    keyName="B"
+                    label="Enter base"
+                    touch={hud.touch}
+                    onClick={() => onAction('board')}
+                  />
+                  <div className="rounded-lg border border-cyan-300/40 bg-slate-950/75 px-3 py-1.5 text-xs text-cyan-100 backdrop-blur-md">
+                    Docked at {hud.dockedAtBase.name} · Press <Key>W</Key> or <Key>Shift</Key> to launch, or <Key>B</Key> to re-enter
+                  </div>
+                </>
+              )}
+              {!hud.dockedAtBase && near && (
                 <Action
                   keyName="B"
                   label={near.own ? 'Enter your base' : `Visit ${near.name.slice(0, 18)}'s base`}

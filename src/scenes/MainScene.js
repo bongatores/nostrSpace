@@ -60,6 +60,7 @@ import { FlightRig } from '../game/FlightRig';
 import { GalaxyView } from '../game/GalaxyView';
 import { GALAXY_LAYOUT, PLAYER_SPAWN } from '../game/galaxy';
 import { HomeBase } from '../game/HomeBase';
+import { PlanetAudio } from '../game/PlanetAudio';
 import { PlanetBaseView } from '../game/PlanetBaseView';
 import { PlanetTurret } from '../game/PlanetTurret';
 import { PlanetSystem } from '../game/PlanetView';
@@ -253,6 +254,7 @@ export class MainScene extends Scene3D {
     this.walk = new BaseWalk(this.home);
     this.planetWalk = new PlanetWalk();
     this.planetTurret = new PlanetTurret();
+    this.planetAudio = new PlanetAudio();
     this.mouseFireHeld = false;
     this.planetBases = new Map();
     this.planetBaseStamps = Object.create(null);
@@ -268,6 +270,7 @@ export class MainScene extends Scene3D {
     this.gravityWell = null;
     this.didInitialBaseSpawn = false;
     this.landedPlanet = null;
+    this.dockedAtBase = null;
     this.landingGear = 0;
     this.takeoffGraceUntil = 0;
     this.claimStamps = Object.create(null); // newest claim seen per pilot
@@ -443,6 +446,10 @@ export class MainScene extends Scene3D {
         name: this.nearestBase.name,
         own: this.nearestBase.pubkey === this.nostrPubKey,
       },
+      dockedAtBase: this.dockedAtBase
+        ? { name: this.dockedAtBase.name, pubkey: this.dockedAtBase.pubkey }
+        : null,
+      muted: this.planetAudio.muted,
       hasBase: Boolean(this.ownBase()?.userData.claimed),
       occupying: this.occupying,
       alloy: this.home.alloy,
@@ -879,6 +886,7 @@ export class MainScene extends Scene3D {
   }
 
   cleanup() {
+    this.planetAudio?.dispose();
     for (const sub of this.subscriptions) {
       try {
         sub?.close?.();
@@ -927,6 +935,7 @@ export class MainScene extends Scene3D {
 
       // Drag fallback when pointer isn't locked & left-click shoot when locked
       this._onMouseDown = (e) => {
+        this.planetAudio?.unlock();
         if (e.button !== 0) return;
         if (document.pointerLockElement === this.game.canvas) {
           this.mouseFireHeld = true;
@@ -987,6 +996,10 @@ export class MainScene extends Scene3D {
       left: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.LEFT),
       right: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.RIGHT),
     };
+
+    // Unlock Web Audio on first pointer or keyboard gesture
+    this.input.on('pointerdown', () => this.planetAudio?.unlock());
+    this.input.keyboard.on('keydown', () => this.planetAudio?.unlock());
 
     if (isTouchDevice) {
       const joystick = new JoyStick();
@@ -1259,6 +1272,7 @@ export class MainScene extends Scene3D {
   triggerPlayerDeath(sourceLabel = 'Enemy fire') {
     if (this.isRespawning || !this.player) return;
     this.landedPlanet = null;
+    this.dockedAtBase = null;
     this.planetTurret?.leave(this.third.scene);
     this.isRespawning = true;
     this.respawnTimer = this.respawnDuration;
@@ -1968,7 +1982,14 @@ export class MainScene extends Scene3D {
     }
   }
 
+  toggleMute() {
+    const muted = this.planetAudio.toggleMute();
+    this.pushHudState(true);
+    return muted;
+  }
+
   async createLobby({ name, callsign, useExtension } = {}) {
+    this.planetAudio?.unlock();
     await this.connect({ callsign, useExtension });
     this._closeActivePeerLinks();
     this.serverId = this.peerId;
@@ -2001,6 +2022,7 @@ export class MainScene extends Scene3D {
   }
 
   async joinLobby({ hostPeerId, callsign, useExtension } = {}) {
+    this.planetAudio?.unlock();
     const cleanHostId = String(hostPeerId || '').trim();
     if (!cleanHostId || cleanHostId === this.peerId) {
       return this.createLobby({ name: null, callsign, useExtension });
@@ -2752,11 +2774,15 @@ export class MainScene extends Scene3D {
       origin = shot.origin;
       dir = shot.direction;
       speed = 175;
+      if (!this.planetTurret.isSpaceBase) {
+        this.planetAudio?.playMachineGun();
+      }
     } else if (this.planetWalk.active) {
       const shot = this.planetWalk.getShootData(this.third.camera);
       origin = shot.origin;
       dir = shot.direction;
       this.planetWalk.triggerRecoil();
+      this.planetAudio?.playBlaster();
     } else {
       dir = new THREE.Vector3();
       this.third.camera.getWorldDirection(dir);
@@ -3215,6 +3241,9 @@ export class MainScene extends Scene3D {
 
     this.third.scene.remove(base);
     delete this.profiles[pubkey];
+    if (this.dockedAtBase && (this.dockedAtBase.pubkey === pubkey || this.dockedAtBase.base === base)) {
+      this.dockedAtBase = null;
+    }
     if (this.nearestBase?.pubkey === pubkey) {
       this.nearestBase = null;
     }
@@ -4141,6 +4170,7 @@ export class MainScene extends Scene3D {
             );
             if (p.owner === 'player') {
               this.hitMarkerAt = Date.now();
+              this.planetAudio?.playHit(res.killed, critter.hostile);
               if (res.killed) {
                 this.score += res.score;
                 this.kills += 1;
@@ -4543,6 +4573,7 @@ export class MainScene extends Scene3D {
     const near = this.nearestBase;
     const base = near && this.profiles[near.pubkey];
     if (!base || this.walk.active) return;
+    this.dockedAtBase = null;
     const { view, name } = base.userData;
     this.walk.enter(view, near.pubkey, name, near.pubkey === this.nostrPubKey, hueOf(this.netId));
     // The ship waits exactly where it is, out of the way of the view
@@ -4614,58 +4645,42 @@ export class MainScene extends Scene3D {
       this.leaveSpaceBaseTurret();
     }
     const { base } = this.walk.view;
+    const pubkey = this.walk.pubkey;
+    const baseName = base.userData?.name || this.walk.name || 'Space Base';
     const baseVel = this.getBaseVelocity(base);
     this.walk.leave();
     this.player.visible = true;
 
-    // Place ship clear of the station along its direction of travel (or side if stationary)
-    const dir = baseVel.lengthSq() > 0.04 ? baseVel.clone().normalize() : new THREE.Vector3(0, 0, 1);
-    const upRef = Math.abs(dir.y) > 0.96 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
-    const right = new THREE.Vector3().crossVectors(upRef, dir).normalize();
-    const spawnPos = base.position.clone().addScaledVector(right, 10.5).addScaledVector(dir, 5.5);
+    // Dock/park the ship at the space base's external docking clamp until the player moves
+    const localOffset = new THREE.Vector3(10.5, 0.8, 4.5);
+    const worldPos = base.position.clone().add(localOffset.clone().applyQuaternion(base.quaternion));
 
-    // If the base is currently in orbit, launch the ship with exact tangential orbital velocity so it maintains the orbit
-    const launchVel = baseVel.clone();
-    const bodies = {
-      planets: PLANET_DEFS,
-      stars: GALAXY_LAYOUT.systems,
-      blackHoles: GALAXY_LAYOUT.blackHoles,
-    };
-    const baseWell = evaluateDominantGravityWell(base.position, bodies);
-    const spawnWell = evaluateDominantGravityWell(spawnPos, bodies);
-    const baseIsOrbiting =
-      (base.userData?.physicsMode !== 'newtonian' &&
-        Boolean(base.userData?.orbit) &&
-        !base.userData.orbit.decaying) ||
-      (baseWell && evaluateOrbitState(baseVel, baseWell).inOrbit);
-
-    if (baseIsOrbiting && spawnWell && spawnWell.inGravity && !spawnWell.inAtmosphere && spawnWell.orbitalSpeed > 0.5) {
-      const upVec = new THREE.Vector3(spawnWell.up.x, spawnWell.up.y, spawnWell.up.z);
-      const tan = dir.clone().addScaledVector(upVec, -dir.dot(upVec));
-      if (tan.lengthSq() < 1e-4) {
-        tan.crossVectors(upVec, Math.abs(upVec.y) > 0.95 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0));
-      }
-      tan.normalize();
-      launchVel.copy(tan).multiplyScalar(spawnWell.orbitalSpeed);
-    }
-
-    this.syncPlayerBody(spawnPos, launchVel);
-    this.playerVelocity.copy(launchVel);
-    this.playerSpeedDisplay = launchVel.length();
-
-    // Match the ship's forward heading (+Z) to its launch velocity direction
-    if (launchVel.lengthSq() > 0.04) {
-      const fwd = launchVel.clone().normalize();
+    let worldQuat;
+    if (baseVel.lengthSq() > 0.04) {
+      const fwd = baseVel.clone().normalize();
       const refU = Math.abs(fwd.y) > 0.96 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
       const rVec = new THREE.Vector3().crossVectors(refU, fwd).normalize();
       const tUp = new THREE.Vector3().crossVectors(fwd, rVec).normalize();
       this._tmpMatrix.makeBasis(rVec, tUp, fwd);
-      this._tmpQuat.setFromRotationMatrix(this._tmpMatrix);
-      this.controls.setOrientation(this._tmpQuat);
-      if (this.shipPivot) {
-        this.shipPivot.quaternion.copy(this._tmpQuat);
-      }
+      worldQuat = new THREE.Quaternion().setFromRotationMatrix(this._tmpMatrix);
+    } else {
+      worldQuat = base.quaternion.clone();
     }
+    const localQuat = base.quaternion.clone().invert().multiply(worldQuat);
+
+    this.dockedAtBase = {
+      base,
+      pubkey,
+      name: baseName,
+      localOffset,
+      localQuat,
+    };
+
+    this.syncParkedShipTransform(worldPos, worldQuat);
+    this.controls.setOrientation(worldQuat);
+    this.playerVelocity.set(0, 0, 0);
+    this.playerSpeedDisplay = 0;
+    this.isBoosting = false;
 
     this.takeMouse();
     this.invulnUntil = Date.now() + GAME_CONSTANTS.PLAYER_RESPAWN_INVULN_MS;
@@ -5039,12 +5054,16 @@ export class MainScene extends Scene3D {
       this.shoot();
     }
 
+    const willJump = held(keys.space) && planetWalk.altitude <= 0.02;
     planetWalk.update(dt, {
       x,
       z,
       run: held(keys.shift) || this.boostHeld,
       jump: held(keys.space),
     });
+    if (willJump) {
+      this.planetAudio?.playJump();
+    }
 
     this.player.body.setVelocity(0, 0, 0);
     this.player.body.setAngularVelocity(0, 0, 0);
@@ -5396,6 +5415,7 @@ export class MainScene extends Scene3D {
           this.controls.setOrientation(this._tmpQuat);
           this.landedPlanet = null;
           this.takeoffGraceUntil = now + 900;
+          this.planetAudio?.playLiftoff();
           this.emitToast(`Liftoff from ${def.name}!`, 'info');
           this.pushHudState(true);
           this.updateNearestBase();
@@ -5413,6 +5433,139 @@ export class MainScene extends Scene3D {
         this.updateNearestBase();
         this.updateWorld(dt, now);
         return;
+      }
+
+      // Docked/parked cockpit mode: ship attached to a space base's external docking clamp
+      if (this.dockedAtBase && !this.walk.active && !this.planetWalk.active) {
+        const { base, pubkey, name, localOffset, localQuat } = this.dockedAtBase;
+        if (this.profiles[pubkey] !== base) {
+          this.dockedAtBase = null;
+          this.pushHudState(true);
+        } else {
+          const worldPos = this._tmpVecA
+            .copy(localOffset)
+            .applyQuaternion(base.quaternion)
+            .add(base.position);
+          const baseVel = this.getBaseVelocity(base);
+          if (baseVel.lengthSq() > 0.04) {
+            const fwd = this._tmpForward.copy(baseVel).normalize();
+            const refU =
+              Math.abs(fwd.y) > 0.96
+                ? this._tmpUp.set(1, 0, 0)
+                : this._tmpUp.set(0, 1, 0);
+            const rVec = this._tmpRight.crossVectors(refU, fwd).normalize();
+            const tUp = this._tmpVecB.crossVectors(fwd, rVec).normalize();
+            this._tmpMatrix.makeBasis(rVec, tUp, fwd);
+            this._tmpQuat.setFromRotationMatrix(this._tmpMatrix);
+          } else {
+            this._tmpQuat.copy(base.quaternion).multiply(localQuat);
+          }
+
+          const wantsUndock =
+            held(this.keys.w, this.keys.up) ||
+            held(this.keys.s, this.keys.down) ||
+            held(this.keys.a, this.keys.left) ||
+            held(this.keys.d, this.keys.right) ||
+            held(this.keys.r) ||
+            held(this.keys.shift) ||
+            this.move ||
+            this.boostHeld;
+
+          if (wantsUndock) {
+            const launchVel = baseVel.clone();
+            const bodies = {
+              planets: PLANET_DEFS,
+              stars: GALAXY_LAYOUT.systems,
+              blackHoles: GALAXY_LAYOUT.blackHoles,
+            };
+            const baseWell = evaluateDominantGravityWell(base.position, bodies);
+            const spawnWell = evaluateDominantGravityWell(worldPos, bodies);
+            const baseIsOrbiting =
+              (base.userData?.physicsMode !== 'newtonian' &&
+                Boolean(base.userData?.orbit) &&
+                !base.userData.orbit.decaying) ||
+              (baseWell && evaluateOrbitState(baseVel, baseWell).inOrbit);
+
+            if (
+              baseIsOrbiting &&
+              spawnWell &&
+              spawnWell.inGravity &&
+              !spawnWell.inAtmosphere &&
+              spawnWell.orbitalSpeed > 0.5
+            ) {
+              const dir =
+                baseVel.lengthSq() > 0.04
+                  ? baseVel.clone().normalize()
+                  : new THREE.Vector3(0, 0, 1);
+              const upVec = new THREE.Vector3(spawnWell.up.x, spawnWell.up.y, spawnWell.up.z);
+              const tan = dir.clone().addScaledVector(upVec, -dir.dot(upVec));
+              if (tan.lengthSq() < 1e-4) {
+                tan.crossVectors(
+                  upVec,
+                  Math.abs(upVec.y) > 0.95 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0)
+                );
+              }
+              tan.normalize();
+              launchVel.copy(tan).multiplyScalar(spawnWell.orbitalSpeed);
+            }
+
+            this.syncPlayerBody(worldPos, launchVel);
+            this.playerVelocity.copy(launchVel);
+            this.playerSpeedDisplay = launchVel.length();
+            this.controls.setOrientation(this._tmpQuat);
+            if (this.shipPivot) {
+              this.shipPivot.quaternion.copy(this._tmpQuat);
+            }
+            this.dockedAtBase = null;
+            this.pushHudState(true);
+            // Fall through to normal flight so player thruster input takes effect immediately
+          } else {
+            this.syncParkedShipTransform(worldPos, this._tmpQuat);
+            this.playerVelocity.set(0, 0, 0);
+            this.playerSpeedDisplay = 0;
+            this.isBoosting = false;
+            this.boostEnergy = Math.min(100, this.boostEnergy + dt * 22);
+
+            this.controls.update(
+              this.player.position,
+              this.moveRight * 1.9,
+              -this.moveTop * 1.9,
+              0,
+              dt
+            );
+            if (!isTouchDevice) {
+              this.moveRight = 0;
+              this.moveTop = 0;
+            }
+
+            if (this.reentryMesh) this.reentryMesh.visible = false;
+            if (this.thrusterPlumes.length > 0) {
+              const flicker = 0.9 + Math.random() * 0.2;
+              for (let i = 0; i < this.thrusterPlumes.length; i += 1) {
+                const p = this.thrusterPlumes[i];
+                p.mesh.scale.set(0.6, 0.6, 0.22 * flicker);
+                p.mat.color.setHex(0x0ea5e9);
+                p.mat.opacity = 0.28;
+              }
+            }
+
+            if (held(this.keys.f, this.keys.space) || this.mouseFireHeld) {
+              this.shoot();
+            }
+            if (pressed(this.keys.b)) {
+              this.nearestBase = { pubkey, name };
+              this.boardBase();
+              return;
+            }
+            if (pressed(this.keys.x)) {
+              this.broadcastPosition();
+            }
+
+            this.updateNearestBase();
+            this.updateWorld(dt, now);
+            return;
+          }
+        }
       }
 
       const turnInput = this.moveRight;
@@ -5589,6 +5742,7 @@ export class MainScene extends Scene3D {
               const localFwd = new THREE.Vector3(locFwdObj.x, locFwdObj.y, locFwdObj.z);
               tangentOnSphere(localDir, localFwd);
               this.landedPlanet = { def, localDir, localFwd };
+              this.planetAudio?.playTouchdown();
               this._tmpVel.set(0, 0, 0);
               this.spawnExplosion(
                 this._tmpVecA.set(pHit.contact.x, pHit.contact.y, pHit.contact.z),
@@ -5951,7 +6105,10 @@ export class MainScene extends Scene3D {
       this.wildlife?.update(dt, now, {
         playerPos: this.planetWalk.worldPos,
         playerAlive: !this.isRespawning && !this.planetTurret.active,
-        onPlayerBite: (dmg, name) => this.damagePlayer(dmg, name),
+        onPlayerBite: (dmg, name) => {
+          this.planetAudio?.playBite();
+          this.damagePlayer(dmg, name);
+        },
       });
     }
     if (this.publishLayoutAt && now > this.publishLayoutAt) {
@@ -6028,8 +6185,62 @@ export class MainScene extends Scene3D {
     // From inside a base the stretch is only a view through the windows
     this.edge = edgeAmount(this.player.position) * (this.walk.active ? 0.2 : 1);
     this.warp?.update(dt, this.edge, this.player.position, this.third.camera);
+    this.updatePlanetAudio(dt);
     this.spinGltfModels();
     this.pushHudState(false);
+  }
+
+  updatePlanetAudio(dt) {
+    if (!this.planetAudio || this.isDemoMode) return;
+    if (!this.inLobby || this.walk.active) {
+      this.planetAudio.setPlanetState({ active: false });
+      this.planetAudio.update(dt, {
+        walkingSpeed: 0,
+        running: false,
+        grounded: false,
+        inPlanet: false,
+      });
+      return;
+    }
+
+    let planetDef = null;
+    let intensity = 0;
+    if (this.planetWalk.active && this.planetWalk.planet) {
+      planetDef = this.planetWalk.planet;
+      intensity = 1.0;
+    } else if (this.planetTurret.active && !this.planetTurret.isSpaceBase) {
+      planetDef = this.planetTurret.base?.planetDef || this.planetWalk.planet || null;
+      intensity = 1.0;
+    } else if (this.landedPlanet?.def) {
+      planetDef = this.landedPlanet.def;
+      intensity = 1.0;
+    } else if (this.nearPlanet?.inAtmosphere) {
+      planetDef = PLANET_DEFS.find((p) => p.id === this.nearPlanet.id) || null;
+      if (planetDef) {
+        const atmoThickness = Math.max(1, (planetDef.atmoRadius || planetDef.radius + 30) - planetDef.radius);
+        const altFrac = THREE.MathUtils.clamp((this.nearPlanet.altitude || 0) / atmoThickness, 0, 1);
+        intensity = THREE.MathUtils.lerp(0.85, 0.45, altFrac);
+      }
+    }
+
+    if (planetDef) {
+      this.planetAudio.setPlanetState({
+        active: true,
+        biome: planetDef.palette?.name || 'Meadow',
+        inAtmosphere: true,
+        intensity,
+      });
+    } else {
+      this.planetAudio.setPlanetState({ active: false });
+    }
+
+    const inPlanet = Boolean(this.planetWalk.active && !this.planetTurret.active);
+    this.planetAudio.update(dt, {
+      walkingSpeed: inPlanet ? this.planetWalk.speed || 0 : 0,
+      running: inPlanet && !this.uiBlocked && Boolean(this.keys?.shift?.isDown || this.boostHeld),
+      grounded: inPlanet && (this.planetWalk.altitude || 0) <= 0.05,
+      inPlanet,
+    });
   }
 
   spinGltfModels() {

@@ -217,6 +217,10 @@ function App() {
     mainSceneRef.current?.lockPointer?.();
   }, []);
 
+  const handleToggleMute = useCallback(() => {
+    mainSceneRef.current?.toggleMute?.();
+  }, []);
+
   const sceneReady = Boolean(hudState?.ready);
 
   // Populate public lobbies automatically once the scene is ready
@@ -256,6 +260,7 @@ function App() {
           onConnectNostr={handleConnectNostr}
           onBroadcastPosition={handleBroadcastPosition}
           onOpenHelp={handleOpenHelp}
+          onToggleMute={handleToggleMute}
           onLockPointer={handleLockPointer}
           onAction={handleAction}
           onCopyInvite={handleCopyInvite}
