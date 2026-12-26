@@ -1279,7 +1279,7 @@ export class MainScene extends Scene3D {
   }
 
   applyHeatDamage(amount, sourceLabel, now) {
-    if (this.isRespawning || this.docked || this.walk.active || this.planetWalk.active || amount <= 0) return;
+    if (this.isRespawning || this.docked || this.planetWalk.active || amount <= 0) return;
     if (Date.now() < this.invulnUntil) return;
     this.hp = Math.max(0, this.hp - amount);
     if (now - this.lastHeatFlashAt > 420) {
@@ -1288,6 +1288,13 @@ export class MainScene extends Scene3D {
       this.pushHudState(true);
     }
     if (this.hp <= 0) {
+      if (this.planetTurret.active && this.planetTurret.isSpaceBase) {
+        this.leaveSpaceBaseTurret();
+      }
+      if (this.walk.active) {
+        this.walk.leave();
+        this.player.visible = true;
+      }
       this.diedOnPlanetId = this.planetWalk.active ? this.planetWalk.planet?.id || null : null;
       if (this.planetWalk.active) this.planetWalk.leave(this.third.scene);
       this.wildlife?.clear();
@@ -1469,12 +1476,27 @@ export class MainScene extends Scene3D {
   }
 
   /** Puts a claimed base into the world, or moves and updates the one already there. */
-  placeClaimedBase(pubkey, profile, position, bays) {
+  placeClaimedBase(pubkey, profile, position, bays, initialVelocity = null) {
     const base = this.profiles[pubkey] || this.addProfile({ ...position, profile });
     const data = base.userData;
     base.position.copy(clampToWorld({ x: position.x, y: position.y, z: position.z }));
+    base.rotation.set(0, 0, 0);
     data.claimed = true;
-    this.attachBaseOrbit(base, { preservePosition: true });
+    if (initialVelocity) {
+      // Deployed live by player: inherit exact ship 3D velocity under real Newtonian gravity
+      data.physicsMode = 'newtonian';
+      data.freeVelocity = new THREE.Vector3(
+        initialVelocity.x || 0,
+        initialVelocity.y || 0,
+        initialVelocity.z || 0
+      );
+      data.orbit = null;
+    } else {
+      // Loaded / respawned from Nostr or storage: ensure active orbital motion (never stationary)
+      data.physicsMode = 'orbit';
+      data.freeVelocity = null;
+      this.attachBaseOrbit(base, { preservePosition: true });
+    }
     this.setTurrets(base, bays);
     return base;
   }
@@ -3049,9 +3071,16 @@ export class MainScene extends Scene3D {
 
   /** Destroys a space base after it falls into a planet, star, or black hole. */
   destroyBaseOnCrash(pubkey, base, orbit) {
-    if (this.walk.active && this.walk.view?.base === base) {
-      this.leaveBase();
+    const playerWasInside = Boolean(this.walk.active && this.walk.view?.base === base);
+    if (playerWasInside) {
+      if (this.planetTurret.active && this.planetTurret.isSpaceBase) {
+        this.leaveSpaceBaseTurret();
+      }
+      this.walk.leave();
+      this.player.visible = true;
+      this.player.position.copy(base.position);
     }
+
     const isOwn = pubkey === this.nostrPubKey;
     const who = isOwn ? 'Your space base' : `${base.userData?.name || shortNpub(pubkey)}'s space base`;
     const bodyName = orbit?.bodyName || 'a celestial body';
@@ -3066,12 +3095,16 @@ export class MainScene extends Scene3D {
     this.spawnExplosion(base.position, 0xffffff, 12);
 
     let msg;
+    let causeLabel;
     if (orbit?.bodyType === 'blackhole') {
       msg = `${who} was swallowed by ${bodyName}'s Event Horizon!`;
+      causeLabel = `base swallowed by ${bodyName}`;
     } else if (orbit?.bodyType === 'star') {
       msg = `${who} fell into ${bodyName} and was incinerated!`;
+      causeLabel = `base incinerated by ${bodyName}`;
     } else {
       msg = `${who} fell into ${bodyName}'s atmosphere and crashed!`;
+      causeLabel = `base crashing into ${bodyName}`;
     }
     this.emitToast(msg, 'warning');
 
@@ -3084,6 +3117,9 @@ export class MainScene extends Scene3D {
       this.home.place = null;
       this.home.unpublished = false;
       this.home.save();
+    }
+    if (playerWasInside && !this.isRespawning) {
+      this.damagePlayer(this.maxHp, causeLabel, true);
     }
     this.pushHudState(true);
   }
@@ -3608,16 +3644,120 @@ export class MainScene extends Scene3D {
       blackHoles: GALAXY_LAYOUT.blackHoles,
     };
 
-    // Advance 3D orbital motion (and gravitational decay/crash) around each base's nearest massive body
+    // Advance 3D orbital motion (and real Newtonian velocity / gravitational crashes) for every space base
     for (const pubkey of Object.keys(this.profiles)) {
       const base = this.profiles[pubkey];
       if (!base) continue;
       if (base.userData?.stationRing) {
         base.userData.stationRing.rotation.y += dt * 0.22;
       }
+
+      // 1) Free Newtonian space base (inherits player ship velocity on deploy)
+      if (base.userData?.physicsMode === 'newtonian' && base.userData.freeVelocity) {
+        const vel = base.userData.freeVelocity;
+        let crashedBody = null;
+        let inDanger = false;
+        let dangerType = 'planet';
+
+        for (const def of PLANET_DEFS) {
+          const g = gravityAt(def, base.position);
+          if (g.dist <= def.radius + 2.2) {
+            crashedBody = { bodyType: 'planet', bodyName: def.name };
+            break;
+          }
+          if (g.inGravity) {
+            vel.x -= g.up.x * g.strength * dt;
+            vel.y -= g.up.y * g.strength * dt;
+            vel.z -= g.up.z * g.strength * dt;
+            if (g.inAtmosphere) {
+              vel.multiplyScalar(Math.pow(0.92, dt));
+              inDanger = true;
+              dangerType = 'planet';
+            }
+          }
+        }
+        if (crashedBody) {
+          this.destroyBaseOnCrash(pubkey, base, crashedBody);
+          continue;
+        }
+
+        for (const sys of GALAXY_LAYOUT.systems) {
+          const sg = starGravityAt(sys, base.position);
+          if (sg.dist <= sys.sunRadius + 2.6) {
+            crashedBody = { bodyType: 'star', bodyName: sys.name };
+            break;
+          }
+          if (sg.inGravity) {
+            vel.x -= sg.up.x * sg.strength * dt;
+            vel.y -= sg.up.y * sg.strength * dt;
+            vel.z -= sg.up.z * sg.strength * dt;
+          }
+          if (sg.overheating) {
+            inDanger = true;
+            dangerType = 'star';
+          }
+        }
+        if (crashedBody) {
+          this.destroyBaseOnCrash(pubkey, base, crashedBody);
+          continue;
+        }
+
+        for (const bh of GALAXY_LAYOUT.blackHoles) {
+          const bg = blackHoleGravityAt(bh, base.position);
+          if (bg.dist <= (bh.horizonRadius || 24) + 3.0) {
+            crashedBody = { bodyType: 'blackhole', bodyName: bh.name || 'Black Hole' };
+            break;
+          }
+          if (bg.inGravity) {
+            vel.x -= bg.up.x * bg.strength * dt;
+            vel.y -= bg.up.y * bg.strength * dt;
+            vel.z -= bg.up.z * bg.strength * dt;
+          }
+          if (bg.overheating) {
+            inDanger = true;
+            dangerType = 'blackhole';
+          }
+        }
+        if (crashedBody) {
+          this.destroyBaseOnCrash(pubkey, base, crashedBody);
+          continue;
+        }
+
+        const domWell = evaluateDominantGravityWell(base.position, bodies);
+        if (domWell) {
+          stabilizePlayerOrbit(vel, domWell, dt);
+        }
+
+        base.position.addScaledVector(vel, dt);
+
+        if (inDanger) {
+          base.rotation.x += dt * 0.65;
+          base.rotation.z += dt * 0.45;
+          const ringMat = base.userData?.defenseRingMat;
+          if (ringMat) {
+            ringMat.color.setHex(dangerType === 'blackhole' ? 0xc084fc : 0xef4444);
+            ringMat.opacity = 0.55 + 0.4 * Math.abs(Math.sin(now * 0.012));
+          }
+          if (now - (base.userData.lastDecaySparkAt || 0) > 150) {
+            base.userData.lastDecaySparkAt = now;
+            const sparkColor =
+              dangerType === 'blackhole'
+                ? 0xc084fc
+                : dangerType === 'star'
+                ? 0xfbbf24
+                : 0xf97316;
+            this.spawnExplosion(base.position, sparkColor, 3);
+          }
+        }
+        continue;
+      }
+
+      // 2) Reloaded / background orbiting space bases
       let orbit = base.userData?.orbit;
-      if (!orbit || !orbit.bodyRef) continue;
-      if (this.walk.active && this.walk.view?.base === base && !orbit.decaying) continue;
+      if (!orbit || !orbit.bodyRef) {
+        orbit = this.attachBaseOrbit(base, { preservePosition: true });
+        if (!orbit) continue;
+      }
 
       const step = stepBaseOrbit(orbit, dt);
       computeBaseOrbitPosition(orbit, base.position);
@@ -4032,6 +4172,7 @@ export class MainScene extends Scene3D {
       }
 
       const moving = Boolean(this.ownBase()?.userData.claimed);
+      const deployVel = this.playerVelocity.clone();
       const place = { x: round2(position.x), y: round2(position.y), z: round2(position.z) };
       const signed = await this.signClaim(place);
       const { home } = this;
@@ -4044,20 +4185,40 @@ export class MainScene extends Scene3D {
         this.nostrPubKey,
         this.playerProfile,
         position,
-        home.bays
+        home.bays,
+        deployVel
       );
-      const orbit = base?.userData?.orbit;
-      if (orbit?.decaying) {
-        this.spawnExplosion(base.position, 0xf97316, 20);
+      const domWell = evaluateDominantGravityWell(base.position, {
+        planets: PLANET_DEFS,
+        stars: GALAXY_LAYOUT.systems,
+        blackHoles: GALAXY_LAYOUT.blackHoles,
+      });
+      const orbCheck = evaluateOrbitState(deployVel, domWell);
+      if (orbCheck.inOrbit && domWell) {
+        this.spawnExplosion(base.position, 0x38f9d7, 24);
         this.emitToast(
-          `Warning: Too close to ${orbit.bodyName}! Base orbit is decaying!`,
-          'warning'
+          `${moving ? 'Base moved' : 'Sector claimed'} — locked in orbit around ${domWell.name}!`,
+          'success'
         );
+        await this.shareClaim(signed);
+      } else if (domWell && domWell.inGravity) {
+        const speedNow = Math.round(deployVel.length());
+        const need = Math.round(domWell.orbitalSpeed);
+        const tooSlow = orbCheck.vTan < domWell.orbitalSpeed * 0.62;
+        this.spawnExplosion(base.position, tooSlow ? 0xf97316 : 0xa78bfa, 22);
+        this.emitToast(
+          tooSlow
+            ? `Warning: Base velocity (${speedNow} u/s) too slow for ${domWell.name} orbit (~${need} u/s) — it will fall!`
+            : `Base deployed near ${domWell.name} at ${speedNow} u/s (orbit ~${need} u/s)`,
+          tooSlow ? 'warning' : 'info'
+        );
+        if (!tooSlow) await this.shareClaim(signed);
       } else {
         this.spawnExplosion(base.position, 0xa78bfa, 24);
-        const orbitLabel = orbit?.bodyName ? ` — orbiting ${orbit.bodyName}` : '';
         this.emitToast(
-          moving ? `Base moved${orbitLabel}` : `Sector claimed${orbitLabel}. Press B to go inside`,
+          moving
+            ? `Base moved — drifting at ${Math.round(deployVel.length())} u/s`
+            : `Sector claimed — drifting at ${Math.round(deployVel.length())} u/s. Press B to go inside`,
           'success'
         );
         await this.shareClaim(signed);
@@ -4147,6 +4308,11 @@ export class MainScene extends Scene3D {
       if (away.lengthSq() < 0.01) away.set(0, 1, 0);
       this.teleportPlayer(away.setLength(12).add(base.position));
     }
+    if (base.userData?.freeVelocity) {
+      const bv = base.userData.freeVelocity;
+      this.playerVelocity.copy(bv);
+      this.player.body.setVelocity(bv.x, bv.y, bv.z);
+    }
     this.takeMouse();
     this.invulnUntil = Date.now() + GAME_CONSTANTS.PLAYER_RESPAWN_INVULN_MS;
     this.publishLayoutAt = 0;
@@ -4228,12 +4394,45 @@ export class MainScene extends Scene3D {
     this.pushHudState(true);
   }
 
+  /** Applies stellar & black-hole heat while the player is inside a space base. */
+  applyBaseInteriorHeat(base, dt, now) {
+    if (!base || this.isRespawning) return;
+    for (const sys of GALAXY_LAYOUT.systems) {
+      if (this.isRespawning) break;
+      const sg = starGravityAt(sys, base.position);
+      if (sg.overheating) {
+        this.applyHeatDamage(sg.heatDamageRate * dt, `stellar heat inside base near ${sys.name}`, now);
+        if (now - this.lastHeatToastAt > 3600) {
+          this.lastHeatToastAt = now;
+          this.emitToast(`Warning: Base hull overheating near ${sys.name}!`, 'warning');
+        }
+      }
+    }
+    for (const bh of GALAXY_LAYOUT.blackHoles) {
+      if (this.isRespawning) break;
+      const bg = blackHoleGravityAt(bh, base.position);
+      if (bg.overheating) {
+        this.applyHeatDamage(
+          bg.heatDamageRate * dt,
+          `accretion heat inside base near ${bh.name || 'Black Hole'}`,
+          now
+        );
+      }
+    }
+  }
+
   updateOnFoot(dt, now, held, pressed) {
     const { walk, keys } = this;
-    if (!this.profiles[walk.pubkey]) {
+    const baseObj = this.profiles[walk.pubkey];
+    if (!baseObj) {
       this.boardShip();
       return;
     }
+
+    // Keep parked player ship reference synced to moving base & apply star/black-hole heat inside
+    this.player.position.copy(baseObj.position);
+    this.applyBaseInteriorHeat(baseObj, dt, now);
+    if (this.isRespawning || !this.walk.active) return;
 
     // First-person mounted rotary machine gun on the space base dorsal cupola
     if (this.planetTurret.active && this.planetTurret.isSpaceBase) {
