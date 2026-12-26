@@ -49,6 +49,64 @@ function pickSafe(candidate, world, tries = 14) {
   return clampToWorld(p, 0.8);
 }
 
+/**
+ * Picks a spawn point strictly on the dark (night) side of `planetDef`, opposite its star,
+ * at low orbital altitude clear of mountains so enemy ships emerge from the planet's shadow.
+ */
+export function pickDarkSidePlanetSpawn(planetDef, random = Math.random) {
+  const pos = planetDef.position;
+  const sun = planetDef.sunPosition || WORLD_CENTER;
+  let ax = pos.x - sun.x;
+  let ay = pos.y - sun.y;
+  let az = pos.z - sun.z;
+  const aLen = Math.hypot(ax, ay, az);
+  if (aLen < 1e-4) {
+    ax = 1;
+    ay = 0;
+    az = 0;
+  } else {
+    ax /= aLen;
+    ay /= aLen;
+    az /= aLen;
+  }
+
+  // Build orthonormal tangent frame around away-from-sun axis
+  const refX = Math.abs(ay) < 0.9 ? 0 : 1;
+  const refY = Math.abs(ay) < 0.9 ? 1 : 0;
+  const refZ = 0;
+  let t1x = ay * refZ - az * refY;
+  let t1y = az * refX - ax * refZ;
+  let t1z = ax * refY - ay * refX;
+  const t1Len = Math.hypot(t1x, t1y, t1z) || 1;
+  t1x /= t1Len;
+  t1y /= t1Len;
+  t1z /= t1Len;
+  const t2x = ay * t1z - az * t1y;
+  const t2y = az * t1x - ax * t1z;
+  const t2z = ax * t1y - ay * t1x;
+
+  // Sample strictly inside the dark hemisphere: cos(theta) in [0.35, 0.98] -> dot(dir, toSun) <= -0.35
+  const cosTheta = 0.35 + random() * 0.63;
+  const sinTheta = Math.sqrt(Math.max(0, 1 - cosTheta * cosTheta));
+  const phi = random() * Math.PI * 2;
+  const cp = Math.cos(phi);
+  const sp = Math.sin(phi);
+
+  const dx = ax * cosTheta + (t1x * cp + t2x * sp) * sinTheta;
+  const dy = ay * cosTheta + (t1y * cp + t2y * sp) * sinTheta;
+  const dz = az * cosTheta + (t1z * cp + t2z * sp) * sinTheta;
+  const alt = (planetDef.radius || 22) + 28 + random() * 18;
+
+  return clampToWorld(
+    {
+      x: pos.x + dx * alt,
+      y: pos.y + dy * alt,
+      z: pos.z + dz * alt,
+    },
+    0.88
+  );
+}
+
 /** Spawn out of sensor range of every pilot, but near enough to one to matter. */
 export function pickSpawnPoint(world, near = null) {
   const { random } = world;

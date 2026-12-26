@@ -22,6 +22,7 @@ import {
   ENEMY_STATES,
   createBrain,
   notifyHit,
+  pickDarkSidePlanetSpawn,
   pickSpawnPoint,
   stepEnemy,
 } from '../game/enemyAI';
@@ -1279,9 +1280,9 @@ export class MainScene extends Scene3D {
 
   applyHeatDamage(amount, sourceLabel, now) {
     if (this.isRespawning || this.docked || this.walk.active || this.planetWalk.active || amount <= 0) return;
-    if (now < this.invulnUntil) return;
+    if (Date.now() < this.invulnUntil) return;
     this.hp = Math.max(0, this.hp - amount);
-    if (now - this.lastHeatFlashAt > 520) {
+    if (now - this.lastHeatFlashAt > 420) {
       this.lastHeatFlashAt = now;
       this.damageFlashAt = now;
       this.pushHudState(true);
@@ -1306,16 +1307,22 @@ export class MainScene extends Scene3D {
       {
         kinds: [NOSTR_CONSTANTS.KIND_SHORT_TEXT_NOTE],
         since: nowSec - 20,
-        limit: 6,
+        limit: 8,
+      },
+      {
+        kinds: [NOSTR_CONSTANTS.KIND_REPOST],
+        since: nowSec - 60,
+        limit: 10,
       },
       {
         kinds: [
+          NOSTR_CONSTANTS.KIND_REACTION,
           NOSTR_CONSTANTS.KIND_LONG_FORM,
           NOSTR_CONSTANTS.KIND_REPORT,
           NOSTR_CONSTANTS.KIND_ZAP_RECEIPT,
         ],
-        since: nowSec - 1800,
-        limit: 12,
+        since: nowSec - 90,
+        limit: 18,
       },
       {
         kinds: [NOSTR_CONSTANTS.KIND_METADATA_PROFILE],
@@ -1336,8 +1343,9 @@ export class MainScene extends Scene3D {
   async handleEventsEmited(data) {
     if (!data || !this.ready) return;
 
-    // Buffer dedicated planetary wildlife Nostr events (Kind 30023 articles, Kind 1984 reports, Kind 9735 zaps)
+    // Live planetary wildlife Nostr events (Kind 7 reactions, Kind 30023 articles, Kind 1984 reports, Kind 9735 zaps)
     if (
+      data.kind === NOSTR_CONSTANTS.KIND_REACTION ||
       data.kind === NOSTR_CONSTANTS.KIND_LONG_FORM ||
       data.kind === NOSTR_CONSTANTS.KIND_REPORT ||
       data.kind === NOSTR_CONSTANTS.KIND_ZAP_RECEIPT
@@ -1346,8 +1354,9 @@ export class MainScene extends Scene3D {
         kind: data.kind,
         id: data.id,
         pubkey: data.pubkey,
+        content: data.content,
       });
-      if (this.recentNostrActions.length > 16) {
+      if (this.recentNostrActions.length > 24) {
         this.recentNostrActions.shift();
       }
       if (this.planetWalk.active) {
@@ -1356,9 +1365,20 @@ export class MainScene extends Scene3D {
       return;
     }
 
-    // Kind 1: Short Text Notes -> Spawn pursuing enemy spaceship that shoots at player!
+    // Kind 6: Reposts -> Spawn planetary dark-side enemy raiders emerging from the planet's night shadow!
+    if (data.kind === NOSTR_CONSTANTS.KIND_REPOST) {
+      this.addPlanetDarkSideEnemy(data);
+      return;
+    }
+
+    // Kind 1: Short Text Notes -> Spawn pursuing enemy spaceship (on the planet's dark side if on/near a planet)
     if (data.kind === NOSTR_CONSTANTS.KIND_SHORT_TEXT_NOTE) {
-      this.addEnemy(data);
+      const activePlanet = this.getActiveOrNearestPlanet(140);
+      if (activePlanet) {
+        this.addPlanetDarkSideEnemy(data, activePlanet);
+      } else {
+        this.addEnemy(data);
+      }
       return;
     }
 
@@ -3116,6 +3136,62 @@ export class MainScene extends Scene3D {
       rocks: this.asteroids ? this.asteroids.rocks.filter((r) => r.hp > 0) : [],
       random: Math.random,
     };
+  }
+
+  /** Returns the planet the player is currently on, or the nearest planet within `maxDist`. */
+  getActiveOrNearestPlanet(maxDist = Infinity) {
+    if (this.planetWalk.active && this.planetWalk.planet) return this.planetWalk.planet;
+    if (this.landedPlanet?.def) return this.landedPlanet.def;
+    if (!this.player) return PLANET_DEFS[0] || null;
+    let best = null;
+    let bestDistSq = maxDist * maxDist;
+    const p = this.player.position;
+    for (const def of PLANET_DEFS) {
+      const dx = def.position.x - p.x;
+      const dy = def.position.y - p.y;
+      const dz = def.position.z - p.z;
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = def;
+      }
+    }
+    return best;
+  }
+
+  /** Spawns an enemy ship on the dark (night) side of a planet from a Nostr Kind 6/1 event. */
+  addPlanetDarkSideEnemy(event, planetDef = null) {
+    if (!this.player) return;
+    if (!this.hasEnemyAuthority()) return;
+
+    const now = performance.now();
+    if (now - (this.lastPlanetEnemySpawnAt || 0) < 3500) return;
+
+    const id = event.id || `planet_enemy_${Date.now()}_${Math.random()}`;
+    if (this.seenKind1Ids.has(id)) return;
+    if (this.enemies.size >= GAME_CONSTANTS.ENEMY_MAX_COUNT) return;
+
+    const targetPlanet = planetDef || this.getActiveOrNearestPlanet(Infinity);
+    if (!targetPlanet) return;
+
+    this.seenKind1Ids.add(id);
+    this.lastPlanetEnemySpawnAt = now;
+
+    const spawnPos = pickDarkSidePlanetSpawn(targetPlanet, Math.random);
+    const enemy = this.createEnemy({
+      id,
+      author: event.pubkey ? shortNpub(event.pubkey) : 'DARK-RAIDER',
+      note: truncateText(event.content || `Kind ${event.kind || 6} dark-side raid`, 68),
+      position: spawnPos,
+      hp: GAME_CONSTANTS.ENEMY_HP,
+    });
+    // Swoop around the target planet so pilots on or near the planet engage them
+    enemy.brain.waypoint = {
+      x: targetPlanet.position.x,
+      y: targetPlanet.position.y + targetPlanet.radius + 32,
+      z: targetPlanet.position.z,
+    };
+    enemy.brain.waypointUntil = now + 45000;
   }
 
   addEnemy(event, near = null) {

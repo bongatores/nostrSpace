@@ -1,7 +1,7 @@
 // Run with: node --test "src/game/*.test.js"
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createBrain, notifyHit, pickSpawnPoint, stepEnemy } from './enemyAI.js';
+import { createBrain, notifyHit, pickDarkSidePlanetSpawn, pickSpawnPoint, stepEnemy } from './enemyAI.js';
 import { WORLD_CENTER as C, distanceFromCenter, edgeAmount, limitOutwardVelocity } from './world.js';
 import { GAME_CONSTANTS as G } from './constants.js';
 
@@ -139,4 +139,25 @@ test('enemies chasing a grounded pilot stay above the planet orbit floor and sho
     assert.ok(d >= planet.radius + 22 - 1e-5, `enemy dipped to ${d.toFixed(1)} above core`);
   });
   assert.ok(shots >= 1, 'enemy orbiting above planet should shoot down at the pilot');
+});
+
+test('pickDarkSidePlanetSpawn always places enemy ships strictly on the dark side of the planet', () => {
+  const planet = {
+    id: 'orunia',
+    radius: 24,
+    position: { x: 400, y: 20, z: 150 },
+    sunPosition: { x: 100, y: 20, z: 150 },
+  };
+  const toSun = { x: -1, y: 0, z: 0 };
+  const rand = rng(99);
+  for (let i = 0; i < 60; i += 1) {
+    const p = pickDarkSidePlanetSpawn(planet, rand);
+    const dx = p.x - planet.position.x;
+    const dy = p.y - planet.position.y;
+    const dz = p.z - planet.position.z;
+    const dist = Math.hypot(dx, dy, dz);
+    assert.ok(dist >= planet.radius + 27 && dist <= planet.radius + 47, `unexpected altitude ${dist}`);
+    const sunDot = (dx * toSun.x + dy * toSun.y + dz * toSun.z) / dist;
+    assert.ok(sunDot <= -0.34, `spawn must be on dark side (sunDot=${sunDot})`);
+  }
 });

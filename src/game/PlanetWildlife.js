@@ -42,9 +42,10 @@ const GEO = {
 };
 
 /**
- * Pure helper classifying a Nostr event ({ kind, id, pubkey }) into wildlife stats.
+ * Pure helper classifying a Nostr event ({ kind, id, pubkey, content }) into wildlife stats.
  * - Kind 1984 (NIP-56 Report) -> hostile predator
  * - Kind 9735 (NIP-57 Zap Receipt) -> rare golden creature
+ * - Kind 7 (NIP-25 Reaction) -> high-frequency live wildlife (negative/fire reactions or ~35% -> hostile, else passive)
  * - Kind 30023 (NIP-23 Long-Form Article) / other -> passive grazer
  */
 export function classifyNostrWildlife(event) {
@@ -69,6 +70,32 @@ export function classifyNostrWildlife(event) {
       alloy: 6,
       score: 35,
       speed: 3.1,
+    };
+  }
+  if (kind === 7) {
+    const content = String(event?.content || '').trim();
+    const isAggroContent =
+      content === '-' || content === '👎' || content === '💀' || content === '🔥' || content === '😡';
+    const hashBit = event?.id ? (String(event.id).charCodeAt(0) % 3 === 0) : false;
+    if (isAggroContent || hashBit) {
+      return {
+        hostile: true,
+        rare: false,
+        role: 'hostile',
+        hp: 3,
+        alloy: 4,
+        score: 45,
+        speed: 4.4,
+      };
+    }
+    return {
+      hostile: false,
+      rare: false,
+      role: 'passive',
+      hp: 2,
+      alloy: 2,
+      score: 20,
+      speed: 2.6,
     };
   }
   return {
@@ -763,9 +790,9 @@ export class PlanetWildlifeManager {
     this.scene = scene;
     this.planet = null;
     this.creatures = [];
-    this.maxCreatures = 7;
-    this.spawnCooldownMs = 15000;
-    this.postKillCooldownMs = 22000;
+    this.maxCreatures = 10;
+    this.spawnCooldownMs = 5000;
+    this.postKillCooldownMs = 7000;
     this._nextSpawnAt = 0;
     this._seenIds = new Set();
     this._nextSeq = 1;
