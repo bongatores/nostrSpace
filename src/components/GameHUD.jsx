@@ -59,23 +59,33 @@ const Key = ({ children }) => (
   <kbd className="rounded bg-white/15 px-1.5 py-0.5 font-mono text-[11px] text-white">{children}</kbd>
 );
 
-const Stat = ({ label, value, tone = 'text-white' }) => (
+const Stat = ({ label, value, tone = 'text-white', compact = false }) => (
   <div className="text-right">
-    <div className="text-[11px] text-slate-400">{label}</div>
-    <div className={`font-mono text-lg font-bold leading-none tabular-nums ${tone}`}>{value}</div>
+    <div className={compact ? 'text-[9px] text-slate-400' : 'text-[11px] text-slate-400'}>{label}</div>
+    <div
+      className={`font-mono font-bold leading-none tabular-nums ${
+        compact ? 'text-xs' : 'text-lg'
+      } ${tone}`}
+    >
+      {value}
+    </div>
   </div>
 );
 
-const Meter = ({ label, note, value, pct, color, thick }) => (
+const Meter = ({ label, note, value, pct, color, thick, compact = false }) => (
   <div>
-    <div className="mb-1 flex items-center justify-between text-xs">
+    <div className={`flex items-center justify-between ${compact ? 'mb-0.5 text-[10px]' : 'mb-1 text-xs'}`}>
       <span className="text-slate-300">
         {label}
-        {note && <span className="ml-1.5 font-semibold text-cyan-300">{note}</span>}
+        {note && !compact && <span className="ml-1.5 font-semibold text-cyan-300">{note}</span>}
       </span>
       <span className="font-mono font-semibold tabular-nums text-white">{value}</span>
     </div>
-    <div className={`w-full overflow-hidden rounded-full bg-slate-800 ${thick ? 'h-2.5' : 'h-1.5'}`}>
+    <div
+      className={`w-full overflow-hidden rounded-full bg-slate-800 ${
+        compact ? 'h-1.5' : thick ? 'h-2.5' : 'h-1.5'
+      }`}
+    >
       <div
         className={`h-full transition-[width] duration-150 ${color}`}
         style={{ width: `${Math.max(0, Math.min(100, pct))}%` }}
@@ -186,11 +196,13 @@ export const GameHUD = ({
       )}
 
       {/* Top centre: one stack, so messages never cover each other */}
-      <div className={`fixed left-1/2 flex w-max max-w-[92vw] -translate-x-1/2 flex-col items-center gap-2 text-center ${
-          hud.touch ? 'top-4 portrait:top-[306px] portrait:gap-1' : 'top-4'
-        }`}>
+      <div
+        className={`fixed left-1/2 flex w-max max-w-[90vw] -translate-x-1/2 flex-col items-center gap-1.5 text-center ${
+          hud.touch ? 'top-36 sm:top-4' : 'top-4'
+        }`}
+      >
         {flying && hud.lockedBy > 0 && (
-          <div className="rounded-lg border border-rose-400/60 bg-rose-950/80 px-3.5 py-1.5 text-sm font-semibold text-rose-100">
+          <div className={`rounded-lg border border-rose-400/60 bg-rose-950/80 font-semibold text-rose-100 ${hud.touch ? 'px-2.5 py-1 text-xs' : 'px-3.5 py-1.5 text-sm'}`}>
             {hud.lockedBy === 1 ? 'An enemy is locked on you' : `${hud.lockedBy} enemies are locked on you`}
           </div>
         )}
@@ -256,7 +268,9 @@ export const GameHUD = ({
         {showToast && (
           <div
             role="status"
-            className={`rounded-lg border px-3.5 py-1.5 text-sm font-medium ${TOAST_STYLES[hud.toast.type] || TOAST_STYLES.info}`}
+            className={`rounded-lg border font-medium ${
+              hud.touch ? 'max-w-[86vw] px-2.5 py-1 text-[11px] leading-snug' : 'px-3.5 py-1.5 text-sm'
+            } ${TOAST_STYLES[hud.toast.type] || TOAST_STYLES.info}`}
           >
             {hud.toast.message}
           </div>
@@ -286,51 +300,155 @@ export const GameHUD = ({
         </div>
       )}
 
-      {/* Left column: pilot, lobby badge, and ship status on touch screens where the stick owns the corner */}
-      <div className="fixed left-4 top-4 flex flex-wrap items-center gap-2">
-        <div className={`pointer-events-auto flex items-center gap-3 px-3.5 py-2 ${PANEL}`}>
+      {/* Left column: single non-overlapping stack (compact on mobile/touch) */}
+      <div
+        className={`fixed flex flex-col items-start ${
+          hud.touch ? 'left-2 top-2 max-w-[47vw] gap-1' : 'left-4 top-4 gap-2'
+        }`}
+      >
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <div
-            className={`h-2.5 w-2.5 shrink-0 rounded-full ${
-              hud.connected ? 'bg-emerald-400' : hud.connecting ? 'animate-pulse bg-amber-400' : 'bg-slate-500'
-            }`}
-          />
-          <div className="max-w-60 whitespace-nowrap leading-tight">
-            <div className="truncate text-sm font-semibold text-cyan-100">{hud.playerName}</div>
-            <div className="text-[11px] text-slate-400">
-              {status} · {hud.pilotCount === 1 ? 'flying solo' : `${hud.pilotCount} pilots`}
+            className={`pointer-events-auto flex items-center ${
+              hud.touch ? 'gap-1.5 px-2 py-1' : 'gap-3 px-3.5 py-2'
+            } ${PANEL}`}
+          >
+            <div
+              className={`shrink-0 rounded-full ${hud.touch ? 'h-2 w-2' : 'h-2.5 w-2.5'} ${
+                hud.connected ? 'bg-emerald-400' : hud.connecting ? 'animate-pulse bg-amber-400' : 'bg-slate-500'
+              }`}
+            />
+            <div className={`${hud.touch ? 'max-w-28' : 'max-w-60'} whitespace-nowrap leading-tight`}>
+              <div className={`truncate font-semibold text-cyan-100 ${hud.touch ? 'text-[11px]' : 'text-sm'}`}>
+                {hud.playerName}
+              </div>
+              {!hud.touch && (
+                <div className="text-[11px] text-slate-400">
+                  {status} · {hud.pilotCount === 1 ? 'flying solo' : `${hud.pilotCount} pilots`}
+                </div>
+              )}
             </div>
+            {!hud.connected && (
+              <button
+                onClick={onConnectNostr}
+                disabled={hud.connecting}
+                className={`cursor-pointer rounded-lg border border-cyan-400/50 bg-cyan-500/20 font-semibold text-cyan-100 transition hover:bg-cyan-500/35 disabled:opacity-50 ${
+                  hud.touch ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs'
+                }`}
+              >
+                {hud.connecting ? '…' : 'Connect'}
+              </button>
+            )}
           </div>
-          {!hud.connected && (
-            <button
-              onClick={onConnectNostr}
-              disabled={hud.connecting}
-              className="cursor-pointer rounded-lg border border-cyan-400/50 bg-cyan-500/20 px-2.5 py-1 text-xs font-semibold text-cyan-100 transition hover:bg-cyan-500/35 disabled:opacity-50"
+          {lobbyInfo && (
+            <div
+              className={`pointer-events-auto flex items-center ${
+                hud.touch ? 'gap-1 px-2 py-0.5 text-[10px]' : 'gap-2 px-3 py-2 text-xs'
+              } ${PANEL}`}
             >
-              {hud.connecting ? 'Connecting…' : 'Connect'}
-            </button>
+              <span className={`${hud.touch ? 'max-w-20' : 'max-w-40'} truncate font-semibold text-cyan-200`}>
+                {hud.touch ? `${lobbyInfo.playerCount}/${lobbyInfo.maxPlayers}` : `${lobbyInfo.name} · ${lobbyInfo.playerCount}/${lobbyInfo.maxPlayers}`}
+              </span>
+              {onCopyInvite && (
+                <button
+                  onClick={handleCopyInvite}
+                  className={`cursor-pointer rounded-md border border-cyan-400/45 bg-cyan-500/20 font-semibold text-cyan-100 transition hover:bg-cyan-500/35 ${
+                    hud.touch ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-[11px]'
+                  }`}
+                >
+                  {copiedInvite ? 'Copied!' : hud.touch ? 'Invite' : 'Copy Invite'}
+                </button>
+              )}
+            </div>
           )}
         </div>
-        {lobbyInfo && (
-          <div className={`pointer-events-auto flex items-center gap-2 px-3 py-2 text-xs ${PANEL}`}>
-            <span className="max-w-40 truncate font-semibold text-cyan-200">
-              {lobbyInfo.name} · {lobbyInfo.playerCount}/{lobbyInfo.maxPlayers}
-            </span>
-            {onCopyInvite && (
-              <button
-                onClick={handleCopyInvite}
-                className="cursor-pointer rounded-md border border-cyan-400/45 bg-cyan-500/20 px-2 py-0.5 text-[11px] font-semibold text-cyan-100 transition hover:bg-cyan-500/35"
-              >
-                {copiedInvite ? 'Copied!' : 'Copy Invite'}
-              </button>
+
+        {/* Mobile/touch ship status lives cleanly inside the left flex column so nothing overlaps */}
+        {!hud.onFoot && hud.touch && (
+          <div className={`w-36 space-y-1 p-2 ${PANEL}`}>
+            <Alloy amount={hud.alloy} />
+            <Meter label="Hull" value={hud.hp} pct={hpPct} color={hpColor} compact />
+            <Meter
+              label="Boost"
+              value={`${hud.boostEnergy}%`}
+              pct={hud.boostEnergy}
+              color={hud.isBoosting ? 'bg-sky-200' : 'bg-cyan-400'}
+              compact
+            />
+          </div>
+        )}
+
+        {active && hud.onFoot && hud.onFoot.kind !== 'planet' && hud.onFoot.kind !== 'planetTurret' && (
+          <div className={`${hud.touch ? 'w-36 space-y-0.5 px-2 py-1.5' : 'space-y-1 px-3.5 py-2.5'} ${PANEL}`}>
+            <div className={`truncate font-semibold text-violet-100 ${hud.touch ? 'text-[11px]' : 'max-w-56 text-sm'}`}>
+              {hud.onFoot.own ? 'Your base' : `${hud.onFoot.name}'s base`}
+            </div>
+            <div className={hud.touch ? 'text-[10px] text-slate-300' : 'text-xs text-slate-300'}>
+              {hud.onFoot.turrets}/{hud.onFoot.bays} turrets
+            </div>
+            {hud.onFoot.own && <Alloy amount={hud.alloy} />}
+          </div>
+        )}
+
+        {active && hud.onFoot?.kind === 'planet' && (
+          <div className={`${hud.touch ? 'w-36 space-y-1 px-2 py-1.5' : 'w-56 space-y-1.5 px-3.5 py-2.5'} ${PANEL}`}>
+            <div className={`truncate font-semibold text-teal-200 ${hud.touch ? 'text-[11px]' : 'text-sm'}`}>
+              {hud.onFoot.name}
+            </div>
+            <div className={hud.touch ? 'text-[10px] text-slate-300' : 'text-xs text-slate-300'}>
+              <span className="font-mono text-teal-300">{hud.onFoot.gravityRatio.toFixed(2)}g</span>
+              {hud.onFoot.wet ? ' · wading' : ''}
+            </div>
+            <Alloy amount={hud.alloy} />
+            <Meter label="Hull" value={hud.hp} pct={hpPct} color={hpColor} compact={hud.touch} />
+            {!hud.touch && hud.onFoot.wildlife && (
+              <div className="text-xs text-slate-300">
+                Wildlife:{' '}
+                <span className="font-mono text-rose-300">
+                  {hud.onFoot.wildlife.hostile ?? hud.onFoot.wildlife.hostiles ?? 0}
+                </span>{' '}
+                {(hud.onFoot.wildlife.hostile ?? hud.onFoot.wildlife.hostiles ?? 0) === 1 ? 'hostile' : 'hostiles'} ·{' '}
+                <span className="font-mono text-emerald-300">{hud.onFoot.wildlife.passive ?? 0}</span> passive
+              </div>
+            )}
+            {(hud.onFoot.canBoardShip || hud.onFoot.shipDist != null) && (
+              <div className={`${hud.touch ? 'text-[10px]' : 'text-xs'} ${hud.onFoot.canBoardShip ? 'font-medium text-emerald-300' : 'text-slate-300'}`}>
+                {hud.onFoot.canBoardShip ? 'Ship ready' : `Ship ${hud.onFoot.shipDist} u`}
+              </div>
+            )}
+          </div>
+        )}
+
+        {active && hud.onFoot?.kind === 'planetTurret' && (
+          <div className={`${hud.touch ? 'w-36 space-y-1 px-2 py-1.5' : 'w-56 space-y-1.5 px-3.5 py-2.5'} ${PANEL}`}>
+            <div className={`truncate font-semibold text-emerald-300 ${hud.touch ? 'text-[11px]' : 'text-sm'}`}>
+              {hud.touch ? 'Machine Gun' : `${hud.onFoot.name} · Machine Gun`}
+            </div>
+            {!hud.touch && (
+              <div className="text-xs text-slate-300">
+                {hud.onFoot.isSpaceBase
+                  ? 'Space base dorsal cupola · Exposed'
+                  : `Inside ${hud.onFoot.own ? 'your outpost' : `${hud.onFoot.ownerName || 'Pilot'}'s outpost`} · Cupola`}
+              </div>
+            )}
+            <Alloy amount={hud.alloy} />
+            <Meter label="Hull" value={hud.hp} pct={hpPct} color={hpColor} compact={hud.touch} />
+            {!hud.touch && !hud.onFoot.isSpaceBase && hud.onFoot.wildlife && (
+              <div className="text-xs text-slate-300">
+                Wildlife:{' '}
+                <span className="font-mono text-rose-300">
+                  {hud.onFoot.wildlife.hostile ?? hud.onFoot.wildlife.hostiles ?? 0}
+                </span>{' '}
+                {(hud.onFoot.wildlife.hostile ?? hud.onFoot.wildlife.hostiles ?? 0) === 1 ? 'hostile' : 'hostiles'} ·{' '}
+                <span className="font-mono text-emerald-300">{hud.onFoot.wildlife.passive ?? 0}</span> passive
+              </div>
             )}
           </div>
         )}
       </div>
 
-      {!hud.onFoot && (
-      <div
-        className={`fixed left-4 space-y-2 p-3 ${PANEL} ${hud.touch ? 'top-20 w-44' : 'bottom-4 w-64'}`}
-      >
+      {/* Desktop bottom-left ship status card */}
+      {!hud.onFoot && !hud.touch && (
+      <div className={`fixed bottom-4 left-4 w-64 space-y-2 p-3 ${PANEL}`}>
         <Alloy amount={hud.alloy} />
         <Meter
           label="Hull"
@@ -347,85 +465,104 @@ export const GameHUD = ({
           pct={hud.boostEnergy}
           color={hud.isBoosting ? 'bg-sky-200' : 'bg-cyan-400'}
         />
-        {!hud.touch && (
-          <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-slate-400">
-            <span>{hud.speed} u/s</span>
-            <span>
-              {hud.position.x}, {hud.position.y}, {hud.position.z}
-            </span>
-          </div>
-        )}
+        <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-slate-400">
+          <span>{hud.speed} u/s</span>
+          <span>
+            {hud.position.x}, {hud.position.y}, {hud.position.z}
+          </span>
+        </div>
       </div>
       )}
 
-      {/* Right column: score, scope, actions */}
+      {/* Right column: score, compact radar stacked cleanly (never overlapping left), actions */}
       <div
-        className={`fixed right-4 top-4 flex flex-col items-end gap-2 ${hud.touch ? 'portrait:top-48' : ''}`}
+        className={`fixed flex flex-col items-end ${
+          hud.touch ? 'right-2 top-2 max-w-[49vw] gap-1' : 'right-4 top-4 gap-2'
+        }`}
       >
-        <div className={`flex items-center gap-4 px-4 py-2 ${PANEL}`}>
-          <Stat label="Score" value={hud.score} tone="text-cyan-300" />
-          <Stat label="Kills" value={hud.kills} />
+        <div className={`flex items-center ${hud.touch ? 'gap-2.5 px-2.5 py-1' : 'gap-4 px-4 py-2'} ${PANEL}`}>
+          <Stat label="Score" value={hud.score} tone="text-cyan-300" compact={hud.touch} />
+          <Stat label="Kills" value={hud.kills} compact={hud.touch} />
           <Stat
             label="Hostiles"
             value={hud.enemyCount}
             tone={hud.lockedBy > 0 ? 'text-rose-400' : 'text-amber-300'}
+            compact={hud.touch}
           />
         </div>
-        {showRadar && <Radar
-          className={hud.touch ? 'absolute right-full top-0 mr-2 h-24 w-24' : 'h-40 w-40'}
-          contacts={hud.contacts}
-          rim={hud.rim}
-          label={`Radar: ${hud.enemyCount} hostiles, ${hud.lockedBy} locked on you`}
-        />}
-        {!hud.onFoot && hud.nearestEnemyDist !== null && (
+        {showRadar && (
+          <Radar
+            className={hud.touch ? 'h-16 w-16' : 'h-40 w-40'}
+            contacts={hud.contacts}
+            rim={hud.rim}
+            label={`Radar: ${hud.enemyCount} hostiles, ${hud.lockedBy} locked on you`}
+          />
+        )}
+        {!hud.touch && !hud.onFoot && hud.nearestEnemyDist !== null && (
           <div className="font-mono text-xs tabular-nums text-slate-100 [text-shadow:0_1px_4px_#000]">
             Nearest hostile {hud.nearestEnemyDist} u
           </div>
         )}
-        <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-2">
+        <div className={`pointer-events-auto flex flex-wrap items-center justify-end ${hud.touch ? 'gap-1' : 'gap-2'}`}>
           <button
             onClick={onBroadcastPosition}
-            className={`cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+            className={`cursor-pointer rounded-lg border font-semibold transition ${
+              hud.touch ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs'
+            } ${
               hud.beaconActive
                 ? 'border-emerald-400/70 bg-emerald-950/75 text-emerald-200 shadow-[0_0_12px_rgba(52,211,153,0.35)] hover:bg-emerald-900/80'
                 : 'border-cyan-400/45 bg-cyan-950/60 text-cyan-200 hover:bg-cyan-900/70'
             }`}
           >
-            {hud.beaconActive ? 'Beacon active [X]' : 'Share position [X]'}
+            {hud.touch
+              ? hud.beaconActive
+                ? '📡 On'
+                : '📡 Ping'
+              : hud.beaconActive
+              ? 'Beacon active [X]'
+              : 'Share position [X]'}
           </button>
           {adsGramReady && onWatchRewardedAd && (
             <button
               onClick={onWatchRewardedAd}
               disabled={watchingAd}
-              className="cursor-pointer rounded-lg border border-emerald-400/55 bg-emerald-950/75 px-2.5 py-1 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-900/80 disabled:cursor-not-allowed disabled:opacity-60"
+              className={`cursor-pointer rounded-lg border border-emerald-400/55 bg-emerald-950/75 font-semibold text-emerald-200 transition hover:bg-emerald-900/80 disabled:cursor-not-allowed disabled:opacity-60 ${
+                hud.touch ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs'
+              }`}
             >
-              {watchingAd ? 'Loading ad…' : '+150 Alloy (Ad)'}
+              {watchingAd ? 'Ad…' : hud.touch ? '+150 Ad' : '+150 Alloy (Ad)'}
             </button>
           )}
           {onOpenZap && (
             <button
               onClick={onOpenZap}
-              className="cursor-pointer rounded-lg border border-amber-400/55 bg-amber-950/75 px-2.5 py-1 text-xs font-semibold text-amber-200 transition hover:bg-amber-900/80"
+              className={`cursor-pointer rounded-lg border border-amber-400/55 bg-amber-950/75 font-semibold text-amber-200 transition hover:bg-amber-900/80 ${
+                hud.touch ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs'
+              }`}
             >
-              ⚡ Zap
+              {hud.touch ? '⚡' : '⚡ Zap'}
             </button>
           )}
           <button
             onClick={onToggleMute}
             aria-pressed={Boolean(hud.muted)}
-            className={`cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+            className={`cursor-pointer rounded-lg border font-semibold transition ${
+              hud.touch ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs'
+            } ${
               hud.muted
                 ? 'border-amber-400/50 bg-amber-950/70 text-amber-200 hover:bg-amber-900/75'
                 : 'border-white/20 bg-slate-950/70 text-slate-200 hover:border-cyan-400/60'
             }`}
           >
-            {hud.muted ? 'Muted' : 'Sound'}
+            {hud.touch ? (hud.muted ? '🔇' : '🔊') : hud.muted ? 'Muted' : 'Sound'}
           </button>
           <button
             onClick={onOpenHelp}
-            className="cursor-pointer rounded-lg border border-white/20 bg-slate-950/70 px-2.5 py-1 text-xs font-semibold text-slate-200 transition hover:border-cyan-400/60"
+            className={`cursor-pointer rounded-lg border border-white/20 bg-slate-950/70 font-semibold text-slate-200 transition hover:border-cyan-400/60 ${
+              hud.touch ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs'
+            }`}
           >
-            Help
+            {hud.touch ? '?' : 'Help'}
           </button>
         </div>
         {!hud.touch && hud.pilots && hud.pilots.length > 0 && (
@@ -468,70 +605,6 @@ export const GameHUD = ({
               <div className="truncate text-xs text-slate-200">{note.content}</div>
             </div>
           ))}
-        </div>
-      )}
-
-      {active && hud.onFoot && hud.onFoot.kind !== 'planet' && hud.onFoot.kind !== 'planetTurret' && (
-        <div className={`fixed left-4 top-20 space-y-1 px-3.5 py-2.5 ${PANEL}`}>
-          <div className="max-w-56 truncate text-sm font-semibold text-violet-100">
-            {hud.onFoot.own ? 'Your base' : `${hud.onFoot.name}'s base`}
-          </div>
-          <div className="text-xs text-slate-300">
-            {hud.onFoot.turrets} of {hud.onFoot.bays} turrets
-          </div>
-          {hud.onFoot.own && <Alloy amount={hud.alloy} />}
-        </div>
-      )}
-
-      {active && hud.onFoot?.kind === 'planet' && (
-        <div className={`fixed left-4 top-20 w-56 space-y-1.5 px-3.5 py-2.5 ${PANEL}`}>
-          <div className="text-sm font-semibold text-teal-200">{hud.onFoot.name}</div>
-          <div className="text-xs text-slate-300">
-            Gravity <span className="font-mono text-teal-300">{hud.onFoot.gravityRatio.toFixed(2)}g</span>
-            {hud.onFoot.wet ? ' · wading' : ''}
-          </div>
-          <Alloy amount={hud.alloy} />
-          <Meter label="Hull" value={hud.hp} pct={hpPct} color={hpColor} />
-          {hud.onFoot.wildlife && (
-            <div className="text-xs text-slate-300">
-              Wildlife:{' '}
-              <span className="font-mono text-rose-300">
-                {hud.onFoot.wildlife.hostile ?? hud.onFoot.wildlife.hostiles ?? 0}
-              </span>{' '}
-              {(hud.onFoot.wildlife.hostile ?? hud.onFoot.wildlife.hostiles ?? 0) === 1 ? 'hostile' : 'hostiles'} ·{' '}
-              <span className="font-mono text-emerald-300">{hud.onFoot.wildlife.passive ?? 0}</span> passive
-            </div>
-          )}
-          {(hud.onFoot.canBoardShip || hud.onFoot.shipDist != null) && (
-            <div className={`text-xs ${hud.onFoot.canBoardShip ? 'font-medium text-emerald-300' : 'text-slate-300'}`}>
-              {hud.onFoot.canBoardShip ? 'Ship ready nearby' : `Ship ${hud.onFoot.shipDist} u away`}
-            </div>
-          )}
-        </div>
-      )}
-
-      {active && hud.onFoot?.kind === 'planetTurret' && (
-        <div className={`fixed left-4 top-20 w-56 space-y-1.5 px-3.5 py-2.5 ${PANEL}`}>
-          <div className="text-sm font-semibold text-emerald-300">
-            {hud.onFoot.name} · Machine Gun
-          </div>
-          <div className="text-xs text-slate-300">
-            {hud.onFoot.isSpaceBase
-              ? 'Space base dorsal cupola · Exposed'
-              : `Inside ${hud.onFoot.own ? 'your outpost' : `${hud.onFoot.ownerName || 'Pilot'}'s outpost`} · Cupola`}
-          </div>
-          <Alloy amount={hud.alloy} />
-          <Meter label="Hull" value={hud.hp} pct={hpPct} color={hpColor} />
-          {hud.onFoot.wildlife && (
-            <div className="text-xs text-slate-300">
-              Wildlife:{' '}
-              <span className="font-mono text-rose-300">
-                {hud.onFoot.wildlife.hostile ?? hud.onFoot.wildlife.hostiles ?? 0}
-              </span>{' '}
-              {(hud.onFoot.wildlife.hostile ?? hud.onFoot.wildlife.hostiles ?? 0) === 1 ? 'hostile' : 'hostiles'} ·{' '}
-              <span className="font-mono text-emerald-300">{hud.onFoot.wildlife.passive ?? 0}</span> passive
-            </div>
-          )}
         </div>
       )}
 
