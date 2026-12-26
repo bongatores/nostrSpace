@@ -2743,31 +2743,7 @@ export class MainScene extends Scene3D {
       this.thrusterPlumes.push({ mesh: cone, mat });
     }
 
-    // Subtle forward nose heading line so you always see exactly where the ship points
-    const guideGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(0, -0.25, 1.15),
-      new THREE.Vector3(0, -0.25, 5.2),
-    ]);
-    const guideMat = new THREE.LineBasicMaterial({
-      color: 0x38f9d7,
-      transparent: true,
-      opacity: 0.35,
-    });
-    const headingLine = new THREE.Line(guideGeo, guideMat);
-    shipPivot.add(headingLine);
-    this.headingLine = headingLine;
-
-    // Small glowing nose marker tip
-    const noseTip = new THREE.Mesh(
-      new THREE.SphereGeometry(0.08, 8, 8),
-      new THREE.MeshBasicMaterial({
-        color: 0x7df9ff,
-        transparent: true,
-        opacity: 0.7,
-      })
-    );
-    noseTip.position.set(0, -0.25, 5.2);
-    headingLine.add(noseTip);
+    this.headingLine = null;
 
     // Nameplate positioned cleanly above ship so it never obscures the view ahead
     const nameTexture = new FLAT.TextTexture(this.playerName, { color: '#7df9ff' });
