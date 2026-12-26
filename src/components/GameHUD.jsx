@@ -20,6 +20,7 @@ const initialHud = {
   nearestEnemyDist: null,
   nearestBase: null,
   nearPlanet: null,
+  gravityWell: null,
   hasBase: false,
   occupying: false,
   alloy: 0,
@@ -183,17 +184,54 @@ export const GameHUD = ({
             {hud.lockedBy === 1 ? 'An enemy is locked on you' : `${hud.lockedBy} enemies are locked on you`}
           </div>
         )}
-        {flying && hud.nearPlanet && (
-          <div className="rounded-lg border border-teal-300/45 bg-slate-950/75 px-3.5 py-1.5 text-teal-100 backdrop-blur-md">
-            <div className="text-sm font-semibold">
-              {hud.nearPlanet.name} ·{' '}
-              <span className="font-mono text-teal-300">{hud.nearPlanet.gravityRatio.toFixed(2)}g</span>
+        {flying && hud.gravityWell && (() => {
+          const gw = hud.gravityWell;
+          const isStar = gw.type === 'star';
+          const isBh = gw.type === 'blackhole';
+          const borderTone = gw.overheating
+            ? 'border-rose-400/75 bg-rose-950/80 text-rose-100'
+            : isStar
+            ? 'border-amber-300/55 bg-slate-950/80 text-amber-100'
+            : isBh
+            ? 'border-fuchsia-400/55 bg-slate-950/80 text-fuchsia-100'
+            : 'border-teal-300/45 bg-slate-950/75 text-teal-100';
+          const gColor = gw.overheating
+            ? 'text-rose-300'
+            : isStar
+            ? 'text-amber-300'
+            : isBh
+            ? 'text-fuchsia-300'
+            : 'text-teal-300';
+          const statusLine = gw.overheating
+            ? isStar
+              ? 'STAR HEAT — LOSING HULL'
+              : 'EXTREME PULL — BOOST TO ESCAPE'
+            : gw.inOrbit
+            ? isStar
+              ? 'In solar orbit'
+              : isBh
+              ? 'In black hole orbit'
+              : 'In orbit'
+            : gw.inAtmosphere
+            ? 'In atmosphere'
+            : isStar
+            ? 'Stellar gravity well'
+            : isBh
+            ? 'Black hole gravity well'
+            : 'Gravity well';
+          return (
+            <div className={`rounded-lg border px-3.5 py-1.5 backdrop-blur-md ${borderTone}`}>
+              <div className="text-sm font-semibold">
+                {gw.name} ·{' '}
+                <span className={`font-mono ${gColor}`}>{gw.pullG.toFixed(2)}g</span>
+              </div>
+              <div className="text-xs text-slate-300">
+                {statusLine} · Alt {gw.altitude} u
+                {!gw.inAtmosphere && gw.orbitalSpeed > 0 ? ` · Orbit ${gw.orbitalSpeed} u/s` : ''}
+              </div>
             </div>
-            <div className="text-xs text-slate-300">
-              {hud.nearPlanet.inAtmosphere ? 'In atmosphere' : 'Gravity well'} · Alt {hud.nearPlanet.altitude} u
-            </div>
-          </div>
-        )}
+          );
+        })()}
         {flying && hud.edge > 0.03 && (
           <div className="rounded-lg border border-violet-300/50 bg-violet-950/75 px-4 py-2 text-violet-100">
             <div className="text-sm font-semibold">

@@ -34,6 +34,16 @@ import {
   findGoverningBody,
   stepBaseOrbit,
 } from '../game/baseOrbit';
+import {
+  PLAYER_BOOST_ACCEL,
+  PLAYER_CRUISE_ACCEL,
+  applyThrusterAcceleration,
+  blackHoleGravityAt,
+  evaluateDominantGravityWell,
+  evaluateOrbitState,
+  stabilizePlayerOrbit,
+  starGravityAt,
+} from '../game/celestialGravity';
 import { BASE_EXTERIOR_SCALE, BaseView, TURRET_RING, buildAstronaut } from '../game/BaseView';
 import { BaseWalk } from '../game/BaseWalk';
 import { DemoDirector } from '../game/DemoDirector';
@@ -245,6 +255,7 @@ export class MainScene extends Scene3D {
     this._reentryColorA = new THREE.Color(0xff6b2b);
     this._reentryColorB = new THREE.Color(0xfef08a);
     this.nearPlanet = null;
+    this.gravityWell = null;
     this.landedPlanet = null;
     this.landingGear = 0;
     this.takeoffGraceUntil = 0;
@@ -426,6 +437,7 @@ export class MainScene extends Scene3D {
       alloy: this.home.alloy,
       onFoot,
       nearPlanet: this.nearPlanet,
+      gravityWell: this.gravityWell,
       pilotCount: this.remotePilots.size + 1,
       lobby: this.lobby ? { ...this.lobby, playerCount: this.remotePilots.size + 1 } : null,
       pilots,
@@ -1269,9 +1281,10 @@ export class MainScene extends Scene3D {
     if (this.isRespawning || this.docked || this.walk.active || this.planetWalk.active || amount <= 0) return;
     if (now < this.invulnUntil) return;
     this.hp = Math.max(0, this.hp - amount);
-    if (now - this.lastHeatFlashAt > 650) {
+    if (now - this.lastHeatFlashAt > 520) {
       this.lastHeatFlashAt = now;
       this.damageFlashAt = now;
+      this.pushHudState(true);
     }
     if (this.hp <= 0) {
       this.diedOnPlanetId = this.planetWalk.active ? this.planetWalk.planet?.id || null : null;
@@ -3837,61 +3850,7 @@ export class MainScene extends Scene3D {
       const pullStrength = bh.pullStrength || GAME_CONSTANTS.BLACKHOLE_PULL_STRENGTH;
       const orbitSwirl = bh.orbitSwirl || GAME_CONSTANTS.BLACKHOLE_ORBIT_SWIRL;
 
-      // 1) Pull player into orbital swirl; touching the black sphere destroys player immediately
-      if (!this.isRespawning && !this.docked && !this.walk.active && !this.planetWalk.active && this.player.body) {
-        const toBh = this._tmpVecA.copy(bhPos).sub(this.player.position);
-        const distSq = toBh.lengthSq();
-        const playerHitR = horizon + 1.1;
-        const heatRange = Math.max(bh.dangerRadius || 42, horizon * 3.0);
-        if (distSq <= playerHitR * playerHitR) {
-          this.damagePlayer(
-            this.maxHp,
-            bh.name ? `${bh.name}'s Event Horizon` : 'a Black Hole Event Horizon',
-            true
-          );
-        } else if (distSq < Math.max(rangeSq, heatRange * heatRange) && distSq > 0.01) {
-          const dist = Math.sqrt(distSq);
-          if (dist < range) {
-            const falloff = Math.pow(1 - dist / range, 1.25);
-            const nearBoost = 1 + 0.55 * Math.pow(horizon / Math.max(dist, horizon), 1.5);
-            toBh.divideScalar(dist);
-
-            // Omnidirectional 3D pull + smooth perpendicular orbital tangent (equatorial or polar)
-            const refAxis =
-              Math.abs(toBh.dot(this._tmpUp)) > 0.96 ? this._tmpVecC.set(1, 0, 0) : this._tmpUp;
-            const tangent = this._tmpVecB.crossVectors(toBh, refAxis).normalize();
-
-            const ammoVel = this.player.body.ammo.getLinearVelocity();
-            this._tmpVel.set(ammoVel.x(), ammoVel.y(), ammoVel.z());
-            this._tmpVel.addScaledVector(toBh, pullStrength * falloff * nearBoost * dt);
-            this._tmpVel.addScaledVector(tangent, orbitSwirl * falloff * dt);
-            this.player.body.setVelocity(this._tmpVel.x, this._tmpVel.y, this._tmpVel.z);
-
-            if (dist < horizon * 2.6 && now - (bh.lastWarnAt || 0) > 3500) {
-              bh.lastWarnAt = now;
-              const warnLabel = bh.name ? `${bh.name}'s Event Horizon` : 'a Black Hole Event Horizon';
-              this.emitToast(`Warning: ${warnLabel}! Boost [Shift] to escape!`, 'warning');
-            }
-          }
-
-          if (dist > playerHitR && dist < heatRange) {
-            const heatFactor = Math.pow(1 - (dist - horizon) / Math.max(1, heatRange - horizon), 1.35);
-            this.applyHeatDamage(
-              (2.5 + 9.5 * heatFactor) * dt,
-              `accretion heat from ${bh.name || 'a Black Hole'}`,
-              now
-            );
-            if (now - this.lastHeatToastAt > 3800) {
-              this.lastHeatToastAt = now;
-              this.emitToast(
-                `Warning: Extreme accretion heat near ${bh.name || 'Black Hole'}! Pull away!`,
-                'warning'
-              );
-            }
-          }
-        }
-      }
-
+      // Player black-hole & stellar gravity, heat, and orbits are applied inside updatePlayer().
       // 2) Pull nearby enemy ships into orbit & destroy them on touching the black sphere
       for (const enemy of this.hasEnemyAuthority(now) ? this.enemies.values() : []) {
         const toBh = this._tmpVecA.copy(bhPos).sub(enemy.mesh.position);
@@ -3934,52 +3893,6 @@ export class MainScene extends Scene3D {
       }
 
       // Base orbital capture & black-hole crashes are now handled uniformly in updateBases().
-    }
-
-    // 5) Omnidirectional 3D stellar gravity, heat zones & fatal star crashes
-    if (!this.isRespawning && !this.docked && !this.walk.active && !this.planetWalk.active) {
-      for (const sys of GALAXY_LAYOUT.systems) {
-        if (this.isRespawning) break;
-        const dx = sys.position.x - this.player.position.x;
-        const dy = sys.position.y - this.player.position.y;
-        const dz = sys.position.z - this.player.position.z;
-        const dist = Math.hypot(dx, dy, dz);
-        const crashR = sys.sunRadius + GAME_CONSTANTS.PLAYER_RADIUS;
-        const heatRange = sys.sunRadius * 2.35;
-        const starGravRange = sys.sunRadius * 3.8;
-        if (dist <= crashR) {
-          this.spawnExplosion(this.player.position, sys.coronaColor || 0xfbbf24, 24);
-          this.damagePlayer(this.maxHp, `the star ${sys.name}`, true);
-        } else {
-          if (dist < starGravRange && this.player.body) {
-            const toStar = this._tmpVecA.set(dx, dy, dz).divideScalar(dist);
-            const ratio = sys.sunRadius / Math.max(dist, sys.sunRadius);
-            const fade = Math.max(0, Math.min(1, (starGravRange - dist) / (starGravRange * 0.3)));
-            const smoothFade = fade * fade * (3 - 2 * fade);
-            const pull = 28 * Math.pow(ratio, 1.35) * smoothFade;
-            const ammoVel = this.player.body.ammo.getLinearVelocity();
-            this._tmpVel.set(ammoVel.x(), ammoVel.y(), ammoVel.z());
-            this._tmpVel.addScaledVector(toStar, pull * dt);
-            this.player.body.setVelocity(this._tmpVel.x, this._tmpVel.y, this._tmpVel.z);
-          }
-
-          if (dist < heatRange) {
-            const heatFactor = Math.pow(
-              1 - (dist - sys.sunRadius) / Math.max(1, heatRange - sys.sunRadius),
-              1.35
-            );
-            this.applyHeatDamage(
-              (3.5 + 11.5 * heatFactor) * dt,
-              `stellar heat from ${sys.name}`,
-              now
-            );
-            if (now - this.lastHeatToastAt > 3800) {
-              this.lastHeatToastAt = now;
-              this.emitToast(`Warning: Hull overheating near ${sys.name}! Pull away!`, 'warning');
-            }
-          }
-        }
-      }
     }
   }
 
@@ -4704,6 +4617,18 @@ export class MainScene extends Scene3D {
           gearDeployed: true,
           color: def.palette.radar,
         };
+        this.gravityWell = {
+          type: 'planet',
+          id: def.id,
+          name: def.name,
+          pullG: def.gravityRatio,
+          surfaceGravityG: def.gravityRatio,
+          altitude: 0,
+          inAtmosphere: true,
+          overheating: false,
+          inOrbit: false,
+          orbitalSpeed: 0,
+        };
 
         // Exit ship on foot
         if (pressed(this.keys.b)) {
@@ -4805,16 +4730,29 @@ export class MainScene extends Scene3D {
       const ammoVel = this.player.body.ammo.getLinearVelocity();
       this._tmpVel.set(ammoVel.x(), ammoVel.y(), ammoVel.z());
 
+      const activeBlackHoles = this.hazards.filter((h) => h.type === 'blackhole');
+      const preWell = evaluateDominantGravityWell(this.player.position, {
+        planets: PLANET_DEFS,
+        stars: GALAXY_LAYOUT.systems,
+        blackHoles: activeBlackHoles,
+      });
+      const preOrbit = evaluateOrbitState(this._tmpVel, preWell);
+
       if (thrusting) {
         // Near the rim every direction feels longer, and outward endlessly so
         desired.normalize().multiplyScalar(targetSpeed * (1 - 0.45 * this.edge));
-        // Smooth thruster acceleration so the ship carries momentum like a spacecraft
-        this._tmpVel.lerp(desired, Math.min(1, dt * (boosting ? 5.2 : 3.8)));
+        // Acceleration-limited thrust so deep stellar/black-hole wells genuinely require Boost or orbital slingshot
+        applyThrusterAcceleration(
+          this._tmpVel,
+          desired,
+          boosting ? PLAYER_BOOST_ACCEL : PLAYER_CRUISE_ACCEL,
+          dt
+        );
       } else if (braking) {
-        // Retro-dampeners brake forward momentum down to zero without reversing
+        // Retro-dampeners brake momentum down to zero without reversing
         this._tmpVel.multiplyScalar(Math.pow(0.06, dt));
-      } else {
-        // Low-drag space inertia so the ship drifts naturally between burns
+      } else if (!preOrbit.orbitingCoast) {
+        // Low-drag space inertia outside orbital coast so the ship drifts naturally between burns
         this._tmpVel.multiplyScalar(Math.pow(0.72, dt));
       }
 
@@ -4924,6 +4862,107 @@ export class MainScene extends Scene3D {
         }
       }
       this.nearPlanet = closestPlanet;
+
+      // Strong omnidirectional 3D gravity, heat damage & crashes for stars and black holes
+      if (!this.isRespawning && !this.docked && !this.walk.active && !this.planetWalk.active) {
+        for (const sys of GALAXY_LAYOUT.systems) {
+          if (this.isRespawning) break;
+          const sg = starGravityAt(sys, this.player.position);
+          const crashR = sys.sunRadius + GAME_CONSTANTS.PLAYER_RADIUS;
+          if (sg.dist <= crashR) {
+            this.spawnExplosion(this.player.position, sys.coronaColor || 0xfbbf24, 28);
+            this.damagePlayer(this.maxHp, `the star ${sys.name}`, true);
+            break;
+          }
+          if (sg.inGravity) {
+            this._tmpVel.x -= sg.up.x * sg.strength * dt;
+            this._tmpVel.y -= sg.up.y * sg.strength * dt;
+            this._tmpVel.z -= sg.up.z * sg.strength * dt;
+          }
+          if (sg.overheating) {
+            this.applyHeatDamage(sg.heatDamageRate * dt, `stellar heat from ${sys.name}`, now);
+            if (now - this.lastReentrySparkAt > 75) {
+              this.lastReentrySparkAt = now;
+              this.spawnExplosion(this.player.position, sys.coronaColor || 0xfbbf24, 2);
+            }
+            if (now - this.lastHeatToastAt > 3600) {
+              this.lastHeatToastAt = now;
+              this.emitToast(
+                `Warning: Hull melting near ${sys.name} (${sg.pullG.toFixed(1)}g)! Boost [Shift] away!`,
+                'warning'
+              );
+            }
+          }
+        }
+
+        for (const bh of activeBlackHoles) {
+          if (this.isRespawning) break;
+          const bg = blackHoleGravityAt(bh, this.player.position);
+          const horizon = bh.radius;
+          const playerHitR = horizon + 1.1;
+          if (bg.dist <= playerHitR) {
+            this.damagePlayer(
+              this.maxHp,
+              bh.name ? `${bh.name}'s Event Horizon` : 'a Black Hole Event Horizon',
+              true
+            );
+            break;
+          }
+          if (bg.inGravity) {
+            this._tmpVel.x -= bg.up.x * bg.strength * dt;
+            this._tmpVel.y -= bg.up.y * bg.strength * dt;
+            this._tmpVel.z -= bg.up.z * bg.strength * dt;
+            if (bg.dist < horizon * 2.8 && now - (bh.lastWarnAt || 0) > 3500) {
+              bh.lastWarnAt = now;
+              const warnLabel = bh.name ? `${bh.name}'s Event Horizon` : 'a Black Hole Event Horizon';
+              this.emitToast(
+                `Warning: ${warnLabel} (${bg.pullG.toFixed(1)}g)! Boost [Shift] to escape!`,
+                'warning'
+              );
+            }
+          }
+          if (bg.overheating) {
+            this.applyHeatDamage(
+              bg.heatDamageRate * dt,
+              `accretion heat from ${bh.name || 'a Black Hole'}`,
+              now
+            );
+            if (now - this.lastHeatToastAt > 3800) {
+              this.lastHeatToastAt = now;
+              this.emitToast(
+                `Warning: Extreme accretion heat near ${bh.name || 'Black Hole'}! Pull away!`,
+                'warning'
+              );
+            }
+          }
+        }
+      }
+
+      // Stabilize hands-off orbits around any planet, star, or black hole and update HUD gravity readout
+      const activeWell = evaluateDominantGravityWell(this.player.position, {
+        planets: PLANET_DEFS,
+        stars: GALAXY_LAYOUT.systems,
+        blackHoles: activeBlackHoles,
+      });
+      const finalOrbit =
+        !thrusting && !braking && activeWell
+          ? stabilizePlayerOrbit(this._tmpVel, activeWell, dt)
+          : evaluateOrbitState(this._tmpVel, activeWell);
+
+      this.gravityWell = activeWell
+        ? {
+            type: activeWell.type,
+            id: activeWell.id,
+            name: activeWell.name,
+            pullG: activeWell.pullG,
+            surfaceGravityG: activeWell.surfaceGravityG ?? activeWell.pullG,
+            altitude: Math.max(0, Math.round(activeWell.altitude)),
+            inAtmosphere: Boolean(activeWell.inAtmosphere),
+            overheating: Boolean(activeWell.overheating),
+            inOrbit: Boolean(finalOrbit.inOrbit),
+            orbitalSpeed: Math.round(activeWell.orbitalSpeed),
+          }
+        : null;
 
       // Atmospheric entry toast & glowing plasma bow-shock visuals during rapid descent
       const inAtmo = Boolean(this.nearPlanet?.inAtmosphere);
