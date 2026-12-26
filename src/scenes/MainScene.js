@@ -4355,16 +4355,44 @@ export class MainScene extends Scene3D {
     const dir = baseVel.lengthSq() > 0.04 ? baseVel.clone().normalize() : new THREE.Vector3(0, 0, 1);
     const upRef = Math.abs(dir.y) > 0.96 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
     const right = new THREE.Vector3().crossVectors(upRef, dir).normalize();
-    const trueUp = new THREE.Vector3().crossVectors(dir, right).normalize();
-
     const spawnPos = base.position.clone().addScaledVector(right, 10.5).addScaledVector(dir, 5.5);
-    this.syncPlayerBody(spawnPos, baseVel);
-    this.playerVelocity.copy(baseVel);
-    this.playerSpeedDisplay = baseVel.length();
 
-    // Match the ship's forward heading (+Z) to the base's direction of motion
-    if (baseVel.lengthSq() > 0.04) {
-      this._tmpMatrix.makeBasis(right, trueUp, dir);
+    // If the base is currently in orbit, launch the ship with exact tangential orbital velocity so it maintains the orbit
+    const launchVel = baseVel.clone();
+    const bodies = {
+      planets: PLANET_DEFS,
+      stars: GALAXY_LAYOUT.systems,
+      blackHoles: GALAXY_LAYOUT.blackHoles,
+    };
+    const baseWell = evaluateDominantGravityWell(base.position, bodies);
+    const spawnWell = evaluateDominantGravityWell(spawnPos, bodies);
+    const baseIsOrbiting =
+      (base.userData?.physicsMode !== 'newtonian' &&
+        Boolean(base.userData?.orbit) &&
+        !base.userData.orbit.decaying) ||
+      (baseWell && evaluateOrbitState(baseVel, baseWell).inOrbit);
+
+    if (baseIsOrbiting && spawnWell && spawnWell.inGravity && !spawnWell.inAtmosphere && spawnWell.orbitalSpeed > 0.5) {
+      const upVec = new THREE.Vector3(spawnWell.up.x, spawnWell.up.y, spawnWell.up.z);
+      const tan = dir.clone().addScaledVector(upVec, -dir.dot(upVec));
+      if (tan.lengthSq() < 1e-4) {
+        tan.crossVectors(upVec, Math.abs(upVec.y) > 0.95 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0));
+      }
+      tan.normalize();
+      launchVel.copy(tan).multiplyScalar(spawnWell.orbitalSpeed);
+    }
+
+    this.syncPlayerBody(spawnPos, launchVel);
+    this.playerVelocity.copy(launchVel);
+    this.playerSpeedDisplay = launchVel.length();
+
+    // Match the ship's forward heading (+Z) to its launch velocity direction
+    if (launchVel.lengthSq() > 0.04) {
+      const fwd = launchVel.clone().normalize();
+      const refU = Math.abs(fwd.y) > 0.96 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+      const rVec = new THREE.Vector3().crossVectors(refU, fwd).normalize();
+      const tUp = new THREE.Vector3().crossVectors(fwd, rVec).normalize();
+      this._tmpMatrix.makeBasis(rVec, tUp, fwd);
       this._tmpQuat.setFromRotationMatrix(this._tmpMatrix);
       this.controls.setOrientation(this._tmpQuat);
       if (this.shipPivot) {
