@@ -1,7 +1,14 @@
 import { THREE } from '@enable3d/phaser-extension';
 import { GAME_CONSTANTS as G } from './constants';
-import { WORLD_CENTER } from './world';
+import { WORLD_CENTER, distanceFromCenter } from './world';
 import { GALAXY_LAYOUT } from './galaxy';
+import {
+  blackHoleGravityAt,
+  evaluateDominantGravityWell,
+  stabilizePlayerOrbit,
+  starGravityAt,
+} from './celestialGravity';
+import { gravityAt } from './planets';
 
 /*
  * Rock fields to mine for alloy. Their places come from a fixed seed, so every
@@ -53,17 +60,20 @@ function rockGeometry(random) {
 export class Asteroids {
   constructor(scene) {
     const random = seeded(7331);
-    const attractors = [
+        const attractors = [
       ...(GALAXY_LAYOUT.blackHoles || []).map((bh) => ({
+        type: 'blackhole',
+        ref: bh,
         pos: new THREE.Vector3(bh.position.x, bh.position.y, bh.position.z),
-        minSafe: bh.horizonRadius + 24,
-        isBh: true,
-        bh,
+        minSafe: Math.max(bh.dangerRadius || 84, bh.horizonRadius * 3.1) + 12,
+        maxWell: Math.max(bh.gravityRange || 200, bh.horizonRadius * 7.5) * 0.88,
       })),
       ...(GALAXY_LAYOUT.systems || []).map((sys) => ({
+        type: 'star',
+        ref: sys,
         pos: new THREE.Vector3(sys.position.x, sys.position.y, sys.position.z),
-        minSafe: sys.sunRadius + 18,
-        isBh: false,
+        minSafe: sys.sunRadius * 2.45 + 14,
+        maxWell: sys.sunRadius * 4.5 * 0.88,
       })),
     ];
 
@@ -100,12 +110,13 @@ export class Asteroids {
 
         const orbitCenter = nearest ? nearest.pos.clone() : new THREE.Vector3().copy(WORLD_CENTER);
         const minSafe = nearest ? nearest.minSafe : 38;
+        const maxWell = nearest ? nearest.maxWell : minSafe + 220;
         const rawRadius = Math.sqrt(bestDistSq);
-        const orbitRadius = Math.min(minSafe + 280, Math.max(minSafe + 28, rawRadius));
-        const orbitEcc = 0.02 + random() * 0.14;
+        const orbitRadius = Math.min(maxWell, Math.max(minSafe + 14, rawRadius));
+        const orbitEcc = 0.02 + random() * 0.08;
         const orbitAngle = random() * Math.PI * 2;
-        const orbitSpeed =
-          ((2.6 + random() * 2.8) / Math.pow(orbitRadius, 0.72)) * (random() < 0.85 ? 1 : -1);
+        const orbitDir = random() < 0.85 ? 1 : -1;
+        const speedFactor = 0.94 + random() * 0.12;
 
         // Slightly tilted orbital axis (up to ~0.35 rad from +Y) and orthogonal basis
         const tilt = random() * 0.35;
@@ -132,6 +143,7 @@ export class Asteroids {
         const maxHp = Math.round(2 + radius);
         const rock = {
           position: new THREE.Vector3(),
+          velocity: new THREE.Vector3(),
           radius,
           maxHp,
           hp: maxHp,
@@ -139,18 +151,20 @@ export class Asteroids {
           quaternion: new THREE.Quaternion().setFromEuler(
             new THREE.Euler(random() * 6, random() * 6, random() * 6)
           ),
+          attractor: nearest,
           orbitCenter,
           orbitRadius,
           orbitEcc,
           orbitAngle,
-          orbitSpeed,
+          orbitDir,
+          speedFactor,
           orbitAxis,
           basisU,
           basisV,
           spinAxis,
           spinSpeed,
         };
-        this._setOrbitPosition(rock);
+        this._resetRockOrbit(rock);
         this.rocks.push(rock);
       }
     }
@@ -175,13 +189,28 @@ export class Asteroids {
     scene.add(this.mesh);
   }
 
-  _setOrbitPosition(rock) {
-    const cosA = Math.cos(rock.orbitAngle) * rock.orbitRadius;
-    const sinA = Math.sin(rock.orbitAngle) * rock.orbitRadius * (1 - rock.orbitEcc);
+  _resetRockOrbit(rock) {
+    const cosA = Math.cos(rock.orbitAngle);
+    const sinA = Math.sin(rock.orbitAngle);
     rock.position
       .copy(rock.orbitCenter)
-      .addScaledVector(rock.basisU, cosA)
-      .addScaledVector(rock.basisV, sinA);
+      .addScaledVector(rock.basisU, cosA * rock.orbitRadius)
+      .addScaledVector(rock.basisV, sinA * rock.orbitRadius);
+
+    // Compute exact Newtonian orbital velocity from the attractor's real gravity pull at this distance
+    let vOrb = 12;
+    if (rock.attractor?.type === 'star') {
+      const g = starGravityAt(rock.attractor.ref, rock.position);
+      if (g.orbitalSpeed > 0.5) vOrb = g.orbitalSpeed;
+    } else if (rock.attractor?.type === 'blackhole') {
+      const g = blackHoleGravityAt(rock.attractor.ref, rock.position);
+      if (g.orbitalSpeed > 0.5) vOrb = g.orbitalSpeed;
+    }
+    const speed = vOrb * (rock.speedFactor || 1) * (rock.orbitDir || 1);
+    rock.velocity
+      .set(0, 0, 0)
+      .addScaledVector(rock.basisU, -sinA * speed)
+      .addScaledVector(rock.basisV, cosA * speed);
   }
 
   draw(rock, markDirty = true) {
@@ -222,12 +251,53 @@ export class Asteroids {
     const baseList = Array.isArray(bases) ? bases : [];
     let dirty = false;
 
-    // 1. Step live rocks along their orbits and apply gentle tumbling
+    // 1. Integrate live rocks under the exact same 3D gravity pull (planets, stars, black holes)
+    const gravBodies = { planets, stars, blackHoles };
     for (let i = 0; i < this.rocks.length; i += 1) {
       const r = this.rocks[i];
       if (r.hp <= 0) continue;
-      r.orbitAngle += r.orbitSpeed * safeDt;
-      this._setOrbitPosition(r);
+
+      // Apply gravity pull from all planets, stars, and black holes
+      for (let k = 0; k < planets.length; k += 1) {
+        const g = gravityAt(planets[k], r.position);
+        if (g.inGravity) {
+          r.velocity.x -= g.up.x * g.strength * safeDt;
+          r.velocity.y -= g.up.y * g.strength * safeDt;
+          r.velocity.z -= g.up.z * g.strength * safeDt;
+        }
+      }
+      for (let k = 0; k < stars.length; k += 1) {
+        const g = starGravityAt(stars[k], r.position);
+        if (g.inGravity) {
+          r.velocity.x -= g.up.x * g.strength * safeDt;
+          r.velocity.y -= g.up.y * g.strength * safeDt;
+          r.velocity.z -= g.up.z * g.strength * safeDt;
+        }
+      }
+      for (let k = 0; k < blackHoles.length; k += 1) {
+        const g = blackHoleGravityAt(blackHoles[k], r.position);
+        if (g.inGravity) {
+          r.velocity.x -= g.up.x * g.strength * safeDt;
+          r.velocity.y -= g.up.y * g.strength * safeDt;
+          r.velocity.z -= g.up.z * g.strength * safeDt;
+        }
+      }
+
+      // Preserve healthy Newtonian orbits against discrete timestep drift
+      const domWell = evaluateDominantGravityWell(r.position, gravBodies);
+      if (domWell) {
+        stabilizePlayerOrbit(r.velocity, domWell, safeDt);
+      }
+
+      r.position.addScaledVector(r.velocity, safeDt);
+
+      // Recycle rocks flung past the galaxy rim
+      if (distanceFromCenter(r.position) > G.WORLD_RADIUS * 0.96) {
+        this.destroy(r, now, false);
+        dirty = true;
+        continue;
+      }
+
       _spinQuat.setFromAxisAngle(r.spinAxis, r.spinSpeed * safeDt);
       r.quaternion.premultiply(_spinQuat);
       dirty = true;
@@ -320,7 +390,7 @@ export class Asteroids {
 
       if (now > r.regrowAt) {
         r.orbitAngle = (r.orbitAngle + 1.61803398875 + (r.index % 7) * 0.43) % (Math.PI * 2);
-        this._setOrbitPosition(r);
+        this._resetRockOrbit(r);
 
         const clearOfPlayer =
           !playerPosition || distSq(r.position, playerPosition) > 45 * 45;

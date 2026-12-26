@@ -4927,9 +4927,9 @@ export class MainScene extends Scene3D {
       } else if (braking) {
         // Retro-dampeners brake momentum down to zero without reversing
         this._tmpVel.multiplyScalar(Math.pow(0.06, dt));
-      } else if (!preOrbit.orbitingCoast) {
-        // Low-drag space inertia outside orbital coast so the ship drifts naturally between burns
-        this._tmpVel.multiplyScalar(Math.pow(0.72, dt));
+      } else if (preWell?.type === 'planet' && preWell.inAtmosphere) {
+        // Aerodynamic drag only inside a planet's atmosphere; empty space maintains velocity!
+        this._tmpVel.multiplyScalar(Math.pow(0.84, dt));
       }
 
       // Crashing into an asteroid shatters it and destroys the ship
