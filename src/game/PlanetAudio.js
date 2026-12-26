@@ -365,7 +365,25 @@ export class PlanetAudio {
     droneOscA.start(now);
     droneOscB.start(now);
 
+    // Continuous aerodynamic ship-rush node (strictly silent in vacuum; swells with speed/boost inside a planet's air)
+    const flightSource = ctx.createBufferSource();
+    flightSource.buffer = this._noiseBuffer;
+    flightSource.loop = true;
+    const flightFilter = ctx.createBiquadFilter();
+    flightFilter.type = 'bandpass';
+    flightFilter.frequency.value = 340;
+    flightFilter.Q.value = 0.7;
+    const flightGain = ctx.createGain();
+    flightGain.gain.value = 0.0;
+    flightSource.connect(flightFilter);
+    flightFilter.connect(flightGain);
+    flightGain.connect(this._ambienceBus);
+    flightSource.start(now);
+
     this._windSource = windSource;
+    this._flightSource = flightSource;
+    this._flightFilter = flightFilter;
+    this._flightGain = flightGain;
     this._windFilter = windFilter;
     this._windGain = windGain;
     this._lfoOsc = lfoOsc;
@@ -967,6 +985,90 @@ export class PlanetAudio {
     osc.stop(now + 0.68);
   }
 
+  /** Smoothly modulates atmospheric ship engine/air-rush hum while flying inside a planet's atmosphere. */
+  setShipFlightAudio(active, speedRatio = 0, boosting = false) {
+    if (!this._ctx || !this._flightGain || !this._flightFilter) return;
+    const now = this._ctx.currentTime;
+    const sp = clamp(Number(speedRatio) || 0, 0, 1.5);
+    const targetGain = active ? (0.04 + Math.min(1, sp) * 0.14 + (boosting ? 0.08 : 0)) : 0.0;
+    const targetFreq = active ? 220 + sp * 620 + (boosting ? 420 : 0) : 220;
+    this._flightGain.gain.setTargetAtTime(targetGain, now, active ? 0.14 : 0.25);
+    this._flightFilter.frequency.setTargetAtTime(targetFreq, now, 0.16);
+  }
+
+  /** Aerodynamic plasma rush + low-pressure bass swell when crossing into a planet's atmosphere. */
+  playAtmoEntry() {
+    if (!this._canPlay()) return;
+    const ctx = this._ctx;
+    const now = ctx.currentTime;
+
+    const src = ctx.createBufferSource();
+    src.buffer = this._noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(220, now);
+    filter.frequency.exponentialRampToValueAtTime(1650, now + 0.52);
+    filter.frequency.exponentialRampToValueAtTime(540, now + 0.92);
+    filter.Q.value = 1.1;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.0001, now);
+    ng.gain.linearRampToValueAtTime(0.28, now + 0.28);
+    ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.95);
+    src.connect(filter);
+    filter.connect(ng);
+    ng.connect(this._sfxBus);
+    src.start(now, Math.random() * 2.5, 1.0);
+
+    const sub = ctx.createOscillator();
+    const sg = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(98, now);
+    sub.frequency.exponentialRampToValueAtTime(42, now + 0.65);
+    sg.gain.setValueAtTime(0.0001, now);
+    sg.gain.linearRampToValueAtTime(0.22, now + 0.14);
+    sg.gain.exponentialRampToValueAtTime(0.0001, now + 0.72);
+    sub.connect(sg);
+    sg.connect(this._sfxBus);
+    sub.start(now);
+    sub.stop(now + 0.75);
+  }
+
+  /** Air-thinning decompression sweep into vacuum silence when leaving a planet's atmosphere. */
+  playAtmoExit() {
+    if (!this._canPlay()) return;
+    const ctx = this._ctx;
+    const now = ctx.currentTime;
+
+    const src = ctx.createBufferSource();
+    src.buffer = this._noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1450, now);
+    filter.frequency.exponentialRampToValueAtTime(175, now + 0.75);
+    filter.Q.value = 0.9;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.0001, now);
+    ng.gain.linearRampToValueAtTime(0.22, now + 0.08);
+    ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.78);
+    src.connect(filter);
+    filter.connect(ng);
+    ng.connect(this._sfxBus);
+    src.start(now, Math.random() * 2.5, 0.85);
+
+    const tone = ctx.createOscillator();
+    const tg = ctx.createGain();
+    tone.type = 'triangle';
+    tone.frequency.setValueAtTime(320, now);
+    tone.frequency.exponentialRampToValueAtTime(92, now + 0.62);
+    tg.gain.setValueAtTime(0.0001, now);
+    tg.gain.linearRampToValueAtTime(0.11, now + 0.06);
+    tg.gain.exponentialRampToValueAtTime(0.0001, now + 0.66);
+    tone.connect(tg);
+    tg.connect(this._sfxBus);
+    tone.start(now);
+    tone.stop(now + 0.7);
+  }
+
   dispose() {
     if (this._disposed) return;
     this._disposed = true;
@@ -987,11 +1089,15 @@ export class PlanetAudio {
     };
 
     stopNode(this._windSource);
+    stopNode(this._flightSource);
     stopNode(this._lfoOsc);
     stopNode(this._droneOscA);
     stopNode(this._droneOscB);
 
     this._windSource = null;
+    this._flightSource = null;
+    this._flightFilter = null;
+    this._flightGain = null;
     this._lfoOsc = null;
     this._droneOscA = null;
     this._droneOscB = null;

@@ -2789,6 +2789,9 @@ export class MainScene extends Scene3D {
       dir.normalize();
       // Spawn slightly in front of the player ship so it never obscures the camera
       origin = this.player.position.clone().addScaledVector(dir, 2.2);
+      if (this.nearPlanet?.inAtmosphere || this.landedPlanet) {
+        this.planetAudio?.playBlaster();
+      }
     }
 
     this.spawnProjectile({
@@ -5875,12 +5878,17 @@ export class MainScene extends Scene3D {
         !this.walk.active &&
         !this.planetWalk.active
       ) {
-        if (inAtmo && !this.wasInAtmo && now - this.lastAtmoToastAt > 6000) {
-          this.lastAtmoToastAt = now;
-          this.emitToast(
-            `Entering ${this.nearPlanet.name} atmosphere — descend and touch down gently to land`,
-            'info'
-          );
+        if (inAtmo && !this.wasInAtmo) {
+          this.planetAudio?.playAtmoEntry();
+          if (now - this.lastAtmoToastAt > 6000) {
+            this.lastAtmoToastAt = now;
+            this.emitToast(
+              `Entering ${this.nearPlanet.name} atmosphere — descend and touch down gently to land`,
+              'info'
+            );
+          }
+        } else if (!inAtmo && this.wasInAtmo) {
+          this.planetAudio?.playAtmoExit();
         }
         this.wasInAtmo = inAtmo;
 
@@ -6224,9 +6232,20 @@ export class MainScene extends Scene3D {
       if (planetDef) {
         const atmoThickness = Math.max(1, (planetDef.atmoRadius || planetDef.radius + 30) - planetDef.radius);
         const altFrac = THREE.MathUtils.clamp((this.nearPlanet.altitude || 0) / atmoThickness, 0, 1);
-        intensity = THREE.MathUtils.lerp(0.85, 0.45, altFrac);
+        intensity = THREE.MathUtils.lerp(1.0, 0.72, altFrac);
       }
     }
+
+    const flyingInAtmo = Boolean(
+      this.nearPlanet?.inAtmosphere &&
+        !this.landedPlanet &&
+        !this.planetWalk.active &&
+        !this.walk.active
+    );
+    const speedRatio = flyingInAtmo
+      ? Math.min(1.5, this.playerSpeedDisplay / Math.max(1, GAME_CONSTANTS.PLAYER_SPEED))
+      : 0;
+    this.planetAudio.setShipFlightAudio(flyingInAtmo, speedRatio, Boolean(this.isBoosting));
 
     if (planetDef) {
       this.planetAudio.setPlanetState({

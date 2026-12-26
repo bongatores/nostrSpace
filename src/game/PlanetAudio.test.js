@@ -82,6 +82,10 @@ test('PlanetAudio safely instantiates, toggles mute, updates, and plays all cues
     audio.playBite();
     audio.playTouchdown();
     audio.playLiftoff();
+    audio.playAtmoEntry();
+    audio.playAtmoExit();
+    audio.setShipFlightAudio(true, 0.8, true);
+    audio.setShipFlightAudio(false, 0, false);
   });
 
   // Dispose is idempotent
