@@ -277,12 +277,26 @@ export function stepEnemy(enemy, world, dt, now) {
   let dz = 0;
   let speed = G.ENEMY_PATROL_SPEED;
   let pilotDist = Infinity;
+  let targetBase = null;
+  let baseDist = Infinity;
   const steerTo = (p, weight = 1) => {
     const d = dist(p, pos) || 1;
     dx += ((p.x - pos.x) / d) * weight;
     dy += ((p.y - pos.y) / d) * weight;
     dz += ((p.z - pos.z) / d) * weight;
   };
+
+  if (!pilot && Array.isArray(world.armedBases) && world.armedBases.length > 0) {
+    let bestD = G.BASE_DEFENSE_RANGE + 20;
+    for (const ab of world.armedBases) {
+      const d = dist(ab.position, pos);
+      if (d < bestD) {
+        bestD = d;
+        targetBase = ab;
+      }
+    }
+    if (targetBase) baseDist = bestD;
+  }
 
   if (pilot) {
     pilotDist = dist(pilot.position, pos) || 0.001;
@@ -331,6 +345,25 @@ export function stepEnemy(enemy, world, dt, now) {
     dx = tx * toward + sx * side;
     dy = ty * toward + sy * side;
     dz = tz * toward + sz * side;
+  } else if (targetBase) {
+    // Engage armed base turrets: orbit at standoff distance and return fire
+    const tx = (targetBase.position.x - pos.x) / Math.max(baseDist, 0.001);
+    const ty = (targetBase.position.y - pos.y) / Math.max(baseDist, 0.001);
+    const tz = (targetBase.position.z - pos.z) / Math.max(baseDist, 0.001);
+    const a = brain.orbitAxis;
+    let sx = ty * a.z - tz * a.y;
+    let sy = tz * a.x - tx * a.z;
+    let sz = tx * a.y - ty * a.x;
+    const sl = (Math.hypot(sx, sy, sz) || 1) * brain.orbitDir;
+    sx /= sl;
+    sy /= sl;
+    sz /= sl;
+    const standoff = 44;
+    const toward = Math.max(-1, Math.min(1, (baseDist - standoff) / 14));
+    dx = tx * toward + sx;
+    dy = ty * toward + sy;
+    dz = tz * toward + sz;
+    speed = G.ENEMY_SPEED;
   } else {
     if (brain.state === 'search') {
       if (now > brain.searchUntil || dist(brain.lastKnown, pos) < 12) {
@@ -371,8 +404,13 @@ export function stepEnemy(enemy, world, dt, now) {
   // A pilot can still bait a chasing enemy closer to danger than it would roam by itself
   for (const h of world.blackHoles) avoid(h.position, h.range * (pilot ? 0.95 : 1.3), 5);
   for (const b of world.bases) {
-    // Always steer clear of the solid hull; patrols give the whole defence zone wide berth
-    avoid(b.position, pilot ? G.BASE_RADIUS + 10 : G.BASE_DEFENSE_RANGE + 20, pilot ? 5 : 3);
+    // Always steer clear of the solid hull; patrols give the whole defence zone wide berth unless attacking turrets
+    const attackingThis = targetBase && dist(b.position, targetBase.position) < 2;
+    avoid(
+      b.position,
+      pilot || attackingThis ? G.BASE_RADIUS + 12 : G.BASE_DEFENSE_RANGE + 20,
+      pilot || attackingThis ? 5 : 3
+    );
   }
   for (const k of world.rocks || []) avoid(k.position, k.radius + 12, 4);
   for (const pl of world.planets || []) {
@@ -419,25 +457,38 @@ export function stepEnemy(enemy, world, dt, now) {
     }
   }
 
-  // --- Weapons: lead the pilot's movement, with imperfect aim ---
+  // --- Weapons: lead the pilot's movement, or fire at an armed base's turrets ---
   brain.fireCooldown -= dt;
-  if (
-    !pilot ||
-    brain.state !== 'chase' ||
-    brain.fireCooldown > 0 ||
-    pilotDist > G.ENEMY_FIRE_RANGE
-  ) {
-    return null;
+  if (brain.fireCooldown > 0) return null;
+
+  if (pilot && brain.state === 'chase' && pilotDist <= G.ENEMY_FIRE_RANGE) {
+    brain.fireCooldown = (brain.attackRun ? 1.1 : 2.1) + random() * 1.5;
+    const lead = (pilotDist / G.ENEMY_BULLET_SPEED) * brain.skill;
+    const spread = 0.07;
+    const ax =
+      (pilot.position.x + pilot.velocity.x * lead - pos.x) / pilotDist + (random() - 0.5) * spread;
+    const ay =
+      (pilot.position.y + pilot.velocity.y * lead - pos.y) / pilotDist + (random() - 0.5) * spread;
+    const az =
+      (pilot.position.z + pilot.velocity.z * lead - pos.z) / pilotDist + (random() - 0.5) * spread;
+    const al = Math.hypot(ax, ay, az) || 1;
+    return { x: ax / al, y: ay / al, z: az / al };
   }
-  brain.fireCooldown = (brain.attackRun ? 1.1 : 2.1) + random() * 1.5;
-  const lead = (pilotDist / G.ENEMY_BULLET_SPEED) * brain.skill;
-  const spread = 0.07;
-  const ax =
-    (pilot.position.x + pilot.velocity.x * lead - pos.x) / pilotDist + (random() - 0.5) * spread;
-  const ay =
-    (pilot.position.y + pilot.velocity.y * lead - pos.y) / pilotDist + (random() - 0.5) * spread;
-  const az =
-    (pilot.position.z + pilot.velocity.z * lead - pos.z) / pilotDist + (random() - 0.5) * spread;
-  const al = Math.hypot(ax, ay, az) || 1;
-  return { x: ax / al, y: ay / al, z: az / al };
+
+  if (targetBase && baseDist <= G.ENEMY_FIRE_RANGE + 15) {
+    brain.fireCooldown = 1.6 + random() * 1.4;
+    const bVel = targetBase.velocity || { x: 0, y: 0, z: 0 };
+    const lead = (baseDist / G.ENEMY_BULLET_SPEED) * 0.7;
+    const spread = 0.04;
+    const ax =
+      (targetBase.position.x + bVel.x * lead - pos.x) / baseDist + (random() - 0.5) * spread;
+    const ay =
+      (targetBase.position.y + bVel.y * lead - pos.y) / baseDist + (random() - 0.5) * spread;
+    const az =
+      (targetBase.position.z + bVel.z * lead - pos.z) / baseDist + (random() - 0.5) * spread;
+    const al = Math.hypot(ax, ay, az) || 1;
+    return { x: ax / al, y: ay / al, z: az / al };
+  }
+
+  return null;
 }

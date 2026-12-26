@@ -207,3 +207,41 @@ test('shooting in the direction of a far-away enemy makes it search toward the s
     `searching enemy should fly back toward shot origin (start=${startX}, now=${farEnemy.position.x})`
   );
 });
+
+test('enemies near an armed base circle and shoot at its turrets', () => {
+  const rand = rng(42);
+  const basePos = { x: 0, y: 0, z: 0 };
+  const enemy = {
+    position: { x: 60, y: 5, z: 0 },
+    velocity: { x: 0, y: 0, z: 0 },
+    radius: 1.5,
+    hp: 3,
+    brain: createBrain(rand),
+  };
+  enemy.brain.fireCooldown = 0.05;
+  const world = {
+    players: [],
+    enemies: [enemy],
+    blackHoles: [],
+    bases: [{ position: basePos }],
+    armedBases: [{ position: basePos, velocity: { x: 0, y: 0, z: 0 } }],
+    planets: [],
+    rocks: [],
+    random: rand,
+  };
+  let shots = 0;
+  for (let i = 0; i < 80; i += 1) {
+    const shot = stepEnemy(enemy, world, 0.05, 1000 + i * 50);
+    if (shot) {
+      shots += 1;
+      // Shot must point generally toward the base
+      const toBaseX = basePos.x - enemy.position.x;
+      const toBaseY = basePos.y - enemy.position.y;
+      const toBaseZ = basePos.z - enemy.position.z;
+      const len = Math.hypot(toBaseX, toBaseY, toBaseZ) || 1;
+      const dot = (shot.x * toBaseX + shot.y * toBaseY + shot.z * toBaseZ) / len;
+      assert.ok(dot > 0.85, `enemy shot should aim at armed base (dot=${dot})`);
+    }
+  }
+  assert.ok(shots >= 1, 'enemy near armed base should fire at its turrets');
+});

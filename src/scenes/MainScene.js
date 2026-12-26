@@ -3185,13 +3185,26 @@ export class MainScene extends Scene3D {
         alive: p.alive && p.mode !== 'base', // pilots inside a base are out of reach
       });
     }
+    const bases = Object.values(this.profiles);
+    const armedBases = [];
+    for (const b of bases) {
+      if (b?.userData?.view?.bays?.some((lvl) => lvl > 0)) {
+        armedBases.push({ position: b.position, velocity: this.getBaseVelocity(b) });
+      }
+    }
+    for (const pb of this.planetBases.values()) {
+      if (pb?.group && pb.bays?.some((lvl) => lvl > 0)) {
+        armedBases.push({ position: pb.group.position, velocity: { x: 0, y: 0, z: 0 } });
+      }
+    }
     return {
       players,
       enemies: [...this.enemies.values()],
       blackHoles: this.hazards
         .filter((h) => h.type === 'blackhole')
         .map((h) => ({ position: h.mesh.position, range: h.gravityRange })),
-      bases: Object.values(this.profiles),
+      bases,
+      armedBases,
       planets: PLANET_DEFS,
       rocks: this.asteroids ? this.asteroids.rocks.filter((r) => r.hp > 0) : [],
       random: Math.random,
@@ -3660,6 +3673,92 @@ export class MainScene extends Scene3D {
     this.nearestEnemyDist = nearest;
   }
 
+  /** Applies enemy laser damage to an active turret bay on a space base. */
+  damageSpaceBaseTurret(base, hitPos) {
+    const view = base?.userData?.view;
+    if (!view || !Array.isArray(view.bays)) return;
+    const bays = view.bays;
+    // Pick the active turret bay closest to the impact point
+    let bestBay = -1;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < bays.length; i += 1) {
+      if (bays[i] <= 0) continue;
+      const a = bayAngle(i);
+      const bx = base.position.x + Math.sin(a) * TURRET_RING * BASE_EXTERIOR_SCALE;
+      const bz = base.position.z + Math.cos(a) * TURRET_RING * BASE_EXTERIOR_SCALE;
+      const dSq = (hitPos.x - bx) ** 2 + (hitPos.z - bz) ** 2;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestBay = i;
+      }
+    }
+    if (bestBay < 0) return;
+
+    if (!Array.isArray(base.userData.turretHp)) {
+      base.userData.turretHp = bays.map((lvl) => lvl * 3);
+    }
+    if (base.userData.turretHp[bestBay] <= 0) {
+      base.userData.turretHp[bestBay] = bays[bestBay] * 3;
+    }
+    base.userData.turretHp[bestBay] -= 1;
+
+    if (base.userData.turretHp[bestBay] <= 0) {
+      const nextBays = [...bays];
+      nextBays[bestBay] = Math.max(0, nextBays[bestBay] - 1);
+      base.userData.turretHp[bestBay] = nextBays[bestBay] * 3;
+      this.setTurrets(base, nextBays);
+      this.spawnExplosion(hitPos, 0xf97316, 16);
+
+      if (base.userData.pubkey === this.nostrPubKey) {
+        this.home.bays = nextBays;
+        this.home.unpublished = true;
+        this.home.save();
+        this.emitToast(
+          nextBays[bestBay] === 0
+            ? `Warning: Enemy fire destroyed Turret Bay ${bestBay + 1} on your space base!`
+            : `Warning: Turret Bay ${bestBay + 1} damaged to Level ${nextBays[bestBay]}!`,
+          'warning'
+        );
+        this.pushHudState(true);
+      }
+    }
+  }
+
+  /** Applies enemy laser damage to an active turret bay on a planetary outpost. */
+  damagePlanetBaseTurret(pb, hitPos) {
+    if (!pb || !Array.isArray(pb.bays)) return;
+    const activeBay = pb.bays.findIndex((lvl) => lvl > 0);
+    if (activeBay < 0) return;
+    if (!Array.isArray(pb.turretHp)) {
+      pb.turretHp = pb.bays.map((lvl) => lvl * 3);
+    }
+    if (pb.turretHp[activeBay] <= 0) {
+      pb.turretHp[activeBay] = pb.bays[activeBay] * 3;
+    }
+    pb.turretHp[activeBay] -= 1;
+
+    if (pb.turretHp[activeBay] <= 0) {
+      const nextBays = [...pb.bays];
+      nextBays[activeBay] = Math.max(0, nextBays[activeBay] - 1);
+      pb.turretHp[activeBay] = nextBays[activeBay] * 3;
+      pb.setBays(nextBays);
+      this.spawnExplosion(hitPos, 0xf97316, 14);
+
+      if (pb.isOwn && this.home.planetBase) {
+        this.home.planetBase.bays = nextBays;
+        this.home.planetBase.unpublished = true;
+        this.home.save();
+        this.emitToast(
+          nextBays[activeBay] === 0
+            ? `Warning: Enemy fire destroyed a turret on your ${pb.planetDef?.name || 'planetary'} base!`
+            : `Warning: Planetary base turret damaged to Level ${nextBays[activeBay]}!`,
+          'warning'
+        );
+        this.pushHudState(true);
+      }
+    }
+  }
+
   updateBases(dt, now) {
     const bodies = {
       planets: PLANET_DEFS,
@@ -4016,15 +4115,36 @@ export class MainScene extends Scene3D {
         p.sourceBase
       );
       if (hitBase) {
-        this.spawnExplosion(p.mesh.position, 0xa78bfa, 5);
+        this.spawnExplosion(p.mesh.position, p.owner === 'enemy' ? 0xf97316 : 0xa78bfa, 5);
         const ringMat = hitBase.userData?.defenseRingMat;
         if (ringMat) {
-          ringMat.color.setHex(0xd8b4fe);
+          ringMat.color.setHex(p.owner === 'enemy' ? 0xfb4d6d : 0xd8b4fe);
           ringMat.opacity = 0.95;
+        }
+        if (p.owner === 'enemy') {
+          this.damageSpaceBaseTurret(hitBase, p.mesh.position);
         }
         this.third.scene.remove(p.mesh);
         this.projectiles.splice(i, 1);
         continue;
+      }
+
+      // Enemy bolts can also strike and damage planetary base turrets
+      if (p.owner === 'enemy' && this.planetBases.size > 0) {
+        let hitPb = null;
+        for (const pb of this.planetBases.values()) {
+          if (pb?.group && p.mesh.position.distanceToSquared(pb.group.position) <= 3.2 * 3.2) {
+            hitPb = pb;
+            break;
+          }
+        }
+        if (hitPb) {
+          this.spawnExplosion(p.mesh.position, 0xf97316, 6);
+          this.damagePlanetBaseTurret(hitPb, p.mesh.position);
+          this.third.scene.remove(p.mesh);
+          this.projectiles.splice(i, 1);
+          continue;
+        }
       }
 
       if (p.owner === 'player' || p.owner === 'base') {
