@@ -29,6 +29,7 @@ import { Asteroids } from '../game/Asteroids';
 import { bayAngle, fireInterval, parseTurrets, serializeTurrets } from '../game/base';
 import { BASE_EXTERIOR_SCALE, BaseView, TURRET_RING, buildAstronaut } from '../game/BaseView';
 import { BaseWalk } from '../game/BaseWalk';
+import { DemoDirector } from '../game/DemoDirector';
 import { FlightRig } from '../game/FlightRig';
 import { GalaxyView } from '../game/GalaxyView';
 import { GALAXY_LAYOUT, PLAYER_SPAWN } from '../game/galaxy';
@@ -136,6 +137,10 @@ export class MainScene extends Scene3D {
     // Pilots wait safely in the dock until they launch from the first menu
     this.docked = true;
     this.uiBlocked = true;
+    this.isDemoMode =
+      typeof window !== 'undefined' &&
+      (new URLSearchParams(window.location.search).get('demo') === '1' ||
+        window.location.hash.includes('demo=1'));
   }
 
   /** Called by the UI when a menu opens or closes: menus take the controls, the match goes on. */
@@ -811,7 +816,19 @@ export class MainScene extends Scene3D {
     this.planets = new PlanetSystem(this.third.scene);
     this.wildlife = new PlanetWildlifeManager(this.third.scene);
     this.asteroids = new Asteroids(this.third.scene);
-    this.subscribeNostrEvents();
+    if (this.isDemoMode) {
+      this.demoDirector = new DemoDirector(this);
+      this.demoDirector.start();
+      if (typeof window !== 'undefined') {
+        window.__NOSTRSPACE_DEMO__ = {
+          ready: true,
+          setupShot: (name) => this.demoDirector.setupShot(name),
+          step: (dt) => this.demoDirector.step(dt),
+        };
+      }
+    } else {
+      this.subscribeNostrEvents();
+    }
 
     this.ready = true;
     this.pushHudState(true);
@@ -4524,6 +4541,7 @@ export class MainScene extends Scene3D {
   }
 
   update(time, delta) {
+    if (this.isDemoMode) return;
     const dt = Math.min((delta || 16) / 1000, 0.05);
     const now = performance.now();
 

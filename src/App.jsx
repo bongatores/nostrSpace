@@ -25,6 +25,10 @@ function parseInitialJoinCode() {
 }
 
 function App() {
+  const isDemoMode =
+    typeof window !== 'undefined' &&
+    (new URLSearchParams(window.location.search).get('demo') === '1' ||
+      window.location.hash.includes('demo=1'));
   const [phaserInitialized, setPhaserInitialized] = useState(false);
   const [peerReady, setPeerReady] = useState(null); // { instance, id }
   const [enteredGame, setEnteredGame] = useState(false);
@@ -41,6 +45,11 @@ function App() {
 
   // Initialize PeerJS once with proper cleanup
   useEffect(() => {
+    if (isDemoMode) {
+      setPeerReady({ instance: null, id: 'demo_pilot' });
+      return undefined;
+    }
+
     const newPeer = new Peer();
     let active = true;
 
@@ -89,8 +98,12 @@ function App() {
       scale: {
         mode: Phaser.Scale.FIT,
         autoCenter: Phaser.Scale.CENTER_BOTH,
-        width: window.innerWidth * Math.max(1, window.devicePixelRatio / 2),
-        height: window.innerHeight * Math.max(1, window.devicePixelRatio / 2),
+        width: isDemoMode
+          ? window.innerWidth
+          : window.innerWidth * Math.max(1, window.devicePixelRatio / 2),
+        height: isDemoMode
+          ? window.innerHeight
+          : window.innerHeight * Math.max(1, window.devicePixelRatio / 2),
       },
       scene,
       ...Canvas({ antialias: true }),
@@ -208,15 +221,15 @@ function App() {
 
   // Populate public lobbies automatically once the scene is ready
   useEffect(() => {
-    if (!sceneReady) return;
+    if (!sceneReady || isDemoMode) return;
     handleRefreshLobbies();
-  }, [sceneReady, handleRefreshLobbies]);
+  }, [sceneReady, isDemoMode, handleRefreshLobbies]);
 
   // Menus take the controls; stay docked until a lobby is entered
   useEffect(() => {
-    if (!sceneReady) return;
+    if (!sceneReady || isDemoMode) return;
     mainSceneRef.current?.setUiBlocked?.(!enteredGame || showLobby || Boolean(inspectedBase));
-  }, [sceneReady, enteredGame, showLobby, inspectedBase]);
+  }, [sceneReady, isDemoMode, enteredGame, showLobby, inspectedBase]);
 
   return (
     <div
@@ -236,7 +249,7 @@ function App() {
         </div>
       )}
 
-      {sceneReady && enteredGame && (
+      {!isDemoMode && sceneReady && enteredGame && (
         <GameHUD
           hudState={hudState}
           showInstructions={showLobby}
@@ -250,7 +263,7 @@ function App() {
         />
       )}
 
-      {showLobby && sceneReady && (
+      {!isDemoMode && showLobby && sceneReady && (
         <LobbyModal
           inGame={enteredGame}
           onClose={enteredGame ? handleCloseLobby : undefined}
@@ -270,7 +283,7 @@ function App() {
         />
       )}
 
-      {inspectedBase && !showLobby && (
+      {!isDemoMode && inspectedBase && !showLobby && (
         <BaseInfoModal
           base={inspectedBase}
           onClose={handleCloseBaseModal}
