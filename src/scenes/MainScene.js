@@ -3458,6 +3458,14 @@ export class MainScene extends Scene3D {
             0.35
           );
         }
+        // Solid enemy-vs-asteroid collision: enemies deflect & shatter rocks instead of clipping through them
+        const hitRock = this.asteroids?.at(a.position, a.radius);
+        if (hitRock) {
+          resolveSphereStatic(a.position, a.velocity, a.radius, hitRock.position, hitRock.radius, 0.45);
+          this.spawnExplosion(hitRock.position, 0xf97316, 12);
+          this.asteroids.destroy(hitRock, now);
+          this.damageEnemy(a, 1, null, 'asteroid');
+        }
       }
       this.syncEnemies(now);
     }

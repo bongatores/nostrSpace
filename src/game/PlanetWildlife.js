@@ -1176,7 +1176,57 @@ export class PlanetWildlifeManager {
       }
 
       this._applyFlashState(c, now < c.hitFlashUntil);
-      this._syncCreatureTransform(c, hopOffset);
+      c._hopOffset = hopOffset;
+    }
+
+    // Physical spherical separation: creatures never pass through each other or clip inside the player
+    const planetR = this.planet.radius;
+    for (let pass = 0; pass < 2; pass += 1) {
+      for (let i = 0; i < this.creatures.length; i += 1) {
+        const a = this.creatures[i];
+        for (let j = i + 1; j < this.creatures.length; j += 1) {
+          const b = this.creatures[j];
+          const minDist = (a.hitRadius + b.hitRadius) * 1.25;
+          const dx = (b.up.x - a.up.x) * planetR;
+          const dy = (b.up.y - a.up.y) * planetR;
+          const dz = (b.up.z - a.up.z) * planetR;
+          const dist = Math.hypot(dx, dy, dz);
+          if (dist < minDist) {
+            const overlap = (minDist - dist) * 0.52;
+            const dirB = dist > 1e-4
+              ? { x: dx / dist, y: dy / dist, z: dz / dist }
+              : anyTangent(a.up);
+            const dirA = { x: -dirB.x, y: -dirB.y, z: -dirB.z };
+            tangentOnSphere(a.up, dirA);
+            tangentOnSphere(b.up, dirB);
+            glideOnSphere(a.up, dirA, overlap, planetR);
+            glideOnSphere(b.up, dirB, overlap, planetR);
+            tangentOnSphere(a.up, a.forward);
+            tangentOnSphere(b.up, b.forward);
+          }
+        }
+        if (hasPlayerLocal) {
+          const minPlayerDist = a.hitRadius + 0.45;
+          const pdx = (a.up.x - _pLocalDir.x) * planetR;
+          const pdy = (a.up.y - _pLocalDir.y) * planetR;
+          const pdz = (a.up.z - _pLocalDir.z) * planetR;
+          const pDist = Math.hypot(pdx, pdy, pdz);
+          if (pDist < minPlayerDist) {
+            const push = minPlayerDist - pDist;
+            const away = pDist > 1e-4
+              ? { x: pdx / pDist, y: pdy / pDist, z: pdz / pDist }
+              : anyTangent(a.up);
+            tangentOnSphere(a.up, away);
+            glideOnSphere(a.up, away, push, planetR);
+            tangentOnSphere(a.up, a.forward);
+          }
+        }
+      }
+    }
+
+    for (let i = 0; i < this.creatures.length; i += 1) {
+      const c = this.creatures[i];
+      this._syncCreatureTransform(c, c._hopOffset || 0);
     }
   }
 

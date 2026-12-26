@@ -1778,12 +1778,28 @@ export class DemoDirector {
     this._orientShipAlong(shipPos, shipFwd, UP, bank);
     this._setThrusters(1.0, true);
 
-    // Tumble canyon asteroids and shatter targeted boulders on cue
+    // Tumble canyon asteroids and enforce physical clearance (never pass through player or enemy hulls!)
     for (let i = 0; i < this._apocRocks.length; i += 1) {
       const rock = this._apocRocks[i];
       rock.mesh.rotation.x += dt * rock.spinX;
       rock.mesh.rotation.y += dt * rock.spinY;
-      if (!rock.shattered && rock.shatterAt != null && this.elapsed >= rock.shatterAt) {
+      if (rock.shattered) continue;
+
+      const rRad = rock.mesh.scale.x * 1.05;
+      // Keep non-shattering rocks physically clear of the player's hull so the ship weaves cleanly past them
+      const toRock = rock.mesh.position.clone().sub(shipPos);
+      const minShipDist = rRad + 1.05;
+      const shipDist = toRock.length();
+      if (shipDist < minShipDist) {
+        if (shipDist > 1e-4) {
+          toRock.divideScalar(shipDist);
+        } else {
+          toRock.copy(corridorRight);
+        }
+        rock.mesh.position.copy(shipPos).addScaledVector(toRock, minShipDist);
+      }
+
+      if (rock.shatterAt != null && this.elapsed >= rock.shatterAt) {
         rock.shattered = true;
         rock.mesh.visible = false;
         const rp = rock.mesh.position.clone();
@@ -1814,6 +1830,20 @@ export class DemoDirector {
         .addScaledVector(corridorFwd, eAlong)
         .addScaledVector(corridorRight, eLat)
         .addScaledVector(UP, eY);
+
+      // Physical clearance between diving enemy interceptors and canyon boulders
+      for (let rIdx = 0; rIdx < this._apocRocks.length; rIdx += 1) {
+        const rock = this._apocRocks[rIdx];
+        if (rock.shattered) continue;
+        const minR = rock.mesh.scale.x * 1.05 + 1.65;
+        const diff = ePos.clone().sub(rock.mesh.position);
+        const d = diff.length();
+        if (d < minR) {
+          if (d > 1e-4) diff.divideScalar(d);
+          else diff.copy(UP);
+          ePos.copy(rock.mesh.position).addScaledVector(diff, minR);
+        }
+      }
 
       const eFwd = shipPos
         .clone()
