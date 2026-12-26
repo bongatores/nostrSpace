@@ -5,6 +5,8 @@ import {
   parseTelegramStartLobby,
   buildLobbyInviteUrl,
   isTelegramMobile,
+  getTelegramProfile,
+  getNostrSafeHostName,
 } from './telegram.js'
 import { isAdsGramAvailable, showAdsGramRewardedAd } from './adsgram.js'
 
@@ -45,6 +47,49 @@ test('buildLobbyInviteUrl builds standard web URL outside Telegram or without bo
     pathname: '/',
   })
   assert.equal(fallbackUrl, 'https://nostr-space.vercel.app/#/?lobby=peer-77')
+})
+
+test('getTelegramProfile extracts local Telegram profile and getNostrSafeHostName redacts it from Nostr relays', () => {
+  const originalWindow = globalThis.window
+  try {
+    assert.equal(getTelegramProfile(), null)
+
+    globalThis.window = {
+      Telegram: {
+        WebApp: {
+          initData: 'user=1',
+          initDataUnsafe: {
+            user: {
+              first_name: 'Henrique',
+              last_name: 'Silva',
+              username: 'henrique_tg',
+              photo_url: 'https://t.me/i/userpic/320/avatar.jpg',
+            },
+          },
+        },
+      },
+    }
+
+    assert.deepEqual(getTelegramProfile(), {
+      name: 'Henrique Silva',
+      username: 'henrique_tg',
+      photoUrl: 'https://t.me/i/userpic/320/avatar.jpg',
+    })
+
+    // On Telegram, Nostr relay hostName must NEVER contain Telegram name or username
+    const safeTgName = getNostrSafeHostName('Henrique Silva', 'abcdef1234567890', true)
+    assert.equal(safeTgName, 'Pilot-abcdef')
+    assert.equal(safeTgName.includes('Henrique'), false)
+
+    // Outside Telegram, regular Nostr callsign is preserved
+    assert.equal(getNostrSafeHostName('StarLord', 'abcdef1234567890', false), 'StarLord')
+  } finally {
+    if (originalWindow === undefined) {
+      delete globalThis.window
+    } else {
+      globalThis.window = originalWindow
+    }
+  }
 })
 
 test('isTelegramMobile allows only mobile Telegram clients and rejects desktop/web', () => {

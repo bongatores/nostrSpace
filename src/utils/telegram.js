@@ -23,6 +23,29 @@ export function getTelegramUserName() {
   return String(user.username || '').trim()
 }
 
+export function getTelegramProfile() {
+  if (!isTelegramMiniApp()) return null
+  const user = window.Telegram?.WebApp?.initDataUnsafe?.user
+  if (!user) return null
+  const name = getTelegramUserName() || 'Telegram Pilot'
+  const username = String(user.username || '').trim()
+  const rawPhoto = typeof user.photo_url === 'string' ? user.photo_url.trim() : ''
+  const photoUrl = /^https:\/\//i.test(rawPhoto) ? rawPhoto : ''
+  return { name, username, photoUrl }
+}
+
+/**
+ * Returns a relay-safe host display name for Nostr announcements.
+ * On Telegram, never leaks the player's Telegram name/username to public Nostr relays.
+ */
+export function getNostrSafeHostName(playerName, pubkey, isTelegram = isTelegramMiniApp()) {
+  if (!isTelegram) {
+    return String(playerName || '').trim() || 'Pilot'
+  }
+  const suffix = String(pubkey || '').replace(/[^a-f0-9]/gi, '').slice(0, 6)
+  return suffix ? `Pilot-${suffix}` : 'Space Pilot'
+}
+
 export function parseTelegramStartLobby(startParam) {
   if (typeof startParam !== 'string') return ''
   const trimmed = startParam.trim()
@@ -75,6 +98,7 @@ export function initTelegramMiniApp() {
   return {
     isTelegram: isTelegramMiniApp(),
     userName: getTelegramUserName(),
+    profile: getTelegramProfile(),
     startLobbyId: getTelegramStartLobby(),
   }
 }

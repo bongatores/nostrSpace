@@ -52,6 +52,7 @@ export const LobbyModal = ({
   hasNostrExtension,
   playerName = '',
   initialCallsign = '',
+  telegramProfile = null,
   currentLobby = null,
   onCopyInvite,
   onOpenZap,
@@ -216,7 +217,53 @@ export const LobbyModal = ({
         {/* Tab Content */}
         {activeTab === 'play' && (
           <div className="space-y-4">
-            {/* Nostr Identity Bar */}
+            {/* Pilot Identity Bar: Telegram Profile (private) on Telegram, Nostr Identity on Web */}
+            {telegramProfile ? (
+              <div className="rounded-xl border border-sky-400/35 bg-sky-950/25 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    {telegramProfile.photoUrl ? (
+                      <img
+                        src={telegramProfile.photoUrl}
+                        alt={telegramProfile.name}
+                        className="h-9 w-9 shrink-0 rounded-full border border-sky-300/50 object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-sky-300/40 bg-sky-500/25 text-sm font-bold text-sky-100">
+                        {(telegramProfile.name || 'T').slice(0, 1).toUpperCase()}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-bold text-sky-100">
+                        {telegramProfile.name}
+                      </div>
+                      <div className="truncate text-[11px] text-sky-300/80">
+                        {telegramProfile.username ? `@${telegramProfile.username}` : 'Telegram Pilot'}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-200">
+                    Private · Never sent to Nostr
+                  </span>
+                </div>
+
+                <div className="mt-3 flex items-center gap-2">
+                  <label htmlFor="nostr-callsign" className="shrink-0 text-xs font-medium text-slate-300">
+                    Pilot Name
+                  </label>
+                  <input
+                    id="nostr-callsign"
+                    type="text"
+                    value={callsign}
+                    onChange={handleCallsignChange}
+                    onKeyDown={stopInputHotkeys}
+                    maxLength={28}
+                    placeholder={telegramProfile.name || 'Pilot callsign'}
+                    className="w-full rounded-lg border border-sky-400/30 bg-slate-900/90 px-3 py-1.5 text-sm text-white placeholder-slate-500 outline-none transition focus:border-sky-400 focus:ring-1 focus:ring-sky-400/40"
+                  />
+                </div>
+              </div>
+            ) : (
             <div className="rounded-xl border border-violet-400/30 bg-violet-950/25 p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -287,6 +334,7 @@ export const LobbyModal = ({
                 )}
               </div>
             </div>
+            )}
 
             {/* Active Lobby Banner when already in a lobby */}
             {inGame && currentLobby && (

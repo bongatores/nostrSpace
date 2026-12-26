@@ -46,6 +46,7 @@ function App() {
   const [loadingLobbies, setLoadingLobbies] = useState(false);
   const [initialJoinCode, setInitialJoinCode] = useState(() => parseInitialJoinCode());
   const [telegramCallsign, setTelegramCallsign] = useState('');
+  const [telegramProfile, setTelegramProfile] = useState(null);
   const [adsGramReady, setAdsGramReady] = useState(() => isAdsGramAvailable());
   const [watchingAd, setWatchingAd] = useState(false);
   const [showZapModal, setShowZapModal] = useState(false);
@@ -59,6 +60,9 @@ function App() {
   // Initialize Telegram Mini App integration on mount
   useEffect(() => {
     const tg = initTelegramMiniApp();
+    if (tg?.profile) {
+      setTelegramProfile(tg.profile);
+    }
     if (tg?.startLobbyId) {
       setInitialJoinCode((prev) => prev || tg.startLobbyId);
     }
@@ -407,6 +411,7 @@ function App() {
             adsGramReady={adsGramReady}
             watchingAd={watchingAd}
             onWatchRewardedAd={handleWatchRewardedAd}
+            telegramProfile={telegramProfile}
             currentLobby={hudState?.lobby || null}
           />
         </>
@@ -426,6 +431,7 @@ function App() {
           hasNostrExtension={typeof window !== 'undefined' && Boolean(window.nostr)}
           playerName={hudState?.playerName || ''}
           initialCallsign={telegramCallsign}
+          telegramProfile={telegramProfile}
           currentLobby={hudState?.lobby || null}
           onCopyInvite={handleCopyInvite}
           onOpenZap={handleOpenZap}

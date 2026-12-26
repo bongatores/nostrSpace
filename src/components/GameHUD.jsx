@@ -128,6 +128,7 @@ export const GameHUD = ({
   adsGramReady = false,
   watchingAd = false,
   onWatchRewardedAd,
+  telegramProfile = null,
   currentLobby,
 }) => {
   const hud = { ...initialHud, ...(hudState || {}) };
@@ -147,7 +148,10 @@ export const GameHUD = ({
   const hpPct = (hud.hp / hud.maxHp) * 100;
   const hpColor = hpPct > 55 ? 'bg-emerald-400' : hpPct > 25 ? 'bg-amber-400' : 'bg-rose-500';
   const PANEL = hud.touch ? PANEL_TOUCH : PANEL_DESKTOP;
-  const status = hud.connected
+  const tgProfile = telegramProfile || hud.telegramProfile || null;
+  const status = tgProfile
+    ? 'Telegram Pilot'
+    : hud.connected
     ? hud.isEphemeral
       ? 'Temporary Nostr key'
       : 'Nostr connected'
@@ -314,11 +318,31 @@ export const GameHUD = ({
               hud.touch ? 'gap-1.5 px-2 py-1' : 'gap-3 px-3.5 py-2'
             } ${PANEL}`}
           >
-            <div
-              className={`shrink-0 rounded-full ${hud.touch ? 'h-2 w-2' : 'h-2.5 w-2.5'} ${
-                hud.connected ? 'bg-emerald-400' : hud.connecting ? 'animate-pulse bg-amber-400' : 'bg-slate-500'
-              }`}
-            />
+            {tgProfile ? (
+              tgProfile.photoUrl ? (
+                <img
+                  src={tgProfile.photoUrl}
+                  alt={tgProfile.name}
+                  className={`shrink-0 rounded-full border border-sky-300/50 object-cover ${
+                    hud.touch ? 'h-5 w-5' : 'h-7 w-7'
+                  }`}
+                />
+              ) : (
+                <div
+                  className={`flex shrink-0 items-center justify-center rounded-full border border-sky-300/40 bg-sky-500/30 font-bold text-sky-100 ${
+                    hud.touch ? 'h-5 w-5 text-[10px]' : 'h-7 w-7 text-xs'
+                  }`}
+                >
+                  {(tgProfile.name || hud.playerName || 'T').slice(0, 1).toUpperCase()}
+                </div>
+              )
+            ) : (
+              <div
+                className={`shrink-0 rounded-full ${hud.touch ? 'h-2 w-2' : 'h-2.5 w-2.5'} ${
+                  hud.connected ? 'bg-emerald-400' : hud.connecting ? 'animate-pulse bg-amber-400' : 'bg-slate-500'
+                }`}
+              />
+            )}
             <div className={`${hud.touch ? 'max-w-28' : 'max-w-60'} whitespace-nowrap leading-tight`}>
               <div className={`truncate font-semibold text-cyan-100 ${hud.touch ? 'text-[11px]' : 'text-sm'}`}>
                 {hud.playerName}

@@ -16,6 +16,7 @@ import {
   connectNostrWallet as connectWallet,
   generateEphemeralKeys as generateKeys,
 } from '../utils';
+import { getNostrSafeHostName, getTelegramProfile } from '../utils/telegram';
 import { GAME_CONSTANTS, NOSTR_CONSTANTS, TEXTURE_PATHS } from '../game/constants';
 import {
   ENEMY_STATES,
@@ -440,6 +441,7 @@ export class MainScene extends Scene3D {
       connected: this.connected,
       connecting: this.connecting,
       playerName: this.playerName,
+      telegramProfile: getTelegramProfile(),
       pubkey: this.nostrPubKey,
       npub,
       isEphemeral: this.isEphemeral,
@@ -663,7 +665,7 @@ export class MainScene extends Scene3D {
   }
 
   async sendEnteredGameMsg() {
-    if (!this.nostrPubKey) return;
+    if (!this.nostrPubKey || this.lobby?.isPublic === false) return;
     try {
       const event = {
         kind: NOSTR_CONSTANTS.KIND_ENTERED_GAME,
@@ -1950,7 +1952,7 @@ export class MainScene extends Scene3D {
           ['t', NOSTR_CONSTANTS.NOSTR_SPACE_LOBBY_TAG],
           ['peerJsId', this.peerId],
           ['lobbyName', this.lobby.name],
-          ['hostName', this.playerName],
+          ['hostName', getNostrSafeHostName(this.playerName, this.nostrPubKey)],
           ['players', String(activePlayers)],
           ['maxPlayers', String(GAME_CONSTANTS.MAX_LOBBY_PLAYERS)],
         ],
