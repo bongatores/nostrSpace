@@ -566,6 +566,24 @@ export class DemoDirector {
         cam.fov = 58;
         cam.updateProjectionMatrix();
       }
+    } else if (name === 'blackhole_doom') {
+      const coreBh = GALAXY_LAYOUT.blackHoles[0];
+      const corePos = new THREE.Vector3(coreBh.position.x, coreBh.position.y, coreBh.position.z);
+      this._state = {
+        corePos,
+        horizonR: coreBh.horizonRadius || 32,
+        destroyed: false,
+        nextSpark: 0.2,
+        boomPos: null,
+        camAtBoom: null,
+      };
+      scene.playerShipModel?.setLandingGear(0);
+      this._setThrusters(1, true);
+      if (scene.shipPivot) scene.shipPivot.visible = true;
+      if (cam.isPerspectiveCamera) {
+        cam.fov = 60;
+        cam.updateProjectionMatrix();
+      }
     }
 
     // Immediately stage frame 0 so hi-res planets & sky dome initialize cleanly
@@ -607,6 +625,9 @@ export class DemoDirector {
         break;
       case 'outro':
         this._stepOutro(safeDt, cam);
+        break;
+      case 'blackhole_doom':
+        this._stepBlackHoleDoom(safeDt, cam);
         break;
       default:
         break;
@@ -1084,5 +1105,111 @@ export class DemoDirector {
 
     cam.up.set(0, 1, 0);
     cam.lookAt(lookTarget);
+  }
+
+  _stepBlackHoleDoom(dt, cam) {
+    const { scene } = this;
+    const { corePos, horizonR } = this._state;
+    const boomTime = 4.25;
+
+    if (this.elapsed < boomTime) {
+      const p = clamp01(this.elapsed / boomTime);
+      // Accelerating inward spiral toward Cypher Core's event horizon
+      const r = THREE.MathUtils.lerp(132, horizonR + 1.2, Math.pow(p, 1.38));
+      const ang = 0.25 + p * 1.45;
+      const y = THREE.MathUtils.lerp(22, 2.5, p) + Math.sin(this.elapsed * 3.1) * 1.2;
+
+      const shipPos = this._vA.set(
+        corePos.x + Math.cos(ang) * r,
+        corePos.y + y,
+        corePos.z + Math.sin(ang) * r
+      );
+
+      // Compute spiral tangent pointing into the black hole
+      const pNext = clamp01((this.elapsed + 0.04) / boomTime);
+      const rNext = THREE.MathUtils.lerp(132, horizonR + 1.2, Math.pow(pNext, 1.38));
+      const angNext = 0.25 + pNext * 1.45;
+      const yNext = THREE.MathUtils.lerp(22, 2.5, pNext);
+      const nextPos = this._vB.set(
+        corePos.x + Math.cos(angNext) * rNext,
+        corePos.y + yNext,
+        corePos.z + Math.sin(angNext) * rNext
+      );
+      const shipFwd = nextPos.clone().sub(shipPos).normalize();
+      const toCore = corePos.clone().sub(shipPos).normalize();
+      // Mix forward toward core as gravity overwhelms the ship
+      shipFwd.lerp(toCore, smoothstep(0.45, 0.98, p)).normalize();
+
+      // Violent gravitational turbulence near the event horizon
+      const turb = smoothstep(0.35, 1.0, p);
+      const bank = 0.32 + Math.sin(this.elapsed * 18.0) * 0.42 * turb;
+      this._orientShipAlong(shipPos, shipFwd, UP, bank);
+      this._setThrusters(1.0, true);
+
+      // Accretion plasma heat glow around hull + sparks
+      if (scene.reentryMesh) {
+        scene.reentryMesh.visible = p > 0.35;
+        if (scene.reentryMesh.visible) {
+          const heat = smoothstep(0.35, 1.0, p);
+          scene.reentryMesh.material.opacity = 0.14 + heat * 0.42;
+          scene.reentryMesh.material.color.setHex(heat > 0.65 ? 0xfb4d6d : 0xc084fc);
+          const s = 0.85 + Math.sin(this.elapsed * 32) * 0.08;
+          scene.reentryMesh.scale.set(s, s, s);
+        }
+      }
+      if (p > 0.3 && this.elapsed >= this._state.nextSpark) {
+        this._state.nextSpark = this.elapsed + 0.05;
+        const backDir = shipFwd.clone().negate();
+        const rightDir = new THREE.Vector3().crossVectors(UP, shipFwd).normalize();
+        this._spawnReentrySpark(shipPos, backDir, rightDir, p);
+      }
+
+      // Pull camera out slightly as we near the horizon so the blazing Einstein ring frames the explosion!
+      const rightDir = new THREE.Vector3().crossVectors(UP, shipFwd).normalize();
+      const shake = turb * 0.14;
+      const backPull = THREE.MathUtils.lerp(3.0, 15.5, smoothstep(0.45, 1.0, p));
+      const sidePull = THREE.MathUtils.lerp(1.3, 6.2, smoothstep(0.45, 1.0, p));
+      const upPull = THREE.MathUtils.lerp(0.9, 4.2, smoothstep(0.45, 1.0, p));
+      const camPos = shipPos
+        .clone()
+        .addScaledVector(shipFwd, -backPull)
+        .addScaledVector(rightDir, sidePull)
+        .add(new THREE.Vector3(
+          Math.sin(this.elapsed * 39) * shake,
+          upPull + Math.cos(this.elapsed * 43) * shake,
+          0
+        ));
+      cam.position.copy(camPos);
+      cam.up.set(0, 1, 0);
+      const look = shipPos.clone().lerp(corePos, 0.35 + p * 0.3);
+      cam.lookAt(look);
+
+      this._state.boomPos = shipPos.clone();
+      this._state.camAtBoom = camPos.clone();
+    } else {
+      // Detonate ship in a massive violet/crimson singularity explosion!
+      if (!this._state.destroyed) {
+        this._state.destroyed = true;
+        if (scene.shipPivot) scene.shipPivot.visible = false;
+        if (scene.reentryMesh) scene.reentryMesh.visible = false;
+        this._setThrusters(0);
+        const bp = this._state.boomPos || corePos.clone().add(new THREE.Vector3(horizonR + 2, 2, 0));
+        scene.spawnShipDestructionEffect(bp, true);
+        scene.spawnExplosion(bp, 0xc084fc, 28);
+        scene.spawnExplosion(bp, 0xfb4d6d, 20);
+      }
+
+      // Chilling slow pullback from the swirling singularity & fading shockwave
+      const afterT = easeInOutCubic(clamp01((this.elapsed - boomTime) / 3.15));
+      const startCam = this._state.camAtBoom || corePos.clone().add(new THREE.Vector3(60, 18, 40));
+      const outDir = startCam.clone().sub(corePos).normalize();
+      const endCam = corePos
+        .clone()
+        .addScaledVector(outDir, 145)
+        .add(new THREE.Vector3(0, 34, 0));
+      cam.position.lerpVectors(startCam, endCam, afterT);
+      cam.up.set(0, 1, 0);
+      cam.lookAt(corePos);
+    }
   }
 }
