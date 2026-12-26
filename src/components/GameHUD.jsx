@@ -510,7 +510,7 @@ export const GameHUD = ({
                   touch={hud.touch}
                   onClick={() => onAction('exitPlanetBase')}
                 />
-                {hud.onFoot.own && hud.onFoot.planetBaseNextCost != null && (
+                {!hud.onFoot.isSpaceBase && hud.onFoot.own && hud.onFoot.planetBaseNextCost != null && (
                   <Action
                     keyName="U"
                     label={`Upgrade turret (${hud.onFoot.planetBaseNextCost} alloy)`}
@@ -524,8 +524,8 @@ export const GameHUD = ({
                 <div className={`flex items-center gap-3 whitespace-nowrap px-3.5 py-1.5 text-xs text-slate-300 ${PANEL}`}>
                   <span><Key>Mouse</Key> Aim</span>
                   <span>Hold <Key>F</Key> / Click Rapid Fire</span>
-                  <span><Key>U</Key> Upgrade</span>
-                  <span><Key>E</Key> Exit base</span>
+                  {!hud.onFoot.isSpaceBase && <span><Key>U</Key> Upgrade</span>}
+                  <span><Key>E</Key> {hud.onFoot.isSpaceBase ? 'Exit gun' : 'Exit base'}</span>
                 </div>
               )}
             </div>
