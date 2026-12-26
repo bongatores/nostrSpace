@@ -27,6 +27,13 @@ import {
 } from '../game/enemyAI';
 import { Asteroids } from '../game/Asteroids';
 import { bayAngle, fireInterval, parseTurrets, serializeTurrets } from '../game/base';
+import {
+  bodyOrbitRadii,
+  computeBaseOrbitPosition,
+  createBaseOrbitState,
+  findGoverningBody,
+  stepBaseOrbit,
+} from '../game/baseOrbit';
 import { BASE_EXTERIOR_SCALE, BaseView, TURRET_RING, buildAstronaut } from '../game/BaseView';
 import { BaseWalk } from '../game/BaseWalk';
 import { DemoDirector } from '../game/DemoDirector';
@@ -2874,10 +2881,24 @@ export class MainScene extends Scene3D {
     return body;
   }
 
-  /** Attaches an orbital station to a non-crossing orbit around a nearby planet, star, or black hole. */
+  /** Attaches an orbital station to a 3D orbit around the nearest planet, star, or black hole. */
   attachBaseOrbit(base, { preservePosition = false } = {}) {
-    if (!base) return;
+    if (!base) return null;
     const pos = base.position;
+    const bodies = {
+      planets: PLANET_DEFS,
+      stars: GALAXY_LAYOUT.systems,
+      blackHoles: GALAXY_LAYOUT.blackHoles,
+    };
+
+    if (preservePosition) {
+      const governing = findGoverningBody(pos, bodies);
+      if (!governing) return null;
+      base.rotation.set(0, 0, 0);
+      const orbit = createBaseOrbitState(pos, governing);
+      base.userData.orbit = orbit;
+      return orbit;
+    }
 
     const candidates = [];
     for (const body of PLANET_DEFS) {
@@ -2899,65 +2920,8 @@ export class MainScene extends Scene3D {
       candidates.push({ type: 'blackhole', ref: body, distSq: dx * dx + dy * dy + dz * dz });
     }
 
-    if (candidates.length === 0) return;
+    if (candidates.length === 0) return null;
     candidates.sort((a, b) => a.distSq - b.distSq);
-
-    if (preservePosition) {
-      // Only push outward if the claimed spot is literally inside a planet, star, or black hole
-      for (const pl of PLANET_DEFS) {
-        const minR = pl.atmoRadius + 4;
-        const dx = pos.x - pl.position.x;
-        const dy = pos.y - pl.position.y;
-        const dz = pos.z - pl.position.z;
-        const dist = Math.hypot(dx, dy, dz);
-        if (dist < minR) {
-          const s = minR / Math.max(dist, 0.001);
-          pos.set(pl.position.x + dx * s, pl.position.y + dy * s, pl.position.z + dz * s);
-        }
-      }
-      for (const st of GALAXY_LAYOUT.systems) {
-        const minR = st.sunRadius * 2.5 + 8;
-        const dx = pos.x - st.position.x;
-        const dy = pos.y - st.position.y;
-        const dz = pos.z - st.position.z;
-        const dist = Math.hypot(dx, dy, dz);
-        if (dist < minR) {
-          const s = minR / Math.max(dist, 0.001);
-          pos.set(st.position.x + dx * s, st.position.y + dy * s, st.position.z + dz * s);
-        }
-      }
-      for (const bh of GALAXY_LAYOUT.blackHoles) {
-        const minR = (bh.dangerRadius || 84) + 12;
-        const dx = pos.x - bh.position.x;
-        const dy = pos.y - bh.position.y;
-        const dz = pos.z - bh.position.z;
-        const dist = Math.hypot(dx, dy, dz);
-        if (dist < minR) {
-          const s = minR / Math.max(dist, 0.001);
-          pos.set(bh.position.x + dx * s, bh.position.y + dy * s, bh.position.z + dz * s);
-        }
-      }
-
-      const nearest = candidates[0];
-      const center = nearest.ref.position;
-      const dx = pos.x - center.x;
-      const dy = pos.y - center.y;
-      const dz = pos.z - center.z;
-      const orbitRadius = Math.max(1, Math.hypot(dx, dz));
-      const orbitAngle = Math.atan2(dz, dx);
-      const orbitY = dy;
-      const orbitSpeed = 0.06 / Math.pow(Math.max(10, orbitRadius), 0.65);
-
-      base.userData.orbit = {
-        bodyType: nearest.type,
-        bodyRef: nearest.ref,
-        orbitRadius,
-        orbitAngle,
-        orbitY,
-        orbitSpeed,
-      };
-      return;
-    }
 
     // Count how many OTHER bases currently orbit each celestial body
     const orbitCounts = new Map();
@@ -3031,21 +2995,63 @@ export class MainScene extends Scene3D {
     }
 
     const orbitY = THREE.MathUtils.clamp(dy, -12, 12);
-    const orbitSpeed = 0.06 / Math.pow(orbitRadius, 0.65);
-
-    base.userData.orbit = {
-      bodyType: bestType,
-      bodyRef: bestRef,
-      orbitRadius,
-      orbitAngle,
-      orbitY,
-      orbitSpeed,
-    };
     base.position.set(
       center.x + Math.cos(orbitAngle) * orbitRadius,
       center.y + orbitY,
       center.z + Math.sin(orbitAngle) * orbitRadius
     );
+    base.rotation.set(0, 0, 0);
+
+    const radii = bodyOrbitRadii(bestType, bestRef);
+    const orbit = createBaseOrbitState(base.position, {
+      type: bestType,
+      ref: bestRef,
+      decaying: false,
+      ...radii,
+    });
+    base.userData.orbit = orbit;
+    return orbit;
+  }
+
+  /** Destroys a space base after it falls into a planet, star, or black hole. */
+  destroyBaseOnCrash(pubkey, base, orbit) {
+    if (this.walk.active && this.walk.view?.base === base) {
+      this.leaveBase();
+    }
+    const isOwn = pubkey === this.nostrPubKey;
+    const who = isOwn ? 'Your space base' : `${base.userData?.name || shortNpub(pubkey)}'s space base`;
+    const bodyName = orbit?.bodyName || 'a celestial body';
+
+    const boomColor =
+      orbit?.bodyType === 'blackhole'
+        ? 0xc084fc
+        : orbit?.bodyType === 'star'
+        ? 0xfbbf24
+        : 0xf97316;
+    this.spawnExplosion(base.position, boomColor, 28);
+    this.spawnExplosion(base.position, 0xffffff, 12);
+
+    let msg;
+    if (orbit?.bodyType === 'blackhole') {
+      msg = `${who} was swallowed by ${bodyName}'s Event Horizon!`;
+    } else if (orbit?.bodyType === 'star') {
+      msg = `${who} fell into ${bodyName} and was incinerated!`;
+    } else {
+      msg = `${who} fell into ${bodyName}'s atmosphere and crashed!`;
+    }
+    this.emitToast(msg, 'warning');
+
+    this.third.scene.remove(base);
+    delete this.profiles[pubkey];
+    if (this.nearestBase?.pubkey === pubkey) {
+      this.nearestBase = null;
+    }
+    if (isOwn) {
+      this.home.place = null;
+      this.home.unpublished = false;
+      this.home.save();
+    }
+    this.pushHudState(true);
   }
 
   async addBaseAvatar(body, pubkey) {
@@ -3473,28 +3479,73 @@ export class MainScene extends Scene3D {
   }
 
   updateBases(dt, now) {
-    // Advance orbital motion around each base's nearest planet, star, or black hole
+    const bodies = {
+      planets: PLANET_DEFS,
+      stars: GALAXY_LAYOUT.systems,
+      blackHoles: GALAXY_LAYOUT.blackHoles,
+    };
+
+    // Advance 3D orbital motion (and gravitational decay/crash) around each base's nearest massive body
     for (const pubkey of Object.keys(this.profiles)) {
       const base = this.profiles[pubkey];
-      if (base?.userData?.stationRing) {
+      if (!base) continue;
+      if (base.userData?.stationRing) {
         base.userData.stationRing.rotation.y += dt * 0.22;
       }
-      const orbit = base?.userData?.orbit;
+      let orbit = base.userData?.orbit;
       if (!orbit || !orbit.bodyRef) continue;
-      if (this.walk.active && this.walk.view?.base === base) continue;
-      orbit.orbitAngle += orbit.orbitSpeed * dt;
-      const center = orbit.bodyRef.position;
-      base.position.set(
-        center.x + Math.cos(orbit.orbitAngle) * orbit.orbitRadius,
-        center.y + orbit.orbitY,
-        center.z + Math.sin(orbit.orbitAngle) * orbit.orbitRadius
-      );
+      if (this.walk.active && this.walk.view?.base === base && !orbit.decaying) continue;
+
+      const step = stepBaseOrbit(orbit, dt);
+      computeBaseOrbitPosition(orbit, base.position);
+
+      // If a stable base gets swept into a passing planet's atmosphere or another body's danger zone, capture it
+      if (!orbit.decaying && !step.crashed) {
+        const intruding = findGoverningBody(base.position, bodies);
+        if (intruding?.decaying) {
+          orbit = createBaseOrbitState(base.position, intruding);
+          base.userData.orbit = orbit;
+          if (pubkey === this.nostrPubKey) {
+            this.emitToast(
+              `Warning: ${orbit.bodyName}'s gravity captured your space base!`,
+              'warning'
+            );
+          }
+        }
+      }
+
+      if (orbit.decaying) {
+        // Tumble and emit re-entry/tidal heat sparks as the base falls in
+        base.rotation.x += dt * 0.85;
+        base.rotation.z += dt * 0.6;
+        const ringMat = base.userData?.defenseRingMat;
+        if (ringMat) {
+          ringMat.color.setHex(orbit.bodyType === 'blackhole' ? 0xc084fc : 0xef4444);
+          ringMat.opacity = 0.55 + 0.4 * Math.abs(Math.sin(now * 0.012));
+        }
+        if (now - (base.userData.lastDecaySparkAt || 0) > 150) {
+          base.userData.lastDecaySparkAt = now;
+          const sparkColor =
+            orbit.bodyType === 'blackhole'
+              ? 0xc084fc
+              : orbit.bodyType === 'star'
+              ? 0xfbbf24
+              : 0xf97316;
+          this.spawnExplosion(base.position, sparkColor, 3);
+        }
+      }
+
+      if (step.crashed) {
+        this.destroyBaseOnCrash(pubkey, base, orbit);
+        continue;
+      }
     }
 
     if (this.enemies.size === 0) {
       // Gently return defense rings to idle state when no enemies are present
       for (const pubkey of Object.keys(this.profiles)) {
         const base = this.profiles[pubkey];
+        if (base?.userData?.orbit?.decaying) continue;
         const ringMat = base?.userData?.defenseRingMat;
         if (ringMat) {
           ringMat.color.setHex(0xa78bfa);
@@ -3882,37 +3933,7 @@ export class MainScene extends Scene3D {
         }
       }
 
-      // 4) Pull nearby bases into slow orbit & destroy them on touching the black sphere
-      const baseHitR = horizon + 3.0;
-      for (const pubkey of Object.keys(this.profiles)) {
-        const base = this.profiles[pubkey];
-        if (!base || base.userData.claimed) continue;
-        const toBh = this._tmpVecA.copy(bhPos).sub(base.position);
-        const distSq = toBh.lengthSq();
-        if (distSq <= baseHitR * baseHitR) {
-          const baseName = base.userData?.name || shortNpub(pubkey);
-          this.spawnExplosion(base.position, 0xc084fc, 24);
-          this.emitToast(
-            `${baseName}'s base was swallowed by ${bh.name ? `${bh.name}'s Event Horizon` : 'a Black Hole Event Horizon'}!`,
-            'warning'
-          );
-          this.third.scene.remove(base);
-          delete this.profiles[pubkey];
-          if (this.nearestBase?.pubkey === pubkey) {
-            this.nearestBase = null;
-          }
-          this.pushHudState(true);
-        } else if (distSq < rangeSq && distSq > 0.01) {
-          const dist = Math.sqrt(distSq);
-          const falloff = Math.pow(1 - dist / range, 1.4);
-          toBh.divideScalar(dist);
-          const tangent = this._tmpVecB.crossVectors(toBh, this._tmpUp);
-          if (tangent.lengthSq() < 0.0001) tangent.set(1, 0, 0);
-          tangent.normalize();
-          base.position.addScaledVector(toBh, pullStrength * 0.45 * falloff * dt);
-          base.position.addScaledVector(tangent, orbitSwirl * 0.65 * falloff * dt);
-        }
-      }
+      // Base orbital capture & black-hole crashes are now handled uniformly in updateBases().
     }
 
     // 5) Omnidirectional 3D stellar gravity, heat zones & fatal star crashes
@@ -3998,13 +4019,6 @@ export class MainScene extends Scene3D {
         .addScaledVector(this.controls.forward, 16);
       position.copy(clampToWorld({ x: position.x, y: position.y, z: position.z }, 0.9));
 
-      const hole = this.hazards.some(
-        (h) => h.type === 'blackhole' && h.mesh.position.distanceTo(position) < h.gravityRange
-      );
-      if (hole) {
-        this.emitToast('A black hole is too close. Claim further away', 'warning');
-        return;
-      }
       const neighbour = Object.entries(this.profiles).some(
         ([key, b]) => key !== this.nostrPubKey && b.position.distanceTo(position) < 18
       );
@@ -4028,9 +4042,22 @@ export class MainScene extends Scene3D {
         position,
         home.bays
       );
-      this.spawnExplosion(base.position, 0xa78bfa, 24);
-      this.emitToast(moving ? 'Base moved here' : 'Sector claimed. Press B to go inside', 'success');
-      await this.shareClaim(signed);
+      const orbit = base?.userData?.orbit;
+      if (orbit?.decaying) {
+        this.spawnExplosion(base.position, 0xf97316, 20);
+        this.emitToast(
+          `Warning: Too close to ${orbit.bodyName}! Base orbit is decaying!`,
+          'warning'
+        );
+      } else {
+        this.spawnExplosion(base.position, 0xa78bfa, 24);
+        const orbitLabel = orbit?.bodyName ? ` — orbiting ${orbit.bodyName}` : '';
+        this.emitToast(
+          moving ? `Base moved${orbitLabel}` : `Sector claimed${orbitLabel}. Press B to go inside`,
+          'success'
+        );
+        await this.shareClaim(signed);
+      }
     } catch (err) {
       console.error('Occupy failed:', err);
       this.emitToast('The claim was not signed, so nothing changed', 'error');
