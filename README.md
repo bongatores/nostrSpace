@@ -7,8 +7,8 @@ NostrSpace transforms decentralized Nostr activity into a playable 3D sector pow
 ## Key Features
 
 ### Nostr-Driven World Generation
-- **Profiles (Kind 0):** Each Nostr profile (`npub`) creates an orbital base station in 3D space with automatic turret defenses.
-- **Short Text Notes (Kind 1):** Spawn hostile interceptor ships that patrol the sector, lock onto the first pilot in sensor range, flank, evade, and search if you escape. Above planets, enemies hold safe orbit (`radius + 22`) and fire downward at grounded pilots.
+- **Profiles (Kind 0):** Each Nostr profile (`npub`) creates an orbital base station in 3D space—using a custom procedural 3D aerospace model—with automatic turret defenses.
+- **Short Text Notes (Kind 1):** Spawn hostile interceptor ships (custom procedural 3D aerospace models) that patrol the sector, lock onto the first pilot in sensor range, flank, evade, and search if you escape. Above planets, enemies hold safe orbit (`radius + 22`) and fire downward at grounded pilots.
 - **Planetary Wildlife (Kind 30023, Kind 1984 & Kind 9735):** Dedicated low-volume Nostr events populate planetary surfaces with biome-specific procedural 3D fauna across all 7 biomes (with spawn & post-kill cooldowns so cleared areas stay calm):
   - **Kind 1984 (Reports):** Spawn hostile predators that pursue nearby pilots and deal melee damage.
   - **Kind 30023 (Long-Form Articles):** Spawn passive grazers that roam the terrain.
@@ -29,7 +29,7 @@ NostrSpace transforms decentralized Nostr activity into a playable 3D sector pow
 - **Lumwen** (Glacier biome, `0.78g` low gravity).
 - Plus **Pyraxis** and 52 other worlds scattered across the remaining 13 star systems.
 
-Fly through the atmosphere to experience **atmospheric re-entry** visuals as you descend toward a world (`alt ≤ 9 u`), then press **`B`** to make a grounded ship landing and step out on foot beside your parked ship. Walk around the entire globe with great-circle movement (or stand still and watch the sun rise and set as your planet rotates), wade across lakes, jump under each planet's true gravity, and aim skyward with your blaster (`F` or left-click) to fight orbiting enemy ships or hunt planetary wildlife for alloy. When you are ready to fly again, walk back to your parked ship and press **`B`** (proximity-to-ship boarding) to climb aboard and lift off.
+Fly through the atmosphere to experience **atmospheric re-entry** visuals as you descend toward a world—your ship's **retractable landing gear deploys automatically** in the atmosphere—then touch down gently on the surface and press **`B`** to exit your ship on foot beside your parked craft (or press **`R` / `W`** to lift off again without leaving the cockpit). Player ships, enemy interceptors, and orbital bases all use custom procedural 3D aerospace models. Walk around the entire globe with great-circle movement (or stand still and watch the sun rise and set as your planet rotates), wade across lakes, jump under each planet's true gravity, and aim skyward with your blaster (`F` or left-click) to fight orbiting enemy ships or hunt planetary wildlife for alloy. When you are ready to fly again, walk back to your parked ship and press **`B`** (proximity-to-ship boarding) to climb aboard and lift off.
 
 ### Solid Physics & Combat
 - **Base, Enemy, Ship & Projectile Collisions:** Stations, enemy ships, and the player ship all have solid collision physics (`physics.js`) so ships bounce and slide off hulls instead of passing through them. Crashing directly into an asteroid or star is fatal.
@@ -65,15 +65,15 @@ Fly through the atmosphere to experience **atmospheric re-entry** visuals as you
 ## Controls
 
 ### In Space
-- **`W` / `Up`**: Forward main engine thrust (no reverse flight)
+- **`W` / `Up`**: Forward main engine thrust (also lifts off after touching down on a planet; no reverse flight)
 - **`S` / `Down`**: Inertial retro-brakes (slows to a stop)
 - **`A` / `D`** (or Left/Right): Lateral RCS thrusters left / right
-- **`R`**: Vertical RCS thruster up (helpful for planetary liftoff)
+- **`R`**: Vertical RCS thruster up (lifts off smoothly after touching down on a planet)
 - **`Q` / `E`**: Roll (free 6-DOF orientation)
 - **`Shift`**: Boost
 - **`Mouse`**: Aim camera (click canvas to lock pointer)
 - **`Space` / `F` / Left-click**: Fire ship lasers
-- **`B`**: Enter nearby base, or land & walk on a planet when close to the surface (`alt ≤ 9 u`)
+- **`B`**: Enter nearby orbital base, or exit your ship on foot after touching down gently on a planet surface (with landing gear deployed)
 - **`V`**: Inspect a nearby base
 - **`O`**: Claim the space ahead for your base (or move it there)
 - **`X`**: Call in a wave of enemy scouts

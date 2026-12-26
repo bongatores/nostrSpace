@@ -555,13 +555,24 @@ export const GameHUD = ({
                   onClick={() => onAction('board')}
                 />
               )}
-              {!near && hud.nearPlanet?.canLand && (
-                <Action
-                  keyName="B"
-                  label={`Land on ${hud.nearPlanet.name}`}
-                  touch={hud.touch}
-                  onClick={() => onAction('boardPlanet')}
-                />
+              {!near && hud.nearPlanet?.landed && (
+                <>
+                  <Action
+                    keyName="B"
+                    label="Exit ship"
+                    touch={hud.touch}
+                    onClick={() => onAction('boardPlanet')}
+                  />
+                  <div className="rounded-lg border border-teal-300/35 bg-slate-950/75 px-3 py-1.5 text-xs text-teal-100 backdrop-blur-md">
+                    Landed on {hud.nearPlanet.name} · Press <Key>R</Key> or <Key>W</Key> to take off
+                  </div>
+                </>
+              )}
+              {!near && !hud.nearPlanet?.landed && hud.nearPlanet?.inAtmosphere && (
+                <div className="rounded-lg border border-teal-300/35 bg-slate-950/75 px-3 py-1.5 text-xs text-teal-100 backdrop-blur-md">
+                  Approaching {hud.nearPlanet.name} · Alt {hud.nearPlanet.altitude} u
+                  {hud.nearPlanet.gearDeployed ? ' · Landing gear deployed — touch down gently' : ''}
+                </div>
               )}
               {near && !near.own && (
                 <Action keyName="V" label="Inspect" touch={hud.touch} onClick={() => onAction('inspect')} />

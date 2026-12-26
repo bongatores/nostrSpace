@@ -84,7 +84,7 @@ export const InstructionsModal = ({
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <KeyRow keys={['W', 'S']} label="Forward Thrust / Brake" />
             <KeyRow keys={['A', 'D']} label="RCS Left / Right" />
-            <KeyRow keys={['R']} label="RCS Up Thruster" />
+            <KeyRow keys={['R']} label="RCS Up Thruster / Planetary Liftoff" />
             <KeyRow keys={['Mouse']} label="Aim Camera (or Drag)" />
             <KeyRow keys={['Shift']} label="Afterburner Boost" />
             <KeyRow keys={['Space', 'F']} label="Fire Lasers (or Click)" />
@@ -93,7 +93,7 @@ export const InstructionsModal = ({
             <KeyRow keys={['O']} label="Claim Space / Build or Move Planet Base" />
             <KeyRow keys={['U']} label="Upgrade Planet Base Turret (On Foot)" />
             <KeyRow keys={['E']} label="Enter/Exit Planet Base Machine Gun (On Foot)" />
-            <KeyRow keys={['B']} label="Enter/Leave Base or Board Nearby Ship" />
+            <KeyRow keys={['B']} label="Exit / Board Ship / Enter Base" />
             <KeyRow keys={['V']} label="Inspect Nearby Base" />
             <ul className="mt-2 space-y-1.5 text-sm text-slate-300 sm:col-span-2">
               <li>
@@ -107,14 +107,21 @@ export const InstructionsModal = ({
                 stretches near the rim.
               </li>
               <li>
-                Shoot orbiting asteroids, hostile ships, and planetary wildlife for alloy. Walk
-                inside your orbital base to build turrets at window consoles, or press O on a planet
-                surface to build/move a planetary outpost and U nearby to upgrade its defense
-                turrets—which automatically defend against both hostile surface wildlife and enemy
-                ships in the sky. Press E near any planetary base to enter its cupola and fire the
-                first-person mounted machine gun. Return near your parked ship and press B to board
-                and lift off. Watch out—crashing into an asteroid or star is fatal, and asteroids
-                shatter on colliding with each other, planets, stars, or black holes.
+                Shoot orbiting asteroids, hostile ships, and planetary wildlife for alloy. Descend into a planet&apos;s
+                atmosphere (landing gear deploys automatically), touch down gently on the surface, and press{' '}
+                <span className="font-mono text-cyan-200">B</span> to exit your ship (or{' '}
+                <span className="font-mono text-cyan-200">R</span> /{' '}
+                <span className="font-mono text-cyan-200">W</span> to lift off again). Walk inside your orbital base to
+                build turrets at window consoles, or press O on a planet surface to build/move a planetary outpost and U
+                nearby to upgrade its defense turrets—which automatically defend against both hostile surface wildlife
+                and enemy ships in the sky. Press E near any planetary base to enter its cupola and fire the
+                first-person mounted machine gun. Return near your parked ship and press B to board and lift off. Watch
+                out—crashing into an asteroid or star is fatal, and asteroids shatter on colliding with each other,
+                planets, stars, or black holes.
+              </li>
+              <li>
+                Player ships, enemy interceptors, and orbital bases use custom procedural 3D aerospace models with
+                retractable landing gear.
               </li>
               <li>
                 Approaching too close to stars or black holes damages your hull from intense heat—pull
@@ -144,9 +151,9 @@ export const InstructionsModal = ({
                 </p>
               </div>
               <div className="rounded-xl border border-teal-500/25 bg-teal-950/25 p-3">
-                <div className="font-semibold text-teal-300">Spherical Planets</div>
+                <div className="font-semibold text-teal-300">Spherical Planets &amp; Aerospace Models</div>
                 <p className="mt-1 text-xs text-slate-300">
-                  Explore 56 walkable planets across 7 biomes orbiting 14 spectral star systems—including Orunia, Veldor, and Lumwen in Solis Prime. Press B near any surface to land with atmospheric re-entry and walk with your blaster; walk back near your parked ship and press B to board.
+                  Explore 56 walkable planets across 7 biomes orbiting 14 spectral star systems—including Orunia, Veldor, and Lumwen in Solis Prime. Descend into a planet&apos;s atmosphere (landing gear deploys automatically), touch down gently on the surface, and press B to exit your ship (or R / W to lift off again). Player ships, enemy interceptors, and orbital bases all use custom procedural 3D aerospace models with retractable landing gear.
                 </p>
               </div>
               <div className="rounded-xl border border-amber-500/25 bg-amber-950/25 p-3 sm:col-span-2">

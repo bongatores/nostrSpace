@@ -462,7 +462,7 @@ export const LobbyModal = ({
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <KeyRow keys={['W', 'S']} label="Forward Thrust / Brake" />
             <KeyRow keys={['A', 'D']} label="RCS Left / Right" />
-            <KeyRow keys={['R']} label="RCS Up Thruster" />
+            <KeyRow keys={['R']} label="RCS Up Thruster / Planetary Liftoff" />
             <KeyRow keys={['Mouse']} label="Aim Camera (or Drag)" />
             <KeyRow keys={['Shift']} label="Afterburner Boost" />
             <KeyRow keys={['Space', 'F']} label="Fire Lasers (or Click)" />
@@ -471,7 +471,7 @@ export const LobbyModal = ({
             <KeyRow keys={['O']} label="Claim Space / Build or Move Planet Base" />
             <KeyRow keys={['U']} label="Upgrade Planet Base Turret (On Foot)" />
             <KeyRow keys={['E']} label="Enter/Exit Planet Base Machine Gun (On Foot)" />
-            <KeyRow keys={['B']} label="Land / Board Ship / Enter Base" />
+            <KeyRow keys={['B']} label="Exit / Board Ship / Enter Base" />
             <KeyRow keys={['V']} label="Inspect Nearby Base" />
             <KeyRow keys={['I']} label="Open Lobby & Help Menu" />
             <ul className="mt-1 space-y-1.5 text-xs leading-relaxed text-slate-300 sm:col-span-2">
@@ -481,10 +481,17 @@ export const LobbyModal = ({
                 <span className="font-semibold text-fuchsia-300">Pink ring:</span> chasing another pilot.
               </li>
               <li>
-                Shoot asteroids, hostile ships, and planetary wildlife for alloy. Press{' '}
-                <span className="font-mono text-cyan-200">B</span> near any planet to land and explore on foot,{' '}
-                <span className="font-mono text-cyan-200">O</span> to build a base, and{' '}
+                Shoot asteroids, hostile ships, and planetary wildlife for alloy. Descend into a planet&apos;s
+                atmosphere (landing gear deploys automatically), touch down gently on the surface, and press{' '}
+                <span className="font-mono text-cyan-200">B</span> to exit your ship (or{' '}
+                <span className="font-mono text-cyan-200">R</span> /{' '}
+                <span className="font-mono text-cyan-200">W</span> to lift off again). Press{' '}
+                <span className="font-mono text-cyan-200">O</span> on foot to build a base, and{' '}
                 <span className="font-mono text-cyan-200">E</span> at a planetary outpost to man its machine gun.
+              </li>
+              <li>
+                Player ships, enemy interceptors, and orbital bases feature custom procedural 3D aerospace models with
+                retractable landing gear.
               </li>
             </ul>
           </div>
@@ -496,15 +503,15 @@ export const LobbyModal = ({
               <div className="rounded-xl border border-rose-500/25 bg-rose-950/25 p-3">
                 <div className="font-semibold text-rose-300">Kind 1 — Hostile Fighters</div>
                 <p className="mt-1 text-xs text-slate-300">
-                  Live Nostr notes spawn patrolling ships that lock onto pilots in space and trigger predators when
-                  you land on planets.
+                  Live Nostr notes spawn patrolling enemy interceptors (custom procedural 3D aerospace models) that lock
+                  onto pilots in space and trigger predators when you land on planets.
                 </p>
               </div>
               <div className="rounded-xl border border-violet-500/25 bg-violet-950/25 p-3">
                 <div className="font-semibold text-violet-300">Kind 0 &amp; 30078 — Bases &amp; Lobbies</div>
                 <p className="mt-1 text-xs text-slate-300">
-                  Claim orbital stations and planetary outposts with upgradeable turrets, and share 20-player lobbies
-                  across Nostr relays.
+                  Claim custom 3D orbital stations and planetary outposts with upgradeable turrets, and share 20-player
+                  lobbies across Nostr relays.
                 </p>
               </div>
               <div className="rounded-xl border border-emerald-500/25 bg-emerald-950/25 p-3">

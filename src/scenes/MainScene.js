@@ -38,6 +38,11 @@ import { PlanetTurret } from '../game/PlanetTurret';
 import { PlanetSystem } from '../game/PlanetView';
 import { PlanetWalk } from '../game/PlanetWalk';
 import { PlanetWildlifeManager } from '../game/PlanetWildlife';
+import {
+  buildEnemyShipModel,
+  buildPlayerShipModel,
+  buildSpaceStationModel,
+} from '../game/SpaceModels';
 import { SpacetimeWarp } from '../game/SpacetimeWarp';
 import { hitSphere, resolveSpherePair, resolveSphereStatic } from '../game/physics';
 import {
@@ -48,10 +53,12 @@ import {
   getPlanetOrbitTime,
   glideOnSphere,
   gravityAt,
+  planetGround,
   planetLocalToWorldDir,
   planetSurfaceRadius,
   resolvePlanetCollision,
   syncPlanetOrbitsToTime,
+  tangentOnSphere,
   worldDirToPlanetLocal,
 } from '../game/planets';
 import {
@@ -226,6 +233,9 @@ export class MainScene extends Scene3D {
     this._reentryColorA = new THREE.Color(0xff6b2b);
     this._reentryColorB = new THREE.Color(0xfef08a);
     this.nearPlanet = null;
+    this.landedPlanet = null;
+    this.landingGear = 0;
+    this.takeoffGraceUntil = 0;
     this.claimStamps = Object.create(null); // newest claim seen per pilot
     this.touchRoll = 0;
     this.publishLayoutAt = 0;
@@ -788,16 +798,6 @@ export class MainScene extends Scene3D {
 
     this.third.physics.setGravity(0, 0, 0);
 
-    // Load 3D assets
-    const [shipObj, station, shipEnemyObj] = await Promise.all([
-      this.third.load.gltf(TEXTURE_PATHS.SHIP),
-      this.third.load.gltf(TEXTURE_PATHS.STATION),
-      this.third.load.gltf(TEXTURE_PATHS.ENEMY_SHIP),
-    ]);
-    this.shipObj = shipObj;
-    this.station = station;
-    this.shipEnemyObj = shipEnemyObj;
-
     this.third.camera.far = Math.max(this.third.camera.far || 1000, 9600);
     this.third.camera.updateProjectionMatrix();
 
@@ -1062,6 +1062,7 @@ export class MainScene extends Scene3D {
 
   respawn(resetHp = true) {
     if (!this.player) return;
+    this.landedPlanet = null;
 
     // Smart planetary respawn: if the pilot died on a planet where they own an outpost, respawn there
     if (resetHp && this.diedOnPlanetId) {
@@ -1200,6 +1201,7 @@ export class MainScene extends Scene3D {
 
   triggerPlayerDeath(sourceLabel = 'Enemy fire') {
     if (this.isRespawning || !this.player) return;
+    this.landedPlanet = null;
     this.planetTurret?.leave(this.third.scene);
     this.isRespawning = true;
     this.respawnTimer = this.respawnDuration;
@@ -2316,16 +2318,17 @@ export class MainScene extends Scene3D {
 
   createRemotePilot(id, data, position) {
     const mesh = new THREE.Group();
-    const ship = this.shipObj.scene.clone();
-    ship.scale.setScalar(0.0009);
-    ship.position.y = -0.07;
-    ship.rotateY(Math.PI);
+    const accent = new THREE.Color().setHSL(hueOf(id), 0.8, 0.58).getHex();
+    const ship = buildPlayerShipModel({ accentHex: accent, withLandingGear: false }).group;
+    ship.scale.setScalar(0.18);
     mesh.add(ship);
     mesh.position.copy(position);
     this.third.scene.add(mesh);
 
-    const parkedShip = this.shipObj.scene.clone();
-    parkedShip.scale.setScalar(0.0009);
+    const parkedModel = buildPlayerShipModel({ accentHex: accent, withLandingGear: true });
+    parkedModel.setLandingGear(1);
+    const parkedShip = parkedModel.group;
+    parkedShip.scale.setScalar(0.18);
     parkedShip.visible = false;
     this.third.scene.add(parkedShip);
 
@@ -2615,12 +2618,9 @@ export class MainScene extends Scene3D {
     player.add(shipPivot);
     this.shipPivot = shipPivot;
 
-    // Ship model cleanly aligned straight forward along +Z (removed crooked +0.1 hack)
-    const shipMesh = this.shipObj.scene.clone();
-    shipMesh.scale.set(0.005, 0.005, 0.005);
-    shipMesh.position.y = -0.35;
-    shipMesh.rotateY(Math.PI);
-    shipPivot.add(shipMesh);
+    // Ship model cleanly aligned straight forward along +Z
+    this.playerShipModel = buildPlayerShipModel({ accentHex: 0x38bdf8, withLandingGear: true });
+    shipPivot.add(this.playerShipModel.group);
 
     // Dual dynamic engine thruster plumes so thrust & boost are unmistakably visible
     this.thrusterPlumes = [];
@@ -2828,7 +2828,9 @@ export class MainScene extends Scene3D {
     const exterior = new THREE.Group();
     exterior.scale.setScalar(BASE_EXTERIOR_SCALE);
     body.add(exterior);
-    exterior.add(this.station.scene.clone());
+    const stationBuilt = buildSpaceStationModel({ accentHex: 0xa78bfa });
+    exterior.add(stationBuilt.group);
+    body.userData.stationRing = stationBuilt.ringGroup;
 
     // Orbital defense ring showing active turret zone
     const defenseRingGeo = new THREE.TorusGeometry(6.2, 0.14, 8, 40);
@@ -3081,7 +3083,7 @@ export class MainScene extends Scene3D {
   }
 
   addEnemy(event, near = null) {
-    if (!this.player || !this.shipEnemyObj) return;
+    if (!this.player) return;
     // On a shared sector the host turns notes into enemies for everyone
     if (!this.hasEnemyAuthority()) return;
 
@@ -3106,8 +3108,7 @@ export class MainScene extends Scene3D {
 
   createEnemy({ id, author, note, position, hp }) {
     const ship = new THREE.Group();
-    const model = this.shipEnemyObj.scene.clone();
-    model.scale.set(0.22, 0.22, 0.22);
+    const model = buildEnemyShipModel().group;
     ship.add(model);
 
     // Beacon ring: its colour tells pilots what the ship is up to
@@ -3450,6 +3451,9 @@ export class MainScene extends Scene3D {
     // Advance orbital motion around each base's nearest planet, star, or black hole
     for (const pubkey of Object.keys(this.profiles)) {
       const base = this.profiles[pubkey];
+      if (base?.userData?.stationRing) {
+        base.userData.stationRing.rotation.y += dt * 0.22;
+      }
       const orbit = base?.userData?.orbit;
       if (!orbit || !orbit.bodyRef) continue;
       if (this.walk.active && this.walk.view?.base === base) continue;
@@ -4166,10 +4170,26 @@ export class MainScene extends Scene3D {
   // --- On foot on a planet ---
 
   landOnPlanet() {
-    if (!this.nearPlanet?.canLand || this.planetWalk.active || this.walk.active) return;
-    const def = PLANET_DEFS.find((p) => p.id === this.nearPlanet.id);
-    if (!def) return;
-    this.planetWalk.enter(def, this.player.position, this.pilotHue(), this.third.scene);
+    if (this.planetWalk.active || this.walk.active) return;
+    if (!this.landedPlanet) {
+      if (this.nearPlanet?.inAtmosphere) {
+        this.emitToast(
+          `Touch down on ${this.nearPlanet.name} first before exiting your ship!`,
+          'warning'
+        );
+      }
+      return;
+    }
+    const { def, localDir, localFwd } = this.landedPlanet;
+    this.landedPlanet = null;
+    this.planetWalk.enter(
+      def,
+      this.player.position,
+      this.pilotHue(),
+      this.third.scene,
+      localDir,
+      localFwd
+    );
     this.wildlife?.setActivePlanet(def, this.recentNostrActions, this.planetWalk.up);
     if (this.reentryMesh) this.reentryMesh.visible = false;
     // Anchor the parked ship upright and flush on the ground right where the pilot landed
@@ -4194,20 +4214,14 @@ export class MainScene extends Scene3D {
       return;
     }
     const def = this.planetWalk.planet;
-    const parkedPos = this.planetWalk.getParkedShipWorldPos(new THREE.Vector3());
-    const wUpObj = planetLocalToWorldDir(def, this.planetWalk.parkedLocalDir);
-    const worldUp = new THREE.Vector3(wUpObj.x, wUpObj.y, wUpObj.z).normalize();
+    const localDir = this.planetWalk.parkedLocalDir.clone();
+    const localFwd = this.planetWalk.parkedLocalFwd.clone();
     this.planetWalk.leave(this.third.scene);
     this.wildlife?.clear();
-    // Lift the ship cleanly off the parked pad along radial up for smooth takeoff
-    const launchPos = {
-      x: parkedPos.x + worldUp.x * 2.0,
-      y: parkedPos.y + worldUp.y * 2.0,
-      z: parkedPos.z + worldUp.z * 2.0,
-    };
-    this.syncPlayerBody(launchPos, { x: worldUp.x * 4, y: worldUp.y * 4, z: worldUp.z * 4 });
+    this.landedPlanet = { def, localDir, localFwd };
     this.takeMouse();
     this.invulnUntil = Date.now() + GAME_CONSTANTS.PLAYER_RESPAWN_INVULN_MS;
+    this.emitToast(`Boarded ship on ${def.name}. Press [R] or [W] to take off!`, 'success');
     this.pushHudState(true);
   }
 
@@ -4559,12 +4573,123 @@ export class MainScene extends Scene3D {
       // Always read the key, so a press made inside a menu is not acted on afterwards
       const pressed = (key) => Phaser.Input.Keyboard.JustDown(key) && !this.uiBlocked;
 
+      // Smooth retractable landing gear animation
+      const gearTarget =
+        this.landedPlanet ||
+        this.planetWalk.active ||
+        (this.nearPlanet && this.nearPlanet.altitude <= 16)
+          ? 1
+          : 0;
+      this.landingGear = THREE.MathUtils.lerp(this.landingGear, gearTarget, Math.min(1, dt * 4.5));
+      this.playerShipModel?.setLandingGear(this.landingGear);
+
       if (this.walk.active) {
         this.updateOnFoot(dt, now, held, pressed);
         return;
       }
       if (this.planetWalk.active) {
         this.updateOnPlanet(dt, now, held, pressed);
+        return;
+      }
+
+      // Grounded cockpit mode: ship resting upright on a rotating/orbiting planet surface
+      if (this.landedPlanet && !this.planetWalk.active && !this.walk.active) {
+        const { def, localDir, localFwd } = this.landedPlanet;
+        const wUpObj = planetLocalToWorldDir(def, localDir);
+        const wFwdObj = planetLocalToWorldDir(def, localFwd);
+        const wUp = this._tmpUp.set(wUpObj.x, wUpObj.y, wUpObj.z).normalize();
+        const wFwd = this._tmpForward.set(wFwdObj.x, wFwdObj.y, wFwdObj.z).normalize();
+        const rad = def.radius + planetGround(def, localDir) + 0.14;
+        this._tmpVecA.set(
+          def.position.x + wUp.x * rad,
+          def.position.y + wUp.y * rad,
+          def.position.z + wUp.z * rad
+        );
+        this._tmpRight.crossVectors(wUp, wFwd).normalize();
+        this._tmpVecB.crossVectors(this._tmpRight, wUp).normalize();
+        this._tmpMatrix.makeBasis(this._tmpRight, wUp, this._tmpVecB);
+        this._tmpQuat.setFromRotationMatrix(this._tmpMatrix);
+        this.syncParkedShipTransform(this._tmpVecA, this._tmpQuat);
+
+        this.playerVelocity.set(0, 0, 0);
+        this.playerSpeedDisplay = 0;
+        this.isBoosting = false;
+        this.boostEnergy = Math.min(100, this.boostEnergy + dt * 22);
+
+        this.controls.update(
+          this.player.position,
+          this.moveRight * 1.9,
+          -this.moveTop * 1.9,
+          0,
+          dt
+        );
+        if (!isTouchDevice) {
+          this.moveRight = 0;
+          this.moveTop = 0;
+        }
+
+        if (this.reentryMesh) this.reentryMesh.visible = false;
+
+        if (this.thrusterPlumes.length > 0) {
+          const flicker = 0.9 + Math.random() * 0.2;
+          for (let i = 0; i < this.thrusterPlumes.length; i += 1) {
+            const p = this.thrusterPlumes[i];
+            p.mesh.scale.set(0.6, 0.6, 0.22 * flicker);
+            p.mat.color.setHex(0x0ea5e9);
+            p.mat.opacity = 0.28;
+          }
+        }
+
+        this.nearPlanet = {
+          id: def.id,
+          name: def.name,
+          altitude: 0,
+          inAtmosphere: true,
+          gravityRatio: def.gravityRatio,
+          canLand: true,
+          landed: true,
+          gearDeployed: true,
+          color: def.palette.radar,
+        };
+
+        // Exit ship on foot
+        if (pressed(this.keys.b)) {
+          this.landOnPlanet();
+          return;
+        }
+
+        // Liftoff along radial up
+        if (held(this.keys.r) || held(this.keys.w, this.keys.up) || this.move) {
+          const launchPos = {
+            x: this.player.position.x + wUp.x * 0.75,
+            y: this.player.position.y + wUp.y * 0.75,
+            z: this.player.position.z + wUp.z * 0.75,
+          };
+          const launchVel = {
+            x: wUp.x * 10,
+            y: wUp.y * 10,
+            z: wUp.z * 10,
+          };
+          this.syncPlayerBody(launchPos, launchVel);
+          this.controls.setOrientation(this._tmpQuat);
+          this.landedPlanet = null;
+          this.takeoffGraceUntil = now + 900;
+          this.emitToast(`Liftoff from ${def.name}!`, 'info');
+          this.pushHudState(true);
+          this.updateNearestBase();
+          this.updateWorld(dt, now);
+          return;
+        }
+
+        if (held(this.keys.f, this.keys.space)) {
+          this.shoot();
+        }
+        if (pressed(this.keys.o)) {
+          this.occupy();
+        }
+
+        this.updateNearestBase();
+        this.updateWorld(dt, now);
         return;
       }
 
@@ -4690,6 +4815,8 @@ export class MainScene extends Scene3D {
             inAtmosphere: gInfo.inAtmosphere,
             gravityRatio: def.gravityRatio,
             canLand: gInfo.altitude <= PLANET_LAND_ALTITUDE,
+            landed: false,
+            gearDeployed: gInfo.altitude <= 16,
             color: def.palette.radar,
           };
         }
@@ -4702,13 +4829,44 @@ export class MainScene extends Scene3D {
         );
         if (pHit) {
           hitAnyPlanet = true;
-          if (pHit.impactSpeed > 6 && now - this.lastPlanetBumpAt > 260) {
-            this.lastPlanetBumpAt = now;
-            this.spawnExplosion(
-              this._tmpVecA.set(pHit.contact.x, pHit.contact.y, pHit.contact.z),
-              pHit.wet ? def.palette.water : def.palette.sand,
-              6
-            );
+          if (now > this.takeoffGraceUntil) {
+            if (pHit.impactSpeed >= 19) {
+              this.damagePlayer(
+                Math.round((pHit.impactSpeed - 14) * 2.5),
+                `hard landing on ${def.name}`
+              );
+              if (now - this.lastPlanetBumpAt > 260) {
+                this.lastPlanetBumpAt = now;
+                this.spawnExplosion(
+                  this._tmpVecA.set(pHit.contact.x, pHit.contact.y, pHit.contact.z),
+                  pHit.wet ? def.palette.water : def.palette.sand,
+                  10
+                );
+              }
+            } else {
+              const locDirObj = worldDirToPlanetLocal(def, pHit.normal);
+              const localDir = new THREE.Vector3(
+                locDirObj.x,
+                locDirObj.y,
+                locDirObj.z
+              ).normalize();
+              const locFwdObj = worldDirToPlanetLocal(def, this.controls.forward);
+              const localFwd = new THREE.Vector3(locFwdObj.x, locFwdObj.y, locFwdObj.z);
+              tangentOnSphere(localDir, localFwd);
+              this.landedPlanet = { def, localDir, localFwd };
+              this._tmpVel.set(0, 0, 0);
+              this.spawnExplosion(
+                this._tmpVecA.set(pHit.contact.x, pHit.contact.y, pHit.contact.z),
+                pHit.wet ? def.palette.water : def.palette.sand,
+                6
+              );
+              this.emitToast(
+                `Touchdown on ${def.name}! Press [B] to exit ship, or [R]/[W] to take off.`,
+                'success'
+              );
+              this.pushHudState(true);
+              break;
+            }
           }
         }
       }
@@ -4725,7 +4883,7 @@ export class MainScene extends Scene3D {
         if (inAtmo && !this.wasInAtmo && now - this.lastAtmoToastAt > 6000) {
           this.lastAtmoToastAt = now;
           this.emitToast(
-            `Entering ${this.nearPlanet.name} atmosphere — slow down to land [B]`,
+            `Entering ${this.nearPlanet.name} atmosphere — descend and touch down gently to land`,
             'info'
           );
         }

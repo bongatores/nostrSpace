@@ -35,7 +35,7 @@ export class PlanetWalk {
     this.forward = new THREE.Vector3(0, 0, 1); // tangent facing direction in planet-local frame
     this.parkedLocalDir = new THREE.Vector3(0, 1, 0);
     this.parkedLocalFwd = new THREE.Vector3(0, 0, 1);
-    this.parkedAlt = 0.24;
+    this.parkedAlt = 0.14;
     this._parkedWorldPos = new THREE.Vector3();
     this.landingBeacon = null;
     this._worldUp = new THREE.Vector3(0, 1, 0);
@@ -121,26 +121,35 @@ export class PlanetWalk {
     this.getParkedShipTransform();
   }
 
-  enter(planetDef, shipPos, hue, scene) {
+  enter(planetDef, shipPos, hue, scene, shipLocalDir = null, shipLocalFwd = null) {
     this.active = true;
     this.planet = planetDef;
-    const dx = shipPos.x - planetDef.position.x;
-    const dy = shipPos.y - planetDef.position.y;
-    const dz = shipPos.z - planetDef.position.z;
-    const dist = Math.hypot(dx, dy, dz);
-    const worldUp =
-      dist > 0.01
-        ? { x: dx / dist, y: dy / dist, z: dz / dist }
-        : { x: 0, y: 1, z: 0 };
-    const loc = worldDirToPlanetLocal(planetDef, worldUp);
-    this.up.set(loc.x, loc.y, loc.z).normalize();
+    if (shipLocalDir) {
+      this.up.set(shipLocalDir.x, shipLocalDir.y, shipLocalDir.z).normalize();
+    } else {
+      const dx = shipPos.x - planetDef.position.x;
+      const dy = shipPos.y - planetDef.position.y;
+      const dz = shipPos.z - planetDef.position.z;
+      const dist = Math.hypot(dx, dy, dz);
+      const worldUp =
+        dist > 0.01
+          ? { x: dx / dist, y: dy / dist, z: dz / dist }
+          : { x: 0, y: 1, z: 0 };
+      const loc = worldDirToPlanetLocal(planetDef, worldUp);
+      this.up.set(loc.x, loc.y, loc.z).normalize();
+    }
 
-    const t = anyTangent(this.up);
-    this.forward.set(t.x, t.y, t.z);
+    if (shipLocalFwd) {
+      this.forward.set(shipLocalFwd.x, shipLocalFwd.y, shipLocalFwd.z);
+      tangentOnSphere(this.up, this.forward);
+    } else {
+      const t = anyTangent(this.up);
+      this.forward.set(t.x, t.y, t.z);
+    }
 
     this.parkedLocalDir.copy(this.up);
     this.parkedLocalFwd.copy(this.forward);
-    this.parkedAlt = 0.24;
+    this.parkedAlt = 0.14;
 
     // Step out from the parked ship so you don't spawn inside it
     glideOnSphere(this.up, this.forward, 2.8, planetDef.radius);
@@ -164,7 +173,7 @@ export class PlanetWalk {
 
     const tShip = anyTangent(this.parkedLocalDir);
     this.parkedLocalFwd.set(tShip.x, tShip.y, tShip.z);
-    this.parkedAlt = 0.24;
+    this.parkedAlt = 0.14;
 
     const tAst = anyTangent(this.up);
     this.forward.set(tAst.x, tAst.y, tAst.z);
