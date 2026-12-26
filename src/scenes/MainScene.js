@@ -257,6 +257,7 @@ export class MainScene extends Scene3D {
     this._reentryColorB = new THREE.Color(0xfef08a);
     this.nearPlanet = null;
     this.gravityWell = null;
+    this.didInitialBaseSpawn = false;
     this.landedPlanet = null;
     this.landingGear = 0;
     this.takeoffGraceUntil = 0;
@@ -1466,6 +1467,16 @@ export class MainScene extends Scene3D {
       home.place = { x: position.x, y: position.y, z: position.z };
       home.save();
       this.placeClaimedBase(data.pubkey, profile, position, home.bays);
+      if (
+        !this.didInitialBaseSpawn &&
+        this.inLobby &&
+        !this.walk.active &&
+        !this.planetWalk.active &&
+        this.player &&
+        this.player.position.distanceTo(PLAYER_SPAWN) < 40
+      ) {
+        this.spawnAtOwnSpaceBase();
+      }
       return;
     }
     this.placeClaimedBase(data.pubkey, profile, position, bays);
@@ -1941,7 +1952,13 @@ export class MainScene extends Scene3D {
     this.lobbyHeartbeatAt = performance.now();
     this.lastWorldSyncAt = performance.now();
     this.announceLobby();
-    this.emitToast(`Lobby "${this.lobby.name}" live! Share your invite link.`, 'success');
+    const spawnedInBase = this.spawnAtOwnSpaceBase();
+    this.emitToast(
+      spawnedInBase
+        ? `Lobby "${this.lobby.name}" live — spawned at your space base!`
+        : `Lobby "${this.lobby.name}" live! Share your invite link.`,
+      'success'
+    );
     this.pushHudState(true);
   }
 
@@ -1970,6 +1987,7 @@ export class MainScene extends Scene3D {
     this.docked = false;
     this.uiBlocked = false;
     this.invulnUntil = Date.now() + GAME_CONSTANTS.PLAYER_RESPAWN_INVULN_MS;
+    this.spawnAtOwnSpaceBase();
     this.pushHudState(true);
   }
 
@@ -4294,25 +4312,90 @@ export class MainScene extends Scene3D {
     this.pushHudState(true);
   }
 
+  /** Returns the instantaneous 3D velocity vector of a space base (Newtonian or orbital). */
+  getBaseVelocity(base) {
+    const out = new THREE.Vector3(0, 0, 0);
+    if (!base) return out;
+    if (base.userData?.physicsMode === 'newtonian' && base.userData.freeVelocity) {
+      return out.copy(base.userData.freeVelocity);
+    }
+    const o = base.userData?.orbit;
+    if (o && o.basisU && o.basisV) {
+      const sin = Math.sin(o.orbitAngle);
+      const cos = Math.cos(o.orbitAngle);
+      const tanSpeed = o.orbitRadius * o.orbitSpeed;
+      out.set(
+        (-o.basisU.x * sin + o.basisV.x * cos) * tanSpeed,
+        (-o.basisU.y * sin + o.basisV.y * cos) * tanSpeed,
+        (-o.basisU.z * sin + o.basisV.z * cos) * tanSpeed
+      );
+      if (o.bodyType === 'planet' && o.bodyRef?.orbitRadius && o.bodyRef?.orbitSpeed) {
+        const pa = o.bodyRef.orbitAngle || 0;
+        const pSpeed = o.bodyRef.orbitRadius * o.bodyRef.orbitSpeed;
+        out.x += -Math.sin(pa) * pSpeed;
+        out.z += Math.cos(pa) * pSpeed;
+      }
+    }
+    return out;
+  }
+
+  /** Spawns the player inside their own space base on first entry if they own one. */
+  spawnAtOwnSpaceBase() {
+    if (this.didInitialBaseSpawn || !this.player || this.walk.active || this.planetWalk.active) {
+      return false;
+    }
+    const base = this.ownBase();
+    if (!base || !base.userData?.claimed || !base.userData?.view) return false;
+    this.didInitialBaseSpawn = true;
+    this.player.position.copy(base.position);
+    this.walk.enter(
+      base.userData.view,
+      this.nostrPubKey,
+      base.userData.name || this.playerName,
+      true,
+      hueOf(this.netId)
+    );
+    this.player.visible = false;
+    this.player.body?.setVelocity(0, 0, 0);
+    this.playerVelocity.set(0, 0, 0);
+    this.isBoosting = false;
+    this.playerSpeedDisplay = 0;
+    this.walk.updateCamera(this.third.camera);
+    this.pushHudState(true);
+    return true;
+  }
+
   boardShip() {
     if (!this.walk.active) return;
     if (this.planetTurret.active && this.planetTurret.isSpaceBase) {
       this.leaveSpaceBaseTurret();
     }
     const { base } = this.walk.view;
+    const baseVel = this.getBaseVelocity(base);
     this.walk.leave();
     this.player.visible = true;
-    // Same place and same heading as before, only clear of the station
-    const away = this.player.position.clone().sub(base.position);
-    if (away.length() < 12) {
-      if (away.lengthSq() < 0.01) away.set(0, 1, 0);
-      this.teleportPlayer(away.setLength(12).add(base.position));
+
+    // Place ship clear of the station along its direction of travel (or side if stationary)
+    const dir = baseVel.lengthSq() > 0.04 ? baseVel.clone().normalize() : new THREE.Vector3(0, 0, 1);
+    const upRef = Math.abs(dir.y) > 0.96 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+    const right = new THREE.Vector3().crossVectors(upRef, dir).normalize();
+    const trueUp = new THREE.Vector3().crossVectors(dir, right).normalize();
+
+    const spawnPos = base.position.clone().addScaledVector(right, 10.5).addScaledVector(dir, 5.5);
+    this.syncPlayerBody(spawnPos, baseVel);
+    this.playerVelocity.copy(baseVel);
+    this.playerSpeedDisplay = baseVel.length();
+
+    // Match the ship's forward heading (+Z) to the base's direction of motion
+    if (baseVel.lengthSq() > 0.04) {
+      this._tmpMatrix.makeBasis(right, trueUp, dir);
+      this._tmpQuat.setFromRotationMatrix(this._tmpMatrix);
+      this.controls.setOrientation(this._tmpQuat);
+      if (this.shipPivot) {
+        this.shipPivot.quaternion.copy(this._tmpQuat);
+      }
     }
-    if (base.userData?.freeVelocity) {
-      const bv = base.userData.freeVelocity;
-      this.playerVelocity.copy(bv);
-      this.player.body.setVelocity(bv.x, bv.y, bv.z);
-    }
+
     this.takeMouse();
     this.invulnUntil = Date.now() + GAME_CONSTANTS.PLAYER_RESPAWN_INVULN_MS;
     this.publishLayoutAt = 0;
