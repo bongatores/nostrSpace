@@ -1266,12 +1266,23 @@ export class MainScene extends Scene3D {
   }
 
   damagePlayer(amount, sourceLabel = 'Enemy fire', bypassInvuln = false) {
-    if (this.isRespawning || this.docked || this.walk.active) return;
+    if (
+      this.isRespawning ||
+      this.docked ||
+      (this.walk.active && !this.planetTurret.active)
+    ) return;
     if (!bypassInvuln && Date.now() < this.invulnUntil) return;
     this.hp = Math.max(0, this.hp - amount);
     this.damageFlashAt = Date.now();
 
     if (this.hp <= 0) {
+      if (this.planetTurret.active) {
+        this.planetTurret.leave(this.third.scene);
+      }
+      if (this.walk.active) {
+        this.walk.leave();
+        this.player.visible = true;
+      }
       this.diedOnPlanetId = this.planetWalk.active ? this.planetWalk.planet?.id || null : null;
       if (this.planetWalk.active) this.planetWalk.leave(this.third.scene);
       this.wildlife?.clear();
@@ -3148,12 +3159,22 @@ export class MainScene extends Scene3D {
   /** Everything the enemy brains may know about the world this frame. */
   aiWorld() {
     const onPlanet = this.planetWalk.active;
+    const inTurret = this.planetTurret.active;
     const players = [
       {
         id: this.netId,
-        position: onPlanet ? this.planetWalk.worldPos : this.player.position,
-        velocity: onPlanet ? this.planetWalk.worldVel : this.playerVelocity,
-        alive: !this.isRespawning && !this.docked && !this.walk.active,
+        position: inTurret
+          ? this.planetTurret._eye
+          : onPlanet
+          ? this.planetWalk.worldPos
+          : this.player.position,
+        velocity:
+          inTurret && this.planetTurret.isSpaceBase
+            ? this.getBaseVelocity(this.planetTurret.base?.baseObj)
+            : onPlanet
+            ? this.planetWalk.worldVel
+            : this.playerVelocity,
+        alive: !this.isRespawning && !this.docked && (!this.walk.active || inTurret),
       },
     ];
     for (const p of this.remotePilots.values()) {
@@ -3972,6 +3993,20 @@ export class MainScene extends Scene3D {
         continue;
       }
 
+      // Enemy or remote peer bolt hitting an exposed gunner on a space/planetary base cupola
+      if (
+        p.owner !== 'player' &&
+        p.owner !== 'base' &&
+        this.planetTurret.active &&
+        p.mesh.position.distanceToSquared(this.planetTurret._eye) <= 2.4 * 2.4
+      ) {
+        this.damagePlayer(p.damage, p.owner === 'enemy' ? 'enemy laser' : 'player fire');
+        this.spawnExplosion(p.mesh.position, 0xff3b5c, 6);
+        this.third.scene.remove(p.mesh);
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+
       // Projectiles cannot pass through solid orbital bases (except the base that fired them)
       const hitBase = hitSphere(
         p.mesh.position,
@@ -4026,8 +4061,12 @@ export class MainScene extends Scene3D {
           this.projectiles.splice(i, 1);
         }
       } else if (this.player) {
-        // Enemy or remote peer bolt hitting player (ship or astronaut on a planet)
-        const targetPos = this.planetWalk.active ? this.planetWalk.worldPos : this.player.position;
+        // Enemy or remote peer bolt hitting player (ship, astronaut on a planet, or turret gunner)
+        const targetPos = this.planetTurret.active
+          ? this.planetTurret._eye
+          : this.planetWalk.active
+          ? this.planetWalk.worldPos
+          : this.player.position;
         if (p.mesh.position.distanceToSquared(targetPos) <= 2.3 * 2.3) {
           this.damagePlayer(p.damage, p.owner === 'enemy' ? 'enemy laser' : 'player fire');
           this.spawnExplosion(p.mesh.position, 0xff3b5c, 6);

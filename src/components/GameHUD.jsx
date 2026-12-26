@@ -474,7 +474,9 @@ export const GameHUD = ({
             {hud.onFoot.name} · Machine Gun
           </div>
           <div className="text-xs text-slate-300">
-            Inside {hud.onFoot.own ? 'your outpost' : `${hud.onFoot.ownerName || 'Pilot'}'s outpost`} · Armored
+            {hud.onFoot.isSpaceBase
+              ? 'Space base dorsal cupola · Exposed'
+              : `Inside ${hud.onFoot.own ? 'your outpost' : `${hud.onFoot.ownerName || 'Pilot'}'s outpost`} · Cupola`}
           </div>
           <Alloy amount={hud.alloy} />
           <Meter label="Hull" value={hud.hp} pct={hpPct} color={hpColor} />
