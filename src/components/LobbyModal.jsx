@@ -131,8 +131,18 @@ export const LobbyModal = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="relative max-h-full w-full max-w-2xl overflow-y-auto rounded-2xl border border-cyan-500/35 bg-slate-950/92 p-5 text-white shadow-[0_0_60px_rgba(34,211,238,0.18)] sm:p-6">
+    <div
+      className={`fixed inset-0 z-50 flex items-center justify-center p-4 ${
+        inGame
+          ? 'bg-black/65 backdrop-blur-sm'
+          : 'bg-gradient-to-b from-slate-950/35 via-transparent to-slate-950/55'
+      }`}
+    >
+      <div
+        className={`relative max-h-full w-full max-w-2xl overflow-y-auto rounded-2xl border border-cyan-400/35 p-5 text-white shadow-[0_0_60px_rgba(34,211,238,0.18)] sm:p-6 ${
+          inGame ? 'bg-slate-950/92' : 'bg-slate-950/70 backdrop-blur-md'
+        }`}
+      >
         {/* Close button only when reopened from inside an active game */}
         {inGame && onClose && (
           <button

@@ -60,6 +60,7 @@ import { FlightRig } from '../game/FlightRig';
 import { GalaxyView } from '../game/GalaxyView';
 import { GALAXY_LAYOUT, PLAYER_SPAWN } from '../game/galaxy';
 import { HomeBase } from '../game/HomeBase';
+import { MenuCamera } from '../game/MenuCamera';
 import { PlanetAudio } from '../game/PlanetAudio';
 import { PlanetBaseView } from '../game/PlanetBaseView';
 import { PlanetTurret } from '../game/PlanetTurret';
@@ -255,6 +256,7 @@ export class MainScene extends Scene3D {
     this.planetWalk = new PlanetWalk();
     this.planetTurret = new PlanetTurret();
     this.planetAudio = new PlanetAudio();
+    this.menuCamera = new MenuCamera();
     this.mouseFireHeld = false;
     this.planetBases = new Map();
     this.planetBaseStamps = Object.create(null);
@@ -5261,16 +5263,9 @@ export class MainScene extends Scene3D {
     const now = performance.now();
 
     if (this.player && this.player.body && this.controls && this.keys) {
-      // Menu-first staging: orbit the preview camera gently over the live spinning galaxy
+      // Menu-first staging: cycle live scenic views across the galaxy (black holes, planet orbits, surfaces, stars)
       if (!this.inLobby) {
-        this.menuOrbitAngle = (this.menuOrbitAngle || 0) + dt * 0.08;
-        const camRadius = 380;
-        this.third.camera.position.set(
-          WORLD_CENTER.x + Math.cos(this.menuOrbitAngle) * camRadius,
-          WORLD_CENTER.y + 135 + Math.sin(this.menuOrbitAngle * 0.5) * 35,
-          WORLD_CENTER.z + Math.sin(this.menuOrbitAngle) * camRadius
-        );
-        this.third.camera.lookAt(WORLD_CENTER);
+        this.menuCamera.update(dt, this.third.camera);
         this.player.body.setVelocity(0, 0, 0);
         this.player.body.setAngularVelocity(0, 0, 0);
         this.playerVelocity.set(0, 0, 0);
