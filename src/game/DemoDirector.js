@@ -2502,17 +2502,16 @@ export class DemoDirector {
       this._setThrusters(0.55, false);
     }
 
-    // 2) Step real decaying orbit until impact at t=6.15s
+    // 2) Step decaying spiral orbit cleanly synced to surface impact at t=6.15s
     if (st.deployed && !st.crashed) {
       const fallProg = clamp01((this.elapsed - deployT) / (6.15 - deployT));
-      const step = stepBaseOrbit(st.orbit, dt);
-      // Guarantee crisp sync with the 6.15s music impact boom
-      const targetR = THREE.MathUtils.lerp(
-        planet.atmoRadius + 2.4,
+      const startR = planet.atmoRadius + 4.5;
+      st.orbit.orbitAngle += st.orbit.orbitSpeed * (1.8 + fallProg * 2.4) * dt;
+      st.orbit.orbitRadius = THREE.MathUtils.lerp(
+        startR,
         st.orbit.crashRadius,
-        fallProg * fallProg * 0.72 + fallProg * 0.28
+        fallProg * fallProg * 0.68 + fallProg * 0.32
       );
-      st.orbit.orbitRadius = Math.min(st.orbit.orbitRadius, targetR);
       computeBaseOrbitPosition(st.orbit, station.position);
 
       station.rotation.x += dt * (0.9 + fallProg * 1.9);
@@ -2529,7 +2528,7 @@ export class DemoDirector {
         scene.spawnExplosion(station.position, fallProg > 0.55 ? 0xfef08a : 0xf97316, 4);
       }
 
-      if (step.crashed || this.elapsed >= 6.15) {
+      if (this.elapsed >= 6.15) {
         st.crashed = true;
         st.crashPos.copy(station.position);
         station.visible = false;
