@@ -97,6 +97,79 @@ function pickSunlitRidgeLocalDir(planetDef, preferHigh = true) {
   return bestDir;
 }
 
+function pickNightRidgeLocalDir(planetDef, preferHigh = true, targetSunDot = -0.45) {
+  const sun = planetDef.sunPosition || { x: 0, y: 0, z: 0 };
+  const toSun = new THREE.Vector3(
+    sun.x - planetDef.position.x,
+    sun.y - planetDef.position.y,
+    sun.z - planetDef.position.z
+  );
+  if (toSun.lengthSq() < 1e-4) toSun.set(0.6, 0.5, 0.6);
+  toSun.normalize();
+
+  const a = -(planetDef.spinAngle || 0);
+  const cos = Math.cos(a);
+  const sin = Math.sin(a);
+  const localSun = new THREE.Vector3(
+    toSun.x * cos + toSun.z * sin,
+    toSun.y,
+    -toSun.x * sin + toSun.z * cos
+  ).normalize();
+
+  const antiSun = localSun.clone().negate();
+  const tanA = anyTangent(antiSun);
+  const t1 = new THREE.Vector3(tanA.x, tanA.y, tanA.z).normalize();
+  const t2 = new THREE.Vector3().crossVectors(antiSun, t1).normalize();
+
+  let bestDir = antiSun.clone();
+  let bestScore = -Infinity;
+
+  for (let i = 0; i < 48; i += 1) {
+    const phi = (i / 48) * Math.PI * 2;
+    const tilt = 0.25 + (i % 6) * 0.24;
+    const cand = antiSun
+      .clone()
+      .multiplyScalar(Math.cos(tilt))
+      .addScaledVector(t1, Math.sin(tilt) * Math.cos(phi))
+      .addScaledVector(t2, Math.sin(tilt) * Math.sin(phi))
+      .normalize();
+    const h = planetGround(planetDef, cand);
+    const dryMargin = h - planetDef.water;
+    if (dryMargin < 0.45) continue;
+    const sunDot = cand.dot(localSun);
+    const sunScore = -Math.abs(sunDot - targetSunDot) * 2.4;
+    const score = sunScore + (preferHigh ? dryMargin * 1.15 : -Math.abs(dryMargin - 1.0));
+    if (score > bestScore) {
+      bestScore = score;
+      bestDir = cand;
+    }
+  }
+  return bestDir;
+}
+
+function buildProceduralRockGeo(seed) {
+  let s = seed >>> 0;
+  const rand = () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+  const geo = new THREE.IcosahedronGeometry(1, 1);
+  const p = geo.attributes.position;
+  const bumps = Array.from({ length: 8 }, () => [
+    new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize(),
+    rand() * 0.9 - 0.45,
+  ]);
+  const v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i += 1) {
+    v.fromBufferAttribute(p, i).normalize();
+    let r = 0.9 + Math.sin(v.x * 31 + v.y * 53 + v.z * 19) * 0.1;
+    for (const [dir, h] of bumps) r += h * Math.max(0, v.dot(dir)) ** 3;
+    p.setXYZ(i, v.x * r, v.y * r, v.z * r);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
 /**
  * Default-off deterministic cinematic director for capturing the NostrSpace showcase demo.
  */
@@ -113,6 +186,7 @@ export class DemoDirector {
     this.stationRing = null;
     this.demoEnemies = [];
     this.demoOutpost = null;
+    this._apocRocks = [];
 
     // Shot-specific state
     this._state = {};
@@ -267,6 +341,15 @@ export class DemoDirector {
       scene.planetWalk.leave(scene.third.scene);
     }
     scene.wildlife?.clear();
+
+    if (this._apocRocks && this._apocRocks.length > 0) {
+      for (const rock of this._apocRocks) {
+        scene.third.scene.remove(rock.mesh);
+        rock.mesh.geometry?.dispose?.();
+        rock.mesh.material?.dispose?.();
+      }
+      this._apocRocks.length = 0;
+    }
 
     if (scene.reentryMesh) {
       scene.reentryMesh.visible = false;
@@ -584,6 +667,356 @@ export class DemoDirector {
         cam.fov = 60;
         cam.updateProjectionMatrix();
       }
+    } else if (name === 'apoc_void') {
+      if (scene.shipPivot) scene.shipPivot.visible = false;
+      this._setThrusters(0);
+      const rogueBh = GALAXY_LAYOUT.blackHoles[1] || GALAXY_LAYOUT.blackHoles[0];
+      const bhPos = new THREE.Vector3(
+        rogueBh.position.x,
+        rogueBh.position.y,
+        rogueBh.position.z
+      );
+      const blueStars = GALAXY_LAYOUT.systems.filter(
+        (s) => s.starClass === 'O' || s.starClass === 'B'
+      );
+      let nearStar = blueStars[0] || GALAXY_LAYOUT.systems[0];
+      let bestDistSq = Infinity;
+      for (const s of blueStars) {
+        const d2 =
+          (s.position.x - bhPos.x) ** 2 +
+          (s.position.y - bhPos.y) ** 2 +
+          (s.position.z - bhPos.z) ** 2;
+        if (d2 < bestDistSq) {
+          bestDistSq = d2;
+          nearStar = s;
+        }
+      }
+      const starPos = new THREE.Vector3(
+        nearStar.position.x,
+        nearStar.position.y,
+        nearStar.position.z
+      );
+      const toStar = new THREE.Vector3().subVectors(starPos, bhPos).normalize();
+      const side = new THREE.Vector3().crossVectors(UP, toStar).normalize();
+      this._state = {
+        bhPos,
+        horizonR: rogueBh.horizonRadius || 21.5,
+        starPos,
+        toStar,
+        side,
+      };
+      if (cam.isPerspectiveCamera) {
+        cam.fov = 58;
+        cam.updateProjectionMatrix();
+      }
+    } else if (name === 'apoc_volcanic') {
+      const planet =
+        PLANET_DEFS.find((p) => p.palette?.name === 'Volcanic') ||
+        PLANET_DEFS.find((p) => p.palette?.name === 'Rust') ||
+        PLANET_DEFS[1] ||
+        PLANET_DEFS[0];
+      // Pick dramatic terminator ridge so the star rises over the volcanic horizon
+      const startLocalDir = pickNightRidgeLocalDir(planet, true, 0.22);
+      const sun = planet.sunPosition || { x: 0, y: 0, z: 0 };
+      const toSunWorld = new THREE.Vector3(
+        sun.x - planet.position.x,
+        sun.y - planet.position.y,
+        sun.z - planet.position.z
+      ).normalize();
+      const a = -(planet.spinAngle || 0);
+      const cos = Math.cos(a);
+      const sin = Math.sin(a);
+      const localSun = new THREE.Vector3(
+        toSunWorld.x * cos + toSunWorld.z * sin,
+        toSunWorld.y,
+        -toSunWorld.x * sin + toSunWorld.z * cos
+      ).normalize();
+
+      // Fly away from the star along the planet tangent so a front-3/4 look-back camera frames the rising star
+      const awaySun = localSun.clone().negate();
+      awaySun.addScaledVector(startLocalDir, -awaySun.dot(startLocalDir));
+      if (awaySun.lengthSq() < 1e-4) {
+        const tObj = anyTangent(startLocalDir);
+        awaySun.set(tObj.x, tObj.y, tObj.z);
+      }
+      awaySun.normalize();
+
+      scene.playerShipModel?.setLandingGear(0);
+      this._setThrusters(1.0, true);
+      if (scene.shipPivot) scene.shipPivot.visible = true;
+
+      this._state = {
+        planet,
+        localDir: startLocalDir.clone(),
+        localFwd: awaySun,
+        curDir: startLocalDir.clone(),
+      };
+      if (cam.isPerspectiveCamera) {
+        cam.fov = 56;
+        cam.updateProjectionMatrix();
+      }
+    } else if (name === 'apoc_ambush') {
+      const warmStar =
+        GALAXY_LAYOUT.systems.find((s) => s.starClass === 'K' || s.starClass === 'M') ||
+        GALAXY_LAYOUT.systems[0];
+      const starPos = new THREE.Vector3(
+        warmStar.position.x,
+        warmStar.position.y,
+        warmStar.position.z
+      );
+      const corePos = new THREE.Vector3(
+        GALAXY_LAYOUT.blackHoles[0].position.x,
+        GALAXY_LAYOUT.blackHoles[0].position.y,
+        GALAXY_LAYOUT.blackHoles[0].position.z
+      );
+      const dirFromStar = new THREE.Vector3().subVectors(corePos, starPos).normalize();
+      const corridorFwd = new THREE.Vector3().crossVectors(UP, dirFromStar).normalize();
+      const corridorRight = new THREE.Vector3().crossVectors(corridorFwd, UP).normalize();
+      const origin = starPos
+        .clone()
+        .addScaledVector(dirFromStar, (warmStar.sunRadius || 42) * 3.8 + 70)
+        .add(new THREE.Vector3(0, 14, 0));
+
+      // Spawn 10 temporary dark procedural rock meshes lining a tight canyon corridor
+      const rockSpecs = [
+        { along: 8, lat: -3.2, y: 0.9, r: 1.85, shatterAt: null },
+        { along: 15, lat: 3.0, y: -0.7, r: 2.15, shatterAt: 1.35 },
+        { along: 22, lat: -2.8, y: 1.6, r: 1.65, shatterAt: null },
+        { along: 28, lat: 3.6, y: 1.1, r: 2.45, shatterAt: null },
+        { along: 34, lat: -3.4, y: -1.1, r: 2.25, shatterAt: 2.55 },
+        { along: 41, lat: 2.7, y: 0.4, r: 1.9, shatterAt: null },
+        { along: 47, lat: -3.1, y: 1.8, r: 2.55, shatterAt: null },
+        { along: 53, lat: 2.9, y: -0.8, r: 2.05, shatterAt: 3.65 },
+        { along: 60, lat: -3.5, y: 0.5, r: 2.35, shatterAt: null },
+        { along: 67, lat: 3.2, y: 1.3, r: 2.1, shatterAt: null },
+      ];
+
+      for (let i = 0; i < rockSpecs.length; i += 1) {
+        const spec = rockSpecs[i];
+        const geo = buildProceduralRockGeo(9101 + i * 317);
+        const mat = new THREE.MeshStandardMaterial({
+          color: i % 2 === 0 ? 0x2a2730 : 0x3a2e2c,
+          roughness: 0.88,
+          metalness: 0.16,
+          flatShading: true,
+        });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.scale.setScalar(spec.r);
+        mesh.position
+          .copy(origin)
+          .addScaledVector(corridorFwd, spec.along)
+          .addScaledVector(corridorRight, spec.lat)
+          .addScaledVector(UP, spec.y);
+        mesh.rotation.set(i * 0.7, i * 1.1, i * 0.4);
+        scene.third.scene.add(mesh);
+        this._apocRocks.push({
+          mesh,
+          spinX: (i % 2 === 0 ? 1 : -1) * (0.28 + (i % 3) * 0.14),
+          spinY: (i % 3 === 0 ? -1 : 1) * (0.22 + (i % 4) * 0.11),
+          shatterAt: spec.shatterAt,
+          shattered: false,
+        });
+      }
+
+      const enemies = this._ensureShowcaseEnemies();
+      for (let i = 0; i < 4; i += 1) {
+        enemies[i].mesh.visible = true;
+      }
+
+      scene.playerShipModel?.setLandingGear(0);
+      this._setThrusters(1.0, true);
+      if (scene.shipPivot) scene.shipPivot.visible = true;
+
+      this._state = {
+        origin,
+        corridorFwd,
+        corridorRight,
+        nextEnemyFire: 0.35,
+      };
+      if (cam.isPerspectiveCamera) {
+        cam.fov = 60;
+        cam.updateProjectionMatrix();
+      }
+    } else if (name === 'apoc_glacier_night') {
+      const planet =
+        PLANET_DEFS.find((p) => p.id === 'lumwen') ||
+        PLANET_DEFS.find((p) => p.palette?.name === 'Glacier' || p.palette?.name === 'Amethyst') ||
+        PLANET_DEFS[2] ||
+        PLANET_DEFS[0];
+      const astDir = pickNightRidgeLocalDir(planet, true, -0.48);
+      const tObj = anyTangent(astDir);
+      const tan = new THREE.Vector3(tObj.x, tObj.y, tObj.z).normalize();
+      const sideTan = new THREE.Vector3().crossVectors(astDir, tan).normalize();
+
+      // Park ship slightly behind & to the side so both astronaut and glowing ship + cyan beacon stay in frame
+      const shipDir = astDir.clone();
+      glideOnSphere(shipDir, tan, -2.4, planet.radius);
+      glideOnSphere(shipDir, sideTan, 2.8, planet.radius);
+
+      scene.planetWalk.enterAtSpot(planet, astDir, shipDir, 0.56, scene.third.scene);
+      scene.planetWalk.forward.copy(tan);
+      scene.planetWalk.pitch = 0.06;
+      scene.planetWalk.syncTransform();
+
+      if (scene.playerShipModel?.setLandingGear) {
+        scene.playerShipModel.setLandingGear(1);
+      }
+      this._setThrusters(0);
+      const parked = scene.planetWalk.getParkedShipTransform(this._vA, this._quat);
+      scene.syncParkedShipTransform(parked.position, parked.quaternion);
+      if (scene.shipPivot) scene.shipPivot.visible = true;
+
+      this._state = {
+        planet,
+      };
+      if (cam.isPerspectiveCamera) {
+        cam.fov = 56;
+        cam.updateProjectionMatrix();
+      }
+    } else if (name === 'apoc_predators') {
+      const planet =
+        PLANET_DEFS.find(
+          (p) =>
+            (p.palette?.name === 'Amethyst' || p.palette?.name === 'Rust') && p.id !== 'veldor'
+        ) ||
+        PLANET_DEFS.find((p) => p.palette?.name === 'Rust') ||
+        PLANET_DEFS[1] ||
+        PLANET_DEFS[0];
+      const outpostDir = pickNightRidgeLocalDir(planet, true, -0.42);
+      const tObj = anyTangent(outpostDir);
+      const slopeFwd = new THREE.Vector3(tObj.x, tObj.y, tObj.z).normalize();
+      const slopeRight = new THREE.Vector3().crossVectors(outpostDir, slopeFwd).normalize();
+
+      const outpost = scene.placePlanetBase(
+        'demo_apoc_outpost',
+        { content: JSON.stringify({ name: 'Blackwatch Outpost' }) },
+        planet,
+        outpostDir,
+        [2, 2, 2, 2, 0, 0]
+      );
+      if (outpost.label) outpost.label.visible = false;
+      this.demoOutpost = outpost;
+
+      // Position astronaut ~6 u down-ridge from the outpost, facing outward down the slope
+      const astDir = outpostDir.clone();
+      glideOnSphere(astDir, slopeFwd, 6.0, planet.radius);
+      const shipDir = outpostDir.clone();
+      glideOnSphere(shipDir, slopeRight, -4.4, planet.radius);
+
+      scene.planetWalk.enterAtSpot(planet, astDir, shipDir, 0.52, scene.third.scene);
+      scene.planetWalk.forward.copy(slopeFwd);
+      scene.planetWalk.pitch = -0.04;
+      scene.planetWalk.syncTransform();
+
+      if (scene.playerShipModel?.setLandingGear) {
+        scene.playerShipModel.setLandingGear(1);
+      }
+      this._setThrusters(0);
+      const parked = scene.planetWalk.getParkedShipTransform(this._vA, this._quat);
+      scene.syncParkedShipTransform(parked.position, parked.quaternion);
+      if (scene.shipPivot) scene.shipPivot.visible = true;
+
+      // Seed 5 hostile predators (kind: 1984) arranged down-slope charging up toward the astronaut
+      if (scene.wildlife) {
+        scene.wildlife.clear();
+        scene.wildlife.planet = planet;
+        const predSpread = [
+          { ahead: 7.4, lat: -2.4 },
+          { ahead: 8.6, lat: 2.1 },
+          { ahead: 9.8, lat: -0.4 },
+          { ahead: 11.2, lat: -3.2 },
+          { ahead: 11.8, lat: 2.9 },
+        ];
+        for (let i = 0; i < predSpread.length; i += 1) {
+          const ev = { id: `apoc_pred_${i}`, kind: 1984, pubkey: `apoc_pred_pk_${i}` };
+          const c = scene.wildlife.spawnFromNostrEvent(ev, astDir, true);
+          if (c) {
+            const pDir = astDir.clone();
+            glideOnSphere(pDir, slopeFwd, predSpread[i].ahead, planet.radius);
+            glideOnSphere(pDir, slopeRight, predSpread[i].lat, planet.radius);
+            c.up.x = pDir.x;
+            c.up.y = pDir.y;
+            c.up.z = pDir.z;
+            // Point predator straight back up the slope toward the astronaut
+            const back = new THREE.Vector3()
+              .subVectors(astDir, pDir)
+              .addScaledVector(pDir, -(astDir.dot(pDir) - 1));
+            if (back.lengthSq() > 1e-6) {
+              back.normalize();
+              c.forward.x = back.x;
+              c.forward.y = back.y;
+              c.forward.z = back.z;
+            }
+          }
+        }
+        scene.wildlife.update(0, this.clockMs, {
+          playerPos: scene.planetWalk.worldPos,
+          playerAlive: true,
+        });
+      }
+
+      this._state = {
+        planet,
+        outpost,
+        nextPlayerFire: 0.38,
+        nextTurretFire: 0.55,
+        nextBoom: 1.55,
+        boomCount: 0,
+      };
+      if (cam.isPerspectiveCamera) {
+        cam.fov = 58;
+        cam.updateProjectionMatrix();
+      }
+    } else if (name === 'apoc_station_siege') {
+      const station = this._ensureShowcaseStation();
+      const giantStar =
+        GALAXY_LAYOUT.systems.find((s) => s.starClass === 'O' || s.starClass === 'B') ||
+        GALAXY_LAYOUT.systems[0];
+      const starPos = new THREE.Vector3(
+        giantStar.position.x,
+        giantStar.position.y,
+        giantStar.position.z
+      );
+      const corePos = new THREE.Vector3(
+        GALAXY_LAYOUT.blackHoles[0].position.x,
+        GALAXY_LAYOUT.blackHoles[0].position.y,
+        GALAXY_LAYOUT.blackHoles[0].position.z
+      );
+      const toStar = new THREE.Vector3().subVectors(starPos, corePos).normalize();
+      const side = new THREE.Vector3().crossVectors(UP, toStar).normalize();
+
+      // Stage station in deep space with the giant star & distant galaxy blazing behind it
+      station.position
+        .copy(starPos)
+        .addScaledVector(toStar, -((giantStar.sunRadius || 55) * 2.8 + 40))
+        .addScaledVector(side, 48)
+        .add(new THREE.Vector3(0, 16, 0));
+      station.visible = true;
+
+      const enemies = this._ensureShowcaseEnemies();
+      for (let i = 0; i < 4; i += 1) {
+        enemies[i].mesh.visible = true;
+      }
+
+      scene.playerShipModel?.setLandingGear(0);
+      this._setThrusters(1.0, true);
+      if (scene.shipPivot) scene.shipPivot.visible = true;
+
+      this._state = {
+        center: station.position.clone(),
+        starPos,
+        corePos,
+        toStar,
+        side,
+        nextStationFire: 0.18,
+        nextEnemyFire: 0.34,
+        didBoomA: false,
+        didBoomB: false,
+      };
+      if (cam.isPerspectiveCamera) {
+        cam.fov = 58;
+        cam.updateProjectionMatrix();
+      }
     }
 
     // Immediately stage frame 0 so hi-res planets & sky dome initialize cleanly
@@ -629,6 +1062,24 @@ export class DemoDirector {
       case 'blackhole_doom':
         this._stepBlackHoleDoom(safeDt, cam);
         break;
+      case 'apoc_void':
+        this._stepApocVoid(safeDt, cam);
+        break;
+      case 'apoc_volcanic':
+        this._stepApocVolcanic(safeDt, cam);
+        break;
+      case 'apoc_ambush':
+        this._stepApocAmbush(safeDt, cam);
+        break;
+      case 'apoc_glacier_night':
+        this._stepApocGlacierNight(safeDt, cam);
+        break;
+      case 'apoc_predators':
+        this._stepApocPredators(safeDt, cam);
+        break;
+      case 'apoc_station_siege':
+        this._stepApocStationSiege(safeDt, cam);
+        break;
       default:
         break;
     }
@@ -637,14 +1088,21 @@ export class DemoDirector {
     scene.galaxy?.update(safeDt, this.elapsed + 12, cam);
     // Keep planetary orbital clock gentle during surface/reentry shots so framing stays rock-solid
     const planetDt =
-      this.shot === 'reentry' || this.shot === 'planet' || this.shot === 'turret'
+      this.shot === 'reentry' ||
+      this.shot === 'planet' ||
+      this.shot === 'turret' ||
+      this.shot === 'apoc_volcanic' ||
+      this.shot === 'apoc_glacier_night' ||
+      this.shot === 'apoc_predators'
         ? safeDt * 0.15
         : safeDt;
     scene.planets?.update(planetDt, cam.position);
 
-    if (this.demoOutpost && this.shot === 'turret') {
+    if (this.demoOutpost && (this.shot === 'turret' || this.shot === 'apoc_predators')) {
       this.demoOutpost.syncToPlanet();
-      scene.planetTurret.update(0, cam);
+      if (this.shot === 'turret') {
+        scene.planetTurret.update(0, cam);
+      }
     }
 
     scene.updateParticles(safeDt);
@@ -1211,5 +1669,473 @@ export class DemoDirector {
       cam.up.set(0, 1, 0);
       cam.lookAt(corePos);
     }
+  }
+
+  _stepApocVoid(dt, cam) {
+    const t = easeInOutCubic(this.elapsed / 4.2);
+    const { bhPos, horizonR, toStar, side } = this._state;
+
+    // Slow ominous crane dolly past the rogue violet black hole's accretion disk & Keplerian stars
+    const angle = THREE.MathUtils.lerp(-1.12, 0.78, t);
+    const radius = THREE.MathUtils.lerp(horizonR * 4.6, horizonR * 2.45, t);
+    const height = THREE.MathUtils.lerp(30, -8, t) + Math.sin(t * Math.PI) * 9;
+
+    cam.position
+      .copy(bhPos)
+      .addScaledVector(side, Math.cos(angle) * radius)
+      .addScaledVector(toStar, -Math.sin(angle) * radius)
+      .addScaledVector(UP, height);
+
+    const roll = THREE.MathUtils.lerp(-0.12, 0.15, t);
+    cam.up.set(Math.sin(roll), Math.cos(roll), 0).normalize();
+
+    const lookTarget = this._vC
+      .copy(bhPos)
+      .addScaledVector(toStar, 6 + t * 16)
+      .addScaledVector(side, -5 + t * 10);
+    cam.lookAt(lookTarget);
+  }
+
+  _stepApocVolcanic(dt, cam) {
+    const { planet, localFwd, curDir } = this._state;
+    const t = clamp01(this.elapsed / 4.2);
+    const e = easeInOutCubic(t);
+
+    if (dt > 0) {
+      glideOnSphere(curDir, localFwd, dt * 8.6, planet.radius);
+      localFwd.addScaledVector(curDir, -localFwd.dot(curDir)).normalize();
+    }
+
+    const wUpObj = planetLocalToWorldDir(planet, curDir);
+    const wFwdObj = planetLocalToWorldDir(planet, localFwd);
+    const wUp = new THREE.Vector3(wUpObj.x, wUpObj.y, wUpObj.z).normalize();
+    const wFwd = new THREE.Vector3(wFwdObj.x, wFwdObj.y, wFwdObj.z).normalize();
+    const wRight = new THREE.Vector3().crossVectors(wFwd, wUp).normalize();
+
+    const groundH = Math.max(planet.water, planetGround(planet, curDir));
+    const alt = 5.6 + Math.sin(this.elapsed * 1.9) * 0.72;
+    const sway = Math.sin(this.elapsed * 1.35) * 1.05;
+
+    const shipPos = this._vA
+      .set(planet.position.x, planet.position.y, planet.position.z)
+      .addScaledVector(wUp, planet.radius + groundH + alt)
+      .addScaledVector(wRight, sway);
+
+    const bank = Math.cos(this.elapsed * 1.35) * 0.28;
+    this._orientShipAlong(shipPos, wFwd, wUp, bank);
+    this._setThrusters(1.0, true);
+
+    // Low dramatic front-3/4 tracking camera looking back past the ship over volcanic magma seas & rising star
+    const ahead = THREE.MathUtils.lerp(2.65, 3.35, e);
+    const sideOff = THREE.MathUtils.lerp(1.6, 1.12, e);
+    const upOff = THREE.MathUtils.lerp(0.38, 0.82, e);
+
+    cam.position
+      .copy(shipPos)
+      .addScaledVector(wFwd, ahead)
+      .addScaledVector(wRight, sideOff)
+      .addScaledVector(wUp, upOff);
+    cam.up.copy(wUp);
+
+    const lookTarget = this._vC
+      .copy(shipPos)
+      .addScaledVector(wFwd, -3.6)
+      .addScaledVector(wUp, -0.32);
+    cam.lookAt(lookTarget);
+  }
+
+  _stepApocAmbush(dt, cam) {
+    const { scene } = this;
+    const { origin, corridorFwd, corridorRight } = this._state;
+    const dur = 4.6;
+    const t = clamp01(this.elapsed / dur);
+
+    // Player starship weaves sharply through the dark asteroid canyon corridor
+    const along = THREE.MathUtils.lerp(2.0, 62.0, t);
+    const lat = Math.sin(this.elapsed * 2.15) * 1.75;
+    const vert = Math.cos(this.elapsed * 1.65) * 0.72;
+    const shipPos = this._vA
+      .copy(origin)
+      .addScaledVector(corridorFwd, along)
+      .addScaledVector(corridorRight, lat)
+      .addScaledVector(UP, vert);
+
+    const tNext = clamp01((this.elapsed + 0.03) / dur);
+    const along2 = THREE.MathUtils.lerp(2.0, 62.0, tNext);
+    const lat2 = Math.sin((this.elapsed + 0.03) * 2.15) * 1.75;
+    const vert2 = Math.cos((this.elapsed + 0.03) * 1.65) * 0.72;
+    const nextPos = this._vB
+      .copy(origin)
+      .addScaledVector(corridorFwd, along2)
+      .addScaledVector(corridorRight, lat2)
+      .addScaledVector(UP, vert2);
+
+    const shipFwd = nextPos.sub(shipPos);
+    if (shipFwd.lengthSq() < 1e-6) shipFwd.copy(corridorFwd);
+    shipFwd.normalize();
+
+    const bank = -Math.cos(this.elapsed * 2.15) * 0.58;
+    this._orientShipAlong(shipPos, shipFwd, UP, bank);
+    this._setThrusters(1.0, true);
+
+    // Tumble canyon asteroids and shatter targeted boulders on cue
+    for (let i = 0; i < this._apocRocks.length; i += 1) {
+      const rock = this._apocRocks[i];
+      rock.mesh.rotation.x += dt * rock.spinX;
+      rock.mesh.rotation.y += dt * rock.spinY;
+      if (!rock.shattered && rock.shatterAt != null && this.elapsed >= rock.shatterAt) {
+        rock.shattered = true;
+        rock.mesh.visible = false;
+        const rp = rock.mesh.position.clone();
+        scene.spawnExplosion(rp, 0xff7a18, 28);
+        scene.spawnExplosion(rp, 0xfef08a, 14);
+      }
+    }
+
+    // 4 stealth Enemy Interceptors diving from above and behind through the corridor
+    const enemies = this.demoEnemies;
+    const diveCfgs = [
+      { lag: 4.8, latOff: -3.2, yStart: 8.5, yEnd: 1.4, phase: 0.0 },
+      { lag: 6.2, latOff: 3.4, yStart: 9.8, yEnd: 1.9, phase: 0.7 },
+      { lag: 3.5, latOff: -2.1, yStart: 11.2, yEnd: 2.6, phase: 1.4 },
+      { lag: 7.4, latOff: 2.6, yStart: 10.4, yEnd: 0.8, phase: 2.1 },
+    ];
+    for (let i = 0; i < 4; i += 1) {
+      const enemy = enemies[i];
+      if (!enemy) continue;
+      const cfg = diveCfgs[i];
+      const diveT = easeOutCubic(clamp01((this.elapsed + cfg.phase * 0.22) / 3.8));
+      const eAlong = along - cfg.lag + Math.sin(this.elapsed * 1.4 + cfg.phase) * 2.4;
+      const eLat = cfg.latOff + Math.sin(this.elapsed * 1.9 + cfg.phase) * 1.3;
+      const eY = THREE.MathUtils.lerp(cfg.yStart, cfg.yEnd, diveT);
+
+      const ePos = new THREE.Vector3()
+        .copy(origin)
+        .addScaledVector(corridorFwd, eAlong)
+        .addScaledVector(corridorRight, eLat)
+        .addScaledVector(UP, eY);
+
+      const eFwd = shipPos
+        .clone()
+        .addScaledVector(corridorFwd, 8)
+        .sub(ePos)
+        .normalize();
+      this._orientMeshAlong(enemy.mesh, ePos, eFwd, UP, i % 2 === 0 ? 0.38 : -0.38);
+    }
+
+    // Enemy crimson laser fire streaking past the ship and shattering boulders
+    if (this.elapsed >= this._state.nextEnemyFire) {
+      this._state.nextEnemyFire += 0.24;
+      const shooter = enemies[Math.floor(this.elapsed * 4.5) % 4];
+      if (shooter) {
+        const sPos = shooter.mesh.position.clone();
+        const targetRock = this._apocRocks.find(
+          (r) => !r.shattered && r.shatterAt != null && r.shatterAt - this.elapsed < 0.65
+        );
+        const targetPos = targetRock
+          ? targetRock.mesh.position.clone()
+          : shipPos
+              .clone()
+              .addScaledVector(corridorFwd, 4.5)
+              .addScaledVector(corridorRight, Math.sin(this.elapsed * 7) * 1.6);
+        const dir = targetPos.sub(sPos).normalize();
+        this._spawnDemoProjectile({
+          owner: 'enemy',
+          origin: sPos,
+          direction: dir,
+          speed: 56,
+          lifetimeMs: 1400,
+        });
+      }
+    }
+
+    // Tight over-the-tail chase camera (~3.4 u behind & slightly offset)
+    cam.position
+      .copy(shipPos)
+      .addScaledVector(shipFwd, -3.4)
+      .addScaledVector(corridorRight, -lat * 0.24 + 0.42)
+      .addScaledVector(UP, 0.72);
+    cam.up.set(0, 1, 0);
+    cam.lookAt(shipPos.clone().addScaledVector(shipFwd, 6.5));
+  }
+
+  _stepApocGlacierNight(dt, cam) {
+    const { scene } = this;
+    const t = clamp01(this.elapsed / 4.6);
+    const e = easeInOutCubic(t);
+
+    if (dt > 0) {
+      scene.planetWalk.update(dt, {
+        x: 0,
+        z: this.elapsed < 4.15 ? 0.64 : 0,
+        run: false,
+        jump: false,
+      });
+    }
+
+    const parked = scene.planetWalk.getParkedShipTransform(this._vA, this._quat);
+    scene.syncParkedShipTransform(parked.position, parked.quaternion);
+
+    const wUp = scene.planetWalk._worldUp;
+    const wFwd = scene.planetWalk._worldForward;
+    const wRight = this._right.crossVectors(wFwd, wUp).normalize();
+
+    // Slow cinematic orbit keeping BOTH the walking astronaut AND the glowing parked starship + beacon visible
+    const mid = this._vB.copy(scene.planetWalk.worldPos).lerp(parked.position, 0.42);
+    const orbitAng = THREE.MathUtils.lerp(-0.92, 0.32, e);
+    const camDist = THREE.MathUtils.lerp(4.35, 5.05, e);
+    const camElev = THREE.MathUtils.lerp(0.84, 0.64, e);
+
+    cam.position
+      .copy(mid)
+      .addScaledVector(wFwd, -Math.cos(orbitAng) * camDist)
+      .addScaledVector(wRight, Math.sin(orbitAng) * camDist)
+      .addScaledVector(wUp, camElev);
+    cam.up.copy(wUp);
+
+    const lookTarget = this._vC
+      .copy(mid)
+      .addScaledVector(wFwd, 2.2)
+      .addScaledVector(wUp, THREE.MathUtils.lerp(0.52, 1.38, e));
+    cam.lookAt(lookTarget);
+  }
+
+  _stepApocPredators(dt, cam) {
+    const { scene } = this;
+    const { outpost } = this._state;
+    const t = clamp01(this.elapsed / 4.4);
+    const e = easeInOutCubic(t);
+
+    outpost.syncToPlanet();
+
+    if (dt > 0) {
+      scene.planetWalk.update(dt, {
+        x: Math.sin(this.elapsed * 1.5) * 0.24,
+        z: -0.15,
+        run: false,
+        jump: false,
+      });
+    }
+
+    const parked = scene.planetWalk.getParkedShipTransform(this._vA, this._quat);
+    scene.syncParkedShipTransform(parked.position, parked.quaternion);
+
+    // Predators charge up the slope toward the astronaut with pulsing threat rings
+    scene.wildlife?.update(dt, this.clockMs, {
+      playerPos: scene.planetWalk.worldPos,
+      playerAlive: true,
+      onPlayerBite: null,
+    });
+
+    const wUp = scene.planetWalk._worldUp;
+    const wFwd = scene.planetWalk._worldForward;
+    const wRight = this._right.crossVectors(wFwd, wUp).normalize();
+    const astPos = scene.planetWalk.worldPos;
+
+    // Low dramatic third-person side-angle framing astronaut, charging predators & glowing outpost on the ridge
+    cam.position
+      .copy(astPos)
+      .addScaledVector(wRight, THREE.MathUtils.lerp(4.3, 3.25, e))
+      .addScaledVector(wFwd, THREE.MathUtils.lerp(1.5, -0.75, e))
+      .addScaledVector(wUp, THREE.MathUtils.lerp(0.92, 1.35, e));
+    cam.up.copy(wUp);
+
+    const lookTarget = this._vC
+      .copy(astPos)
+      .addScaledVector(wFwd, 2.4)
+      .addScaledVector(wUp, 0.55);
+    cam.lookAt(lookTarget);
+    cam.updateMatrixWorld();
+
+    const creatures = scene.wildlife?.creatures || [];
+
+    // Astronaut fires cyan blaster bolts at the charging predators
+    if (this.elapsed >= this._state.nextPlayerFire && creatures.length > 0) {
+      this._state.nextPlayerFire += 0.34;
+      const targetC = creatures[Math.floor(this.elapsed * 3) % creatures.length];
+      const origin = astPos
+        .clone()
+        .addScaledVector(wUp, 0.52)
+        .addScaledVector(wFwd, 0.35);
+      const dir = targetC.worldPos
+        .clone()
+        .addScaledVector(wUp, 0.35)
+        .sub(origin)
+        .normalize();
+      scene.planetWalk.triggerRecoil();
+      this._spawnDemoProjectile({
+        owner: 'player',
+        origin,
+        direction: dir,
+        speed: 44,
+        lifetimeMs: 1400,
+        noGravity: true,
+      });
+    }
+
+    // Planetary outpost turrets fire violet defense bolts down into the predator pack
+    if (this.elapsed >= this._state.nextTurretFire && creatures.length > 0) {
+      this._state.nextTurretFire += 0.3;
+      const targetC = creatures[(Math.floor(this.elapsed * 3.5) + 1) % creatures.length];
+      const turretOrigin = outpost.group.position
+        .clone()
+        .addScaledVector(wUp, 1.45)
+        .addScaledVector(wRight, Math.sin(this.elapsed * 9) * 1.4);
+      const dir = targetC.worldPos
+        .clone()
+        .addScaledVector(wUp, 0.3)
+        .sub(turretOrigin)
+        .normalize();
+      this._spawnDemoProjectile({
+        owner: 'base',
+        origin: turretOrigin,
+        direction: dir,
+        speed: 48,
+        lifetimeMs: 1500,
+        noGravity: true,
+      });
+    }
+
+    // Dramatic defense turret impact explosions among the charging predators
+    if (this.elapsed >= this._state.nextBoom && this._state.boomCount < 2 && creatures.length > 0) {
+      this._state.nextBoom += 1.45;
+      this._state.boomCount += 1;
+      const targetC = creatures[this._state.boomCount % creatures.length];
+      if (targetC) {
+        const bp = targetC.worldPos.clone().addScaledVector(wUp, 0.35);
+        scene.spawnExplosion(bp, 0xa78bfa, 20);
+        scene.spawnExplosion(bp, 0xff9f1c, 16);
+      }
+    }
+  }
+
+  _stepApocStationSiege(dt, cam) {
+    const { scene } = this;
+    const { center, corePos, toStar, side } = this._state;
+    const t = clamp01(this.elapsed / 4.6);
+    const e = easeInOutCubic(t);
+    const enemies = this.demoEnemies;
+
+    // 4 stealth Enemy Interceptors strafing past the station's sapphire solar wings
+    const strafeCfgs = [
+      { r: 8.4, speed: -1.75, phase: 0.25, yOff: 2.1, yAmp: 2.2 },
+      { r: 10.6, speed: 1.55, phase: 1.85, yOff: -1.8, yAmp: 2.4 },
+      { r: 9.1, speed: -1.45, phase: 3.5, yOff: 3.0, yAmp: 1.9 },
+      { r: 11.4, speed: 1.68, phase: 5.0, yOff: -0.9, yAmp: 2.6 },
+    ];
+    for (let i = 0; i < 4; i += 1) {
+      const enemy = enemies[i];
+      if (!enemy) continue;
+      const cfg = strafeCfgs[i];
+      const ang = cfg.phase + this.elapsed * cfg.speed * 0.62;
+      const ang2 = ang + cfg.speed * 0.04;
+
+      const ePos = new THREE.Vector3()
+        .copy(center)
+        .addScaledVector(side, Math.cos(ang) * cfg.r)
+        .addScaledVector(toStar, Math.sin(ang) * cfg.r)
+        .addScaledVector(UP, cfg.yOff + Math.sin(ang * 1.4) * cfg.yAmp);
+
+      const eNext = new THREE.Vector3()
+        .copy(center)
+        .addScaledVector(side, Math.cos(ang2) * cfg.r)
+        .addScaledVector(toStar, Math.sin(ang2) * cfg.r)
+        .addScaledVector(UP, cfg.yOff + Math.sin(ang2 * 1.4) * cfg.yAmp);
+
+      const eFwd = eNext.sub(ePos).normalize();
+      this._orientMeshAlong(enemy.mesh, ePos, eFwd, UP, cfg.speed > 0 ? -0.48 : 0.48);
+    }
+
+    // Purple defense bolts erupting in all directions from the station's turret ring
+    if (this.elapsed >= this._state.nextStationFire) {
+      this._state.nextStationFire += 0.16;
+      const idx = Math.floor(this.elapsed * 6.5) % 4;
+      const target = enemies[idx]?.mesh?.position;
+      if (target) {
+        const ringAng = this.elapsed * 3.8 + idx * 1.57;
+        const origin = center
+          .clone()
+          .addScaledVector(side, Math.cos(ringAng) * 2.2)
+          .addScaledVector(toStar, Math.sin(ringAng) * 2.2)
+          .add(new THREE.Vector3(0, 0.8, 0));
+        const dir = target.clone().sub(origin).normalize();
+        this._spawnDemoProjectile({
+          owner: 'base',
+          origin,
+          direction: dir,
+          speed: 56,
+          lifetimeMs: 1600,
+        });
+      }
+    }
+
+    // Enemy crimson bolts raking the station under siege
+    if (this.elapsed >= this._state.nextEnemyFire) {
+      this._state.nextEnemyFire += 0.28;
+      const shooter = enemies[Math.floor(this.elapsed * 3.5) % 4];
+      if (shooter) {
+        const origin = shooter.mesh.position.clone();
+        const dir = center
+          .clone()
+          .add(new THREE.Vector3(Math.sin(this.elapsed * 5) * 1.8, Math.cos(this.elapsed * 4) * 1.4, 0))
+          .sub(origin)
+          .normalize();
+        this._spawnDemoProjectile({
+          owner: 'enemy',
+          origin,
+          direction: dir,
+          speed: 48,
+          lifetimeMs: 1600,
+        });
+      }
+    }
+
+    // Two dramatic mid-air fireballs detonating right beside the station
+    if (!this._state.didBoomA && this.elapsed >= 1.65) {
+      this._state.didBoomA = true;
+      const bp = center
+        .clone()
+        .addScaledVector(side, 4.4)
+        .addScaledVector(UP, 1.8);
+      scene.spawnExplosion(bp, 0xff7a18, 28);
+      scene.spawnExplosion(bp, 0xa78bfa, 16);
+    }
+    if (!this._state.didBoomB && this.elapsed >= 3.15) {
+      this._state.didBoomB = true;
+      const bp = center
+        .clone()
+        .addScaledVector(side, -4.8)
+        .addScaledVector(toStar, 2.2)
+        .addScaledVector(UP, -1.2);
+      scene.spawnExplosion(bp, 0xfb4d6d, 26);
+      scene.spawnExplosion(bp, 0xfef08a, 14);
+    }
+
+    // Dramatic upward Dutch-angle tracking camera sweeping around the station
+    const camAng = THREE.MathUtils.lerp(-1.42, 0.36, e);
+    const camDist = THREE.MathUtils.lerp(12.2, 9.6, e);
+    const camY = THREE.MathUtils.lerp(-3.8, 3.1, e);
+    cam.position
+      .copy(center)
+      .addScaledVector(side, Math.cos(camAng) * camDist)
+      .addScaledVector(toStar, -Math.sin(camAng) * camDist)
+      .addScaledVector(UP, camY);
+
+    const dutch = THREE.MathUtils.lerp(-0.24, 0.22, e);
+    cam.up.set(Math.sin(dutch), Math.cos(dutch), 0).normalize();
+    cam.lookAt(center.x, center.y + 0.55, center.z);
+
+    // Player starship streaks past the camera away toward Cypher Core!
+    const toCore = this._vD.copy(corePos).sub(center).normalize();
+    const shipP = clamp01((this.elapsed - 0.5) / 3.9);
+    const shipDist = THREE.MathUtils.lerp(-9.5, 36.0, shipP * shipP * 0.55 + shipP * 0.45);
+    const shipPos = this._vA
+      .copy(center)
+      .addScaledVector(side, -2.6 + shipP * 4.5)
+      .addScaledVector(UP, -1.2 + shipP * 5.2)
+      .addScaledVector(toCore, shipDist);
+
+    this._orientShipAlong(shipPos, toCore, UP, -0.52 + shipP * 0.35);
+    this._setThrusters(1.0, true);
   }
 }
