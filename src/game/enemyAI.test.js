@@ -1,7 +1,14 @@
 // Run with: node --test "src/game/*.test.js"
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createBrain, notifyHit, pickDarkSidePlanetSpawn, pickSpawnPoint, stepEnemy } from './enemyAI.js';
+import {
+  createBrain,
+  notifyHit,
+  notifyShotNearby,
+  pickDarkSidePlanetSpawn,
+  pickSpawnPoint,
+  stepEnemy,
+} from './enemyAI.js';
 import { WORLD_CENTER as C, distanceFromCenter, edgeAmount, limitOutwardVelocity } from './world.js';
 import { GAME_CONSTANTS as G } from './constants.js';
 
@@ -160,4 +167,43 @@ test('pickDarkSidePlanetSpawn always places enemy ships strictly on the dark sid
     const sunDot = (dx * toSun.x + dy * toSun.y + dz * toSun.z) / dist;
     assert.ok(sunDot <= -0.34, `spawn must be on dark side (sunDot=${sunDot})`);
   }
+});
+
+test('shooting in the direction of a far-away enemy makes it search toward the shot source', () => {
+  const rand = rng(12);
+  const farEnemy = {
+    position: { x: 220, y: 8, z: 0 },
+    velocity: { x: 0, y: 0, z: 0 },
+    radius: 1.5,
+    hp: 3,
+    brain: createBrain(rand),
+  };
+  const origin = { x: 0, y: 0, z: 0 };
+
+  // Shooting away from the enemy does not alert it
+  assert.equal(notifyShotNearby(farEnemy, origin, { x: -1, y: 0, z: 0 }, 1000), false);
+  assert.equal(farEnemy.brain.state, 'patrol');
+
+  // Shooting in the enemy's direction from 220u away sends it searching back toward the origin
+  assert.equal(notifyShotNearby(farEnemy, origin, { x: 1, y: 0, z: 0 }, 1000), true);
+  assert.equal(farEnemy.brain.state, 'search');
+  assert.deepEqual(farEnemy.brain.lastKnown, origin);
+
+  const world = {
+    players: [],
+    enemies: [farEnemy],
+    blackHoles: [],
+    bases: [],
+    planets: [],
+    rocks: [],
+    random: rand,
+  };
+  const startX = farEnemy.position.x;
+  for (let i = 0; i < 60; i += 1) {
+    stepEnemy(farEnemy, world, 0.05, 1000 + i * 50);
+  }
+  assert.ok(
+    farEnemy.position.x < startX - 15,
+    `searching enemy should fly back toward shot origin (start=${startX}, now=${farEnemy.position.x})`
+  );
 });

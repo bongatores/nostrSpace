@@ -187,6 +187,42 @@ export function notifyHit(enemy, shooter, now) {
   }
 }
 
+/**
+ * Alerts a patrolling enemy when a shot is fired in its direction from far away,
+ * sending it into `search` mode back along the shot vector toward the shooter's origin.
+ */
+export function notifyShotNearby(
+  enemy,
+  shotOrigin,
+  shotDir,
+  now,
+  maxRange = 360,
+  corridorRadius = 38
+) {
+  const { brain } = enemy;
+  if (brain.targetId !== null) return false;
+  const dx = enemy.position.x - shotOrigin.x;
+  const dy = enemy.position.y - shotOrigin.y;
+  const dz = enemy.position.z - shotOrigin.z;
+  const dLen = Math.hypot(shotDir.x, shotDir.y, shotDir.z);
+  if (dLen < 1e-6) return false;
+  const nx = shotDir.x / dLen;
+  const ny = shotDir.y / dLen;
+  const nz = shotDir.z / dLen;
+
+  const proj = dx * nx + dy * ny + dz * nz;
+  if (proj <= 8 || proj > maxRange) return false;
+
+  const distSq = dx * dx + dy * dy + dz * dz;
+  const perpSq = Math.max(0, distSq - proj * proj);
+  if (perpSq > corridorRadius * corridorRadius) return false;
+
+  brain.state = 'search';
+  brain.lastKnown = { x: shotOrigin.x, y: shotOrigin.y, z: shotOrigin.z };
+  brain.searchUntil = now + 22000;
+  return true;
+}
+
 function updateTarget(enemy, world, now) {
   const { brain } = enemy;
 

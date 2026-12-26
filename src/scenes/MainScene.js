@@ -22,6 +22,7 @@ import {
   ENEMY_STATES,
   createBrain,
   notifyHit,
+  notifyShotNearby,
   pickDarkSidePlanetSpawn,
   pickSpawnPoint,
   stepEnemy,
@@ -2672,6 +2673,13 @@ export class MainScene extends Scene3D {
       // Surface & space-base turret shots fly straight so they land exactly on the crosshair
       noGravity: this.planetWalk.active || (this.planetTurret.active && this.planetTurret.isSpaceBase),
     });
+
+    // Alert far-away patrolling enemies if we fired in their direction so they search toward the source
+    if (this.hasEnemyAuthority(now)) {
+      for (const enemy of this.enemies.values()) {
+        notifyShotNearby(enemy, origin, dir, now);
+      }
+    }
 
     this.broadcastPeerMessage({
       type: 'shoot',
