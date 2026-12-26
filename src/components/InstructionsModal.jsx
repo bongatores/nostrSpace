@@ -88,9 +88,9 @@ export const InstructionsModal = ({
             <KeyRow keys={['Mouse']} label="Aim Camera (or Drag)" />
             <KeyRow keys={['Shift']} label="Afterburner Boost" />
             <KeyRow keys={['Space', 'F']} label="Fire Lasers (or Click)" />
-            <KeyRow keys={['X']} label="Call In Enemy Scouts" />
+            <KeyRow keys={['X']} label="Broadcast Position Beacon" />
             <KeyRow keys={['Q', 'E']} label="Roll Left / Right" />
-            <KeyRow keys={['O']} label="Claim Space / Build or Move Planet Base" />
+            <KeyRow keys={['O']} label="Claim Space (100 alloy) / Planet Base (300 alloy)" />
             <KeyRow keys={['U']} label="Upgrade Planet Base Turret (On Foot)" />
             <KeyRow keys={['E']} label="Enter/Exit Planet Base Machine Gun (On Foot)" />
             <KeyRow keys={['B']} label="Exit / Board Ship / Enter Base" />
@@ -107,17 +107,27 @@ export const InstructionsModal = ({
                 stretches near the rim.
               </li>
               <li>
-                Shoot orbiting asteroids, hostile ships, and planetary wildlife for alloy. Descend into a planet&apos;s
-                atmosphere (landing gear deploys automatically), touch down gently on the surface, and press{' '}
-                <span className="font-mono text-cyan-200">B</span> to exit your ship (or{' '}
-                <span className="font-mono text-cyan-200">R</span> /{' '}
-                <span className="font-mono text-cyan-200">W</span> to lift off again). Walk inside your orbital base to
-                build turrets at window consoles, or press O on a planet surface to build/move a planetary outpost and U
-                nearby to upgrade its defense turrets—which automatically defend against both hostile surface wildlife
-                and enemy ships in the sky. Press E near any planetary base to enter its cupola and fire the
-                first-person mounted machine gun. Return near your parked ship and press B to board and lift off. Watch
-                out—crashing into an asteroid or star is fatal, and asteroids shatter on colliding with each other,
-                planets, stars, or black holes.
+                Press <span className="font-mono text-cyan-200">X</span> at any time to broadcast a
+                position beacon to other players in your lobby—your ship pulses on their radar so
+                squadmates can find you.
+              </li>
+              <li>
+                Shoot orbiting asteroids, hostile ships, and planetary wildlife for alloy. Claiming
+                or moving an orbital space base costs{' '}
+                <span className="font-semibold text-amber-200">100 alloy</span>, and building or
+                moving a planetary base costs{' '}
+                <span className="font-semibold text-amber-200">300 alloy</span>. Descend into a
+                planet&apos;s atmosphere (landing gear deploys automatically), touch down gently on
+                the surface, and press <span className="font-mono text-cyan-200">B</span> to exit
+                your ship (or <span className="font-mono text-cyan-200">R</span> /{' '}
+                <span className="font-mono text-cyan-200">W</span> to lift off again). Walk inside
+                your orbital base to build turrets at window consoles, or press O on a planet
+                surface to build/move a planetary outpost and U nearby to upgrade its defense
+                turrets—which automatically defend against both hostile surface wildlife and enemy
+                ships in the sky. Press E near any planetary base to enter its cupola and fire the
+                first-person mounted machine gun. Return near your parked ship and press B to board
+                and lift off. Watch out—crashing into an asteroid or star is fatal, and asteroids
+                shatter on colliding with each other, planets, stars, or black holes.
               </li>
               <li>
                 Player ships, enemy interceptors, and orbital bases use custom procedural 3D aerospace models with
@@ -141,7 +151,7 @@ export const InstructionsModal = ({
               <div className="rounded-xl border border-violet-500/25 bg-violet-950/25 p-3">
                 <div className="font-semibold text-violet-300">Kind 0 &amp; 30078 — Space &amp; Planet Bases</div>
                 <p className="mt-1 text-xs text-slate-300">
-                  Own both an orbital space base and an upgradable planetary outpost with defense turrets that automatically defend against both hostile surface wildlife and enemy ships in the sky, plus planetary respawn. Press O in space or on foot to claim, U on a planet to upgrade turrets, and E near any planetary base to enter its cupola and fire the first-person mounted machine gun.
+                  Own both an orbital space base (100 alloy) and an upgradable planetary outpost (300 alloy) with defense turrets that automatically defend against both hostile surface wildlife and enemy ships in the sky, plus planetary respawn. Press O in space or on foot to claim, U on a planet to upgrade turrets, and E near any planetary base to enter its cupola and fire the first-person mounted machine gun.
                 </p>
               </div>
               <div className="rounded-xl border border-emerald-500/25 bg-emerald-950/25 p-3">

@@ -24,6 +24,9 @@ const initialHud = {
   hasBase: false,
   occupying: false,
   alloy: 0,
+  beaconActive: false,
+  spaceBaseCost: 100,
+  planetBaseCost: 300,
   onFoot: null,
   pilotCount: 1,
   lobby: null,
@@ -102,7 +105,7 @@ export const GameHUD = ({
   hudState,
   showInstructions,
   onConnectNostr,
-  onSpawnWave,
+  onBroadcastPosition,
   onOpenHelp,
   onLockPointer,
   onAction,
@@ -374,10 +377,14 @@ export const GameHUD = ({
         )}
         <div className="pointer-events-auto flex items-center gap-2">
           <button
-            onClick={onSpawnWave}
-            className="cursor-pointer rounded-lg border border-amber-400/45 bg-amber-950/60 px-2.5 py-1 text-xs font-semibold text-amber-200 transition hover:bg-amber-900/70"
+            onClick={onBroadcastPosition}
+            className={`cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+              hud.beaconActive
+                ? 'border-emerald-400/70 bg-emerald-950/75 text-emerald-200 shadow-[0_0_12px_rgba(52,211,153,0.35)] hover:bg-emerald-900/80'
+                : 'border-cyan-400/45 bg-cyan-950/60 text-cyan-200 hover:bg-cyan-900/70'
+            }`}
           >
-            Call scouts
+            {hud.beaconActive ? 'Beacon active [X]' : 'Share position [X]'}
           </button>
           <button
             onClick={onOpenHelp}
@@ -549,7 +556,11 @@ export const GameHUD = ({
                 )}
                 <Action
                   keyName="O"
-                  label={hud.onFoot.hasPlanetBase ? 'Move planet base' : 'Build planet base'}
+                  label={
+                    hud.onFoot.hasPlanetBase
+                      ? `Move planetary base (${hud.planetBaseCost} alloy)`
+                      : `Claim planetary base (${hud.planetBaseCost} alloy)`
+                  }
                   touch={hud.touch}
                   onClick={() => onAction('claimPlanetBase')}
                 />
@@ -580,6 +591,7 @@ export const GameHUD = ({
                   <span><Key>O</Key> Base</span>
                   {hud.onFoot.nearPlanetBase && <span><Key>E</Key> Base gun</span>}
                   <span><Key>U</Key> Upgrade</span>
+                  <span><Key>X</Key> Ping position</span>
                   <span><Key>B</Key> Board (near ship)</span>
                 </div>
               )}
@@ -620,7 +632,7 @@ export const GameHUD = ({
               {!near && !hud.hasBase && (
                 <Action
                   keyName="O"
-                  label={hud.occupying ? 'Claiming…' : 'Claim this sector'}
+                  label={hud.occupying ? 'Claiming…' : `Claim this sector (${hud.spaceBaseCost} alloy)`}
                   touch={hud.touch}
                   disabled={hud.occupying}
                   onClick={() => onAction('claim')}
@@ -645,7 +657,8 @@ export const GameHUD = ({
               <span><Key>Q</Key> <Key>E</Key> Roll</span>
               <span><Key>Shift</Key> Boost</span>
               <span><Key>Space</Key> Fire</span>
-              {hud.hasBase && <span><Key>O</Key> Move base</span>}
+              <span><Key>X</Key> Ping position</span>
+              {hud.hasBase && <span><Key>O</Key> Move base ({hud.spaceBaseCost} alloy)</span>}
               <span><Key>I</Key> Help</span>
             </div>
           )}

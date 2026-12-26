@@ -205,8 +205,8 @@ function App() {
     mainSceneRef.current?.connect?.();
   }, []);
 
-  const handleSpawnWave = useCallback(() => {
-    mainSceneRef.current?.spawnTestWave?.(3);
+  const handleBroadcastPosition = useCallback(() => {
+    mainSceneRef.current?.broadcastPosition?.();
   }, []);
 
   const handleAction = useCallback((action) => {
@@ -254,7 +254,7 @@ function App() {
           hudState={hudState}
           showInstructions={showLobby}
           onConnectNostr={handleConnectNostr}
-          onSpawnWave={handleSpawnWave}
+          onBroadcastPosition={handleBroadcastPosition}
           onOpenHelp={handleOpenHelp}
           onLockPointer={handleLockPointer}
           onAction={handleAction}

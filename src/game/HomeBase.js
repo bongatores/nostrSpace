@@ -95,6 +95,14 @@ export class HomeBase {
     this.save();
   }
 
+  /** Deducts alloy if sufficient, persists, and returns true; otherwise returns false. */
+  spend(amount) {
+    if (this.alloy < amount) return false;
+    this.alloy -= amount;
+    this.save();
+    return true;
+  }
+
   /** Builds or improves the turret in a bay. Returns why not, or null when done. */
   upgrade(bay) {
     const cost = nextCost(this.bays[bay]);

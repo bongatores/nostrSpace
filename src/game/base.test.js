@@ -115,3 +115,53 @@ test('upgradePlanetTurret checks alloy and max level cleanly', () => {
   const maxed = home.upgradePlanetTurret();
   assert.deepEqual(maxed, { ok: false, reason: 'All planetary turrets are at max level' });
 });
+
+test('base construction costs are 100 for space and 300 for planetary', () => {
+  assert.equal(B.SPACE_BASE_COST, 100);
+  assert.equal(B.PLANET_BASE_COST, 300);
+});
+
+test('HomeBase.spend rejects insufficient alloy and deducts & persists when sufficient', () => {
+  const store = new Map();
+  const prevStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+  };
+
+  try {
+    const home = new HomeBase();
+    home.open('pubkey-spend');
+    home.alloy = 90;
+    home.save();
+
+    // Insufficient alloy for a space base (100)
+    assert.equal(home.spend(B.SPACE_BASE_COST), false);
+    assert.equal(home.alloy, 90);
+
+    // Collect more alloy and spend for a space base (100)
+    home.collect(250); // now 340
+    assert.equal(home.spend(B.SPACE_BASE_COST), true);
+    assert.equal(home.alloy, 240);
+
+    // Insufficient alloy for a planetary base (300)
+    assert.equal(home.spend(B.PLANET_BASE_COST), false);
+    assert.equal(home.alloy, 240);
+
+    // Collect 60 more (now 300) and spend for a planetary base
+    home.collect(60);
+    assert.equal(home.spend(B.PLANET_BASE_COST), true);
+    assert.equal(home.alloy, 0);
+
+    // Verify persistence across reload
+    const reloaded = new HomeBase();
+    reloaded.open('pubkey-spend');
+    assert.equal(reloaded.alloy, 0);
+  } finally {
+    if (prevStorage === undefined) {
+      delete globalThis.localStorage;
+    } else {
+      globalThis.localStorage = prevStorage;
+    }
+  }
+});

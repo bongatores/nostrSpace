@@ -78,6 +78,34 @@ export const Radar = ({ contacts, rim, label, className }) => (
           const y = -c.y * k;
           return (
             <g key={c.id}>
+              {c.beacon && (
+                <>
+                  <circle
+                    cx={x}
+                    cy={y}
+                    r="22"
+                    fill="none"
+                    stroke="#22d3ee"
+                    strokeWidth="4"
+                    strokeOpacity="0.95"
+                  >
+                    <animate attributeName="r" from="18" to="76" dur="1.3s" repeatCount="indefinite" />
+                    <animate attributeName="stroke-opacity" from="0.95" to="0" dur="1.3s" repeatCount="indefinite" />
+                  </circle>
+                  <circle
+                    cx={x}
+                    cy={y}
+                    r="22"
+                    fill="none"
+                    stroke="#fbbf24"
+                    strokeWidth="3.5"
+                    strokeOpacity="0.9"
+                  >
+                    <animate attributeName="r" from="18" to="76" dur="1.3s" begin="0.65s" repeatCount="indefinite" />
+                    <animate attributeName="stroke-opacity" from="0.9" to="0" dur="1.3s" begin="0.65s" repeatCount="indefinite" />
+                  </circle>
+                </>
+              )}
               {Math.abs(c.dy) > 15 && (
                 <path
                   d={c.dy > 0 ? 'M-7 0 L0 -9 L7 0 Z' : 'M-7 0 L0 9 L7 0 Z'}
@@ -86,7 +114,15 @@ export const Radar = ({ contacts, rim, label, className }) => (
                   fillOpacity="0.9"
                 />
               )}
-              <circle cx={x} cy={y} r="19" fill="#22d3ee" fillOpacity="0.22" stroke="#67e8f9" strokeWidth="2.5" />
+              <circle
+                cx={x}
+                cy={y}
+                r="19"
+                fill={c.beacon ? '#fbbf24' : '#22d3ee'}
+                fillOpacity={c.beacon ? '0.32' : '0.22'}
+                stroke={c.beacon ? '#fde68a' : '#67e8f9'}
+                strokeWidth={c.beacon ? '3.5' : '2.5'}
+              />
               <circle cx={x} cy={y} r="10" fill="#22d3ee" stroke="#ffffff" strokeWidth="2" />
             </g>
           );

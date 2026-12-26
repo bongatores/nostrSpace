@@ -28,7 +28,14 @@ import {
   stepEnemy,
 } from '../game/enemyAI';
 import { Asteroids } from '../game/Asteroids';
-import { bayAngle, fireInterval, parseTurrets, serializeTurrets } from '../game/base';
+import {
+  PLANET_BASE_COST,
+  SPACE_BASE_COST,
+  bayAngle,
+  fireInterval,
+  parseTurrets,
+  serializeTurrets,
+} from '../game/base';
 import {
   bodyOrbitRadii,
   computeBaseOrbitPosition,
@@ -240,6 +247,7 @@ export class MainScene extends Scene3D {
     this.lastHeatToastAt = 0;
     this.lastHeatFlashAt = 0;
     this.hitMarkerAt = 0;
+    this.beaconActiveUntil = 0;
     this.nearestEnemyDist = null;
     this.home = new HomeBase();
     this.walk = new BaseWalk(this.home);
@@ -438,6 +446,9 @@ export class MainScene extends Scene3D {
       hasBase: Boolean(this.ownBase()?.userData.claimed),
       occupying: this.occupying,
       alloy: this.home.alloy,
+      spaceBaseCost: SPACE_BASE_COST,
+      planetBaseCost: PLANET_BASE_COST,
+      beaconActive: now < (this.beaconActiveUntil || 0),
       onFoot,
       nearPlanet: this.nearPlanet,
       gravityWell: this.gravityWell,
@@ -567,9 +578,16 @@ export class MainScene extends Scene3D {
         ...toRadar(h.mesh.position),
       });
     });
+    const now = performance.now();
     for (const pilot of this.remotePilots.values()) {
-      if (pilot.alive && pilot.mode !== 'base') {
-        add(pilot.id, 'pilot', pilot.mesh.position, Infinity);
+      const beacon = Boolean(pilot.beaconUntil && now < pilot.beaconUntil);
+      if (pilot.alive && (pilot.mode !== 'base' || beacon)) {
+        contacts.push({
+          id: pilot.id,
+          type: 'pilot',
+          beacon,
+          ...toRadar(pilot.mesh.position),
+        });
       }
     }
     this.asteroids?.rocks.forEach((r, i) => {
@@ -1682,6 +1700,13 @@ export class MainScene extends Scene3D {
         await this.connect();
         if (!this.connected) return;
       }
+      if (this.home.alloy < PLANET_BASE_COST) {
+        this.emitToast(
+          `Need ${PLANET_BASE_COST - this.home.alloy} more alloy to build a planetary base (${PLANET_BASE_COST} alloy).`,
+          'warning'
+        );
+        return;
+      }
       const def = this.planetWalk.planet;
       const targetDir = this.planetWalk.up.clone();
       glideOnSphere(targetDir, this.planetWalk.forward, 4.2, def.radius);
@@ -1690,6 +1715,7 @@ export class MainScene extends Scene3D {
       const moving = Boolean(this.ownPlanetBase());
       const bays = this.home.planetBase?.bays ? [...this.home.planetBase.bays] : [1, 0, 0, 0, 0, 0];
       const signed = await this.signPlanetClaim(def.id, targetDir, bays);
+      this.home.spend(PLANET_BASE_COST);
       this.home.setPlanetBase(
         def.id,
         { x: targetDir.x, y: targetDir.y, z: targetDir.z },
@@ -2209,7 +2235,11 @@ export class MainScene extends Scene3D {
         // The connection says who is talking, never the message
         const trusted = { ...msg, from: conn.peer };
         this.reactToData(trusted);
-        if (trusted.type === 'movement' || trusted.type === 'shoot') {
+        if (
+          trusted.type === 'movement' ||
+          trusted.type === 'shoot' ||
+          trusted.type === 'positionBeacon'
+        ) {
           this.connections.forEach((c) => {
             if (c !== conn && c.open) c.send(trusted);
           });
@@ -2353,6 +2383,21 @@ export class MainScene extends Scene3D {
       this.becomeHub();
     } else if (type === 'worldSync') {
       this.applyWorldSync(data);
+    } else if (type === 'positionBeacon') {
+      if (from === this.netId) return;
+      const pos = readVector(msg.position || data?.position);
+      if (!pos) return;
+      const pilot = this.remotePilots.get(from);
+      if (pilot) {
+        pilot.beaconUntil = performance.now() + 15000;
+      }
+      const senderName = msg.name || data?.name || pilot?.name || 'Pilot';
+      const planetName = msg.planetName || data?.planetName || null;
+      this.spawnBeaconPulse(pos, 0xfbbf24);
+      this.emitToast(
+        `${senderName} shared their position: (${Math.round(pos.x)}, ${Math.round(pos.y)}, ${Math.round(pos.z)})${planetName ? ` · ${planetName}` : ''}`,
+        'info'
+      );
     } else if (isClient) {
       // --- Sent by the host only ---
       if (type === 'playerLeft') {
@@ -2637,6 +2682,53 @@ export class MainScene extends Scene3D {
         maxLife: 0.9,
       });
     }
+  }
+
+  spawnBeaconPulse(position, color = 0x38bdf8) {
+    this.spawnExplosion(position, color, 18);
+    if (!this.third?.scene || !this.third?.camera) return;
+    const ringGeo = new THREE.TorusGeometry(1.1, 0.14, 10, 48);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.position.copy(position);
+    ring.lookAt(this.third.camera.position);
+    this.third.scene.add(ring);
+    this.shockwaves.push({
+      mesh: ring,
+      mat: ringMat,
+      life: 1.2,
+      maxLife: 1.2,
+      maxScale: 16,
+    });
+  }
+
+  broadcastPosition() {
+    if (!this.player || this.isRespawning) return;
+    const pos = (this.planetWalk.active ? this.planetWalk.worldPos : this.player.position).clone();
+    const planetName =
+      this.planetWalk.planet?.name || this.landedPlanet?.def?.name || this.nearPlanet?.name || null;
+
+    this.beaconActiveUntil = performance.now() + 15000;
+    this.spawnBeaconPulse(pos, 0x38bdf8);
+
+    this.broadcastPeerMessage({
+      type: 'positionBeacon',
+      from: this.netId,
+      name: this.playerName,
+      position: { x: round2(pos.x), y: round2(pos.y), z: round2(pos.z) },
+      planetName,
+    });
+
+    this.emitToast(
+      `Position broadcast to other pilots (${Math.round(pos.x)}, ${Math.round(pos.y)}, ${Math.round(pos.z)})${planetName ? ` · near ${planetName}` : ''}`,
+      'success'
+    );
   }
 
   shoot() {
@@ -4319,6 +4411,13 @@ export class MainScene extends Scene3D {
         await this.connect();
         if (!this.connected) return;
       }
+      if (this.home.alloy < SPACE_BASE_COST) {
+        this.emitToast(
+          `Need ${SPACE_BASE_COST - this.home.alloy} more alloy to build a space base (${SPACE_BASE_COST} alloy).`,
+          'warning'
+        );
+        return;
+      }
       const position = this.player.position
         .clone()
         .addScaledVector(this.controls.forward, 16);
@@ -4337,6 +4436,7 @@ export class MainScene extends Scene3D {
       const place = { x: round2(position.x), y: round2(position.y), z: round2(position.z) };
       const signed = await this.signClaim(place);
       const { home } = this;
+      home.spend(SPACE_BASE_COST);
       home.place = place;
       home.createdAt = signed.created_at;
       home.unpublished = true;
@@ -4707,6 +4807,9 @@ export class MainScene extends Scene3D {
         this.boardShip();
         return;
       }
+      if (pressed(keys.x)) {
+        this.broadcastPosition();
+      }
       if (held(keys.f, keys.space) || this.mouseFireHeld) {
         this.shoot();
       }
@@ -4739,6 +4842,7 @@ export class MainScene extends Scene3D {
       return;
     }
     if (pressed(keys.f)) this.footAction('upgrade');
+    if (pressed(keys.x)) this.broadcastPosition();
     if (pressed(keys.b)) {
       this.boardShip();
       return;
@@ -4870,6 +4974,9 @@ export class MainScene extends Scene3D {
       if (pressed(keys.u) && this.planetTurret.base?.isOwn) {
         this.upgradeOwnPlanetBase();
       }
+      if (pressed(keys.x)) {
+        this.broadcastPosition();
+      }
       if (held(keys.f) || this.mouseFireHeld) {
         this.shoot();
       }
@@ -4924,6 +5031,10 @@ export class MainScene extends Scene3D {
       this.upgradeOwnPlanetBase();
     }
 
+    if (pressed(keys.x)) {
+      this.broadcastPosition();
+    }
+
     if (held(keys.f) || this.mouseFireHeld) {
       this.shoot();
     }
@@ -4956,6 +5067,10 @@ export class MainScene extends Scene3D {
   /** Buttons in the HUD. */
   uiAction(action) {
     if (this.uiBlocked || this.isRespawning) return;
+    if (action === 'broadcastPosition') {
+      this.broadcastPosition();
+      return;
+    }
     if (this.planetWalk.active) {
       if (action === 'enterPlanetBase') this.enterPlanetBase();
       else if (action === 'exitPlanetBase') {
@@ -5774,9 +5889,9 @@ export class MainScene extends Scene3D {
         this.connect();
       }
 
-      // Spawn local test wave
+      // Broadcast pilot position beacon to other players
       if (pressed(this.keys.x)) {
-        this.spawnTestWave(3);
+        this.broadcastPosition();
       }
 
       // Occupy sector
