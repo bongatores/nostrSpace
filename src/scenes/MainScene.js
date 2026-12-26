@@ -5692,7 +5692,7 @@ export class MainScene extends Scene3D {
       let strafeInput = 0;
       const braking = held(this.keys.s, this.keys.down) || this.touchBrakeHeld;
 
-      if (held(this.keys.w, this.keys.up) || this.move) {
+      if (held(this.keys.w, this.keys.up) || this.move || (isTouchDevice && this.boostHeld)) {
         desired.add(camDir);
       }
       if (held(this.keys.r) || this.touchUpHeld) {

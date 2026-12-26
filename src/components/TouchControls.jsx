@@ -11,27 +11,36 @@ const HoldButton = ({
 }) => {
   const [pressed, setPressed] = useState(false);
   const pointerIdRef = useRef(null);
-
-  const release = () => {
-    if (pointerIdRef.current !== null) {
-      pointerIdRef.current = null;
-      setPressed(false);
-      onPressChange?.(false);
-    }
-  };
+  const onPressChangeRef = useRef(onPressChange);
+  onPressChangeRef.current = onPressChange;
 
   useEffect(() => {
-    const onWindowRelease = () => release();
-    window.addEventListener('blur', onWindowRelease);
-    document.addEventListener('visibilitychange', onWindowRelease);
-    return () => {
-      window.removeEventListener('blur', onWindowRelease);
-      document.removeEventListener('visibilitychange', onWindowRelease);
-      if (pointerIdRef.current !== null) {
-        onPressChange?.(false);
-      }
+    const releaseIfActive = (pointerId = null) => {
+      if (pointerIdRef.current === null) return;
+      if (pointerId !== null && pointerId !== pointerIdRef.current) return;
+      pointerIdRef.current = null;
+      setPressed(false);
+      onPressChangeRef.current?.(false);
     };
-  }, [onPressChange]);
+
+    const onWindowPointerEnd = (e) => releaseIfActive(e.pointerId);
+    const onWindowBlur = () => releaseIfActive(null);
+    const onVisibility = () => {
+      if (document.hidden) releaseIfActive(null);
+    };
+
+    window.addEventListener('pointerup', onWindowPointerEnd);
+    window.addEventListener('pointercancel', onWindowPointerEnd);
+    window.addEventListener('blur', onWindowBlur);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pointerup', onWindowPointerEnd);
+      window.removeEventListener('pointercancel', onWindowPointerEnd);
+      window.removeEventListener('blur', onWindowBlur);
+      document.removeEventListener('visibilitychange', onVisibility);
+      releaseIfActive(null);
+    };
+  }, []);
 
   return (
     <button
@@ -46,20 +55,30 @@ const HoldButton = ({
           // ignore if capture unsupported
         }
         setPressed(true);
-        onPressChange?.(true);
+        onPressChangeRef.current?.(true);
       }}
       onPointerUp={(e) => {
         if (e.pointerId === pointerIdRef.current) {
           e.preventDefault();
           e.stopPropagation();
-          release();
+          pointerIdRef.current = null;
+          setPressed(false);
+          onPressChangeRef.current?.(false);
         }
       }}
       onPointerCancel={(e) => {
-        if (e.pointerId === pointerIdRef.current) release();
+        if (e.pointerId === pointerIdRef.current) {
+          pointerIdRef.current = null;
+          setPressed(false);
+          onPressChangeRef.current?.(false);
+        }
       }}
       onLostPointerCapture={(e) => {
-        if (e.pointerId === pointerIdRef.current) release();
+        if (e.pointerId === pointerIdRef.current) {
+          pointerIdRef.current = null;
+          setPressed(false);
+          onPressChangeRef.current?.(false);
+        }
       }}
       onContextMenu={(e) => e.preventDefault()}
       style={{ touchAction: 'none' }}
@@ -72,39 +91,50 @@ const HoldButton = ({
   );
 };
 
-export const TouchControls = ({
+export const TouchControls = React.memo(function TouchControls({
   mode = 'space', // 'space' | 'planet' | 'base' | 'turret'
   onStickChange,
   onLookDelta,
   onControlChange,
-}) => {
+}) {
   const [knob, setKnob] = useState({ x: 0, y: 0, active: false });
   const stickPointerRef = useRef(null);
   const stickOriginRef = useRef({ x: 0, y: 0 });
   const lookPointerRef = useRef(null);
   const lookLastRef = useRef({ x: 0, y: 0 });
 
-  const resetAll = () => {
-    stickPointerRef.current = null;
-    lookPointerRef.current = null;
-    setKnob({ x: 0, y: 0, active: false });
-    onStickChange?.(0, 0);
-    onControlChange?.('fire', false);
-    onControlChange?.('fly', false);
-    onControlChange?.('boost', false);
-    onControlChange?.('brake', false);
-    onControlChange?.('up', false);
-    onControlChange?.('jump', false);
-    onControlChange?.('roll', 0);
-  };
+  const onStickRef = useRef(onStickChange);
+  const onLookRef = useRef(onLookDelta);
+  const onControlRef = useRef(onControlChange);
+  onStickRef.current = onStickChange;
+  onLookRef.current = onLookDelta;
+  onControlRef.current = onControlChange;
 
   useEffect(() => {
-    const handleReset = () => resetAll();
-    window.addEventListener('blur', handleReset);
-    document.addEventListener('visibilitychange', handleReset);
+    const resetAll = () => {
+      stickPointerRef.current = null;
+      lookPointerRef.current = null;
+      setKnob({ x: 0, y: 0, active: false });
+      onStickRef.current?.(0, 0);
+      onControlRef.current?.('fire', false);
+      onControlRef.current?.('fly', false);
+      onControlRef.current?.('boost', false);
+      onControlRef.current?.('brake', false);
+      onControlRef.current?.('up', false);
+      onControlRef.current?.('jump', false);
+      onControlRef.current?.('roll', 0);
+    };
+
+    const onWindowBlur = () => resetAll();
+    const onVisibility = () => {
+      if (document.hidden) resetAll();
+    };
+
+    window.addEventListener('blur', onWindowBlur);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      window.removeEventListener('blur', handleReset);
-      document.removeEventListener('visibilitychange', handleReset);
+      window.removeEventListener('blur', onWindowBlur);
+      document.removeEventListener('visibilitychange', onVisibility);
       resetAll();
     };
   }, [mode]);
@@ -119,7 +149,7 @@ export const TouchControls = ({
     const ky = dist > 0.001 ? Math.sin(angle) * clamped : 0;
     setKnob({ x: kx, y: ky, active: true });
     // Normalized: x in [-1, 1] (right positive), y in [-1, 1] (up positive)
-    onStickChange?.(kx / STICK_RADIUS, -ky / STICK_RADIUS);
+    onStickRef.current?.(kx / STICK_RADIUS, -ky / STICK_RADIUS);
   };
 
   const showStick = mode !== 'turret';
@@ -145,7 +175,7 @@ export const TouchControls = ({
           const dy = e.clientY - lookLastRef.current.y;
           lookLastRef.current = { x: e.clientX, y: e.clientY };
           if (dx !== 0 || dy !== 0) {
-            onLookDelta?.(dx, dy);
+            onLookRef.current?.(dx, dy);
           }
         }}
         onPointerUp={(e) => {
@@ -179,14 +209,14 @@ export const TouchControls = ({
                 sizeClass="h-10 w-10 text-base"
                 colorClass="border-white/20 bg-slate-950/75 text-slate-200"
                 activeClass="scale-95 border-cyan-300 bg-cyan-500/45 text-white"
-                onPressChange={(on) => onControlChange?.('roll', on ? -1 : 0)}
+                onPressChange={(on) => onControlRef.current?.('roll', on ? -1 : 0)}
               />
               <HoldButton
                 label="⟳"
                 sizeClass="h-10 w-10 text-base"
                 colorClass="border-white/20 bg-slate-950/75 text-slate-200"
                 activeClass="scale-95 border-cyan-300 bg-cyan-500/45 text-white"
-                onPressChange={(on) => onControlChange?.('roll', on ? 1 : 0)}
+                onPressChange={(on) => onControlRef.current?.('roll', on ? 1 : 0)}
               />
             </div>
           )}
@@ -217,19 +247,19 @@ export const TouchControls = ({
               if (e.pointerId !== stickPointerRef.current) return;
               stickPointerRef.current = null;
               setKnob({ x: 0, y: 0, active: false });
-              onStickChange?.(0, 0);
+              onStickRef.current?.(0, 0);
             }}
             onPointerCancel={(e) => {
               if (e.pointerId !== stickPointerRef.current) return;
               stickPointerRef.current = null;
               setKnob({ x: 0, y: 0, active: false });
-              onStickChange?.(0, 0);
+              onStickRef.current?.(0, 0);
             }}
             onLostPointerCapture={(e) => {
               if (e.pointerId !== stickPointerRef.current) return;
               stickPointerRef.current = null;
               setKnob({ x: 0, y: 0, active: false });
-              onStickChange?.(0, 0);
+              onStickRef.current?.(0, 0);
             }}
             style={{ touchAction: 'none' }}
             className="pointer-events-auto relative flex h-24 w-24 items-center justify-center rounded-full border-2 border-white/25 bg-slate-950/55 shadow-inner"
@@ -256,21 +286,21 @@ export const TouchControls = ({
                 sizeClass="h-11 w-11 text-[11px]"
                 colorClass="border-teal-300/35 bg-slate-950/75 text-teal-200"
                 activeClass="scale-95 border-teal-300 bg-teal-500/50 text-white"
-                onPressChange={(on) => onControlChange?.('up', on)}
+                onPressChange={(on) => onControlRef.current?.('up', on)}
               />
               <HoldButton
                 label="BOOST"
                 sizeClass="h-12 w-12 text-[10px]"
                 colorClass="border-sky-300/40 bg-sky-950/75 text-sky-200"
                 activeClass="scale-95 border-sky-200 bg-sky-500/55 text-white"
-                onPressChange={(on) => onControlChange?.('boost', on)}
+                onPressChange={(on) => onControlRef.current?.('boost', on)}
               />
               <HoldButton
                 label="FIRE"
                 sizeClass="h-16 w-16 text-xs"
                 colorClass="border-rose-400/60 bg-rose-950/80 text-rose-100"
                 activeClass="scale-95 border-rose-300 bg-rose-500/70 text-white"
-                onPressChange={(on) => onControlChange?.('fire', on)}
+                onPressChange={(on) => onControlRef.current?.('fire', on)}
               />
             </div>
             <div className="flex items-center gap-2">
@@ -279,14 +309,14 @@ export const TouchControls = ({
                 sizeClass="h-11 w-11 text-[10px]"
                 colorClass="border-white/25 bg-slate-950/75 text-slate-200"
                 activeClass="scale-95 border-amber-300 bg-amber-500/50 text-white"
-                onPressChange={(on) => onControlChange?.('brake', on)}
+                onPressChange={(on) => onControlRef.current?.('brake', on)}
               />
               <HoldButton
                 label="FLY"
                 sizeClass="h-14 w-14 text-xs"
                 colorClass="border-cyan-400/55 bg-cyan-950/80 text-cyan-100"
                 activeClass="scale-95 border-cyan-200 bg-cyan-500/60 text-white"
-                onPressChange={(on) => onControlChange?.('fly', on)}
+                onPressChange={(on) => onControlRef.current?.('fly', on)}
               />
             </div>
           </>
@@ -300,14 +330,14 @@ export const TouchControls = ({
                 sizeClass="h-12 w-12 text-[11px]"
                 colorClass="border-sky-300/40 bg-sky-950/75 text-sky-200"
                 activeClass="scale-95 border-sky-200 bg-sky-500/55 text-white"
-                onPressChange={(on) => onControlChange?.('boost', on)}
+                onPressChange={(on) => onControlRef.current?.('boost', on)}
               />
               <HoldButton
                 label="FIRE"
                 sizeClass="h-16 w-16 text-xs"
                 colorClass="border-rose-400/60 bg-rose-950/80 text-rose-100"
                 activeClass="scale-95 border-rose-300 bg-rose-500/70 text-white"
-                onPressChange={(on) => onControlChange?.('fire', on)}
+                onPressChange={(on) => onControlRef.current?.('fire', on)}
               />
             </div>
             <HoldButton
@@ -315,7 +345,7 @@ export const TouchControls = ({
               sizeClass="h-14 w-14 text-xs"
               colorClass="border-cyan-400/55 bg-cyan-950/80 text-cyan-100"
               activeClass="scale-95 border-cyan-200 bg-cyan-500/60 text-white"
-              onPressChange={(on) => onControlChange?.('jump', on)}
+              onPressChange={(on) => onControlRef.current?.('jump', on)}
             />
           </>
         )}
@@ -326,7 +356,7 @@ export const TouchControls = ({
             sizeClass="h-12 w-12 text-[11px]"
             colorClass="border-sky-300/40 bg-sky-950/75 text-sky-200"
             activeClass="scale-95 border-sky-200 bg-sky-500/55 text-white"
-            onPressChange={(on) => onControlChange?.('boost', on)}
+            onPressChange={(on) => onControlRef.current?.('boost', on)}
           />
         )}
 
@@ -336,10 +366,10 @@ export const TouchControls = ({
             sizeClass="h-18 w-18 text-sm"
             colorClass="border-rose-400/65 bg-rose-950/85 text-rose-100"
             activeClass="scale-95 border-rose-300 bg-rose-500/75 text-white"
-            onPressChange={(on) => onControlChange?.('fire', on)}
+            onPressChange={(on) => onControlRef.current?.('fire', on)}
           />
         )}
       </div>
     </div>
   );
-};
+});
