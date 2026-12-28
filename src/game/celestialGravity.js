@@ -4,7 +4,7 @@
  *
  * Calibrated so 1.00g = 20 u/s² (matching PLANET_SURFACE_GRAVITY in planets.js).
  */
-import { gravityAt, PLANET_SURFACE_GRAVITY } from './planets.js';
+import { gravityAt, getPlanetVelocity, PLANET_SURFACE_GRAVITY } from './planets.js';
 
 export const ONE_G = PLANET_SURFACE_GRAVITY; // 20 u/s²
 export const PLAYER_CRUISE_ACCEL = 42; // 4.2g normal engine thrust
@@ -195,6 +195,7 @@ export function evaluateDominantGravityWell(pos, { planets = [], stars = [], bla
       escapeSpeed: orbitalSpeed * Math.SQRT2,
       up: g.up,
       center: def.position,
+      bodyVel: getPlanetVelocity(def),
       color: def.palette?.radar,
     };
     if (!dominant || cand.strength > dominant.strength) {
@@ -229,9 +230,10 @@ export function evaluateOrbitState(vel, well, bodyVel = null) {
   if (!well || !well.inGravity || well.strength <= 0.05) {
     return { inOrbit: false, orbitingCoast: false, vTan: 0, vRadial: 0, vCircular: 0 };
   }
-  const bx = bodyVel ? bodyVel.x : 0;
-  const by = bodyVel ? bodyVel.y : 0;
-  const bz = bodyVel ? bodyVel.z : 0;
+  const bv = bodyVel || well.bodyVel || null;
+  const bx = bv ? bv.x : 0;
+  const by = bv ? bv.y : 0;
+  const bz = bv ? bv.z : 0;
   const rx = vel.x - bx;
   const ry = vel.y - by;
   const rz = vel.z - bz;
@@ -292,29 +294,39 @@ export function applyThrusterAcceleration(vel, desiredVel, maxAccel, dt) {
  * keeps the ship smoothly in orbit rather than drifting outward or spiraling in due to
  * Euler integration error.
  */
-export function stabilizePlayerOrbit(vel, well, dt, bodyVel = null) {
+export function stabilizePlayerOrbit(vel, well, dt, bodyVel = null, pos = null, targetRadius = null) {
   const safeDt = Math.max(0, Math.min(dt, 0.1));
-  const state = evaluateOrbitState(vel, well, bodyVel);
+  const bv = bodyVel || well?.bodyVel || null;
+  const state = evaluateOrbitState(vel, well, bv);
   if (!state.inOrbit) return state;
 
-  const bx = bodyVel ? bodyVel.x : 0;
-  const by = bodyVel ? bodyVel.y : 0;
-  const bz = bodyVel ? bodyVel.z : 0;
+  const bx = bv ? bv.x : 0;
+  const by = bv ? bv.y : 0;
+  const bz = bv ? bv.z : 0;
   const rx = vel.x - bx;
   const ry = vel.y - by;
   const rz = vel.z - bz;
 
-  const { up } = well;
+  const { up, center } = well;
   const vRadial = rx * up.x + ry * up.y + rz * up.z;
   const tx = rx - up.x * vRadial;
   const ty = ry - up.y * vRadial;
   const tz = rz - up.z * vRadial;
   const vTan = Math.hypot(tx, ty, tz) || 0.001;
 
-  // Gently damp small radial eccentricity & keep tangential speed crisp during coasting orbit
-  const dampedRadial = vRadial * Math.pow(0.45, safeDt);
-  const targetTan = vTan + (well.orbitalSpeed - vTan) * Math.min(1, safeDt * 0.45);
+  // Damp radial drift & converge tangential speed to exact circular orbital speed
+  const dampedRadial = vRadial * Math.pow(0.12, safeDt);
+  const targetTan = vTan + (well.orbitalSpeed - vTan) * Math.min(1, safeDt * 2.2);
   const tanScale = targetTan / vTan;
+
+  // Cancel discrete Euler outward bulge by projecting position back onto the locked orbital radius
+  if (pos && center && Number.isFinite(targetRadius) && targetRadius > 0) {
+    const rNow = well.dist || targetRadius;
+    const rCorr = rNow + (targetRadius - rNow) * Math.min(1, safeDt * 8);
+    pos.x = center.x + up.x * rCorr;
+    pos.y = center.y + up.y * rCorr;
+    pos.z = center.z + up.z * rCorr;
+  }
 
   vel.x = bx + tx * tanScale + up.x * dampedRadial;
   vel.y = by + ty * tanScale + up.y * dampedRadial;

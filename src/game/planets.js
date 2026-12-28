@@ -478,6 +478,17 @@ export function syncPlanetOrbitsToTime(elapsedSec) {
   }
 }
 
+/** Returns the planet's instantaneous orbital velocity vector around its parent star. */
+export function getPlanetVelocity(def) {
+  if (!def || !def.orbitRadius || !def.orbitSpeed) return { x: 0, y: 0, z: 0 };
+  const speed = def.orbitRadius * def.orbitSpeed;
+  return {
+    x: -Math.sin(def.orbitAngle) * speed,
+    y: 0,
+    z: Math.cos(def.orbitAngle) * speed,
+  };
+}
+
 /**
  * Advances every planet's orbital position around its parent star and its axial spin.
  */

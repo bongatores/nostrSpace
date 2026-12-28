@@ -142,6 +142,55 @@ test('player can hold a stable hands-off orbit around a planet, star, or black h
   );
 });
 
+test('stabilizePlayerOrbit maintains orbit tightly around a moving planet without drifting away', () => {
+  const planet = {
+    ...MOCK_PLANET,
+    id: 'moving_world',
+    position: { x: 1000, y: 400, z: 0 },
+    sunPosition: { x: 0, y: 400, z: 0 },
+    orbitRadius: 1000,
+    orbitAngle: 0,
+    orbitSpeed: 0.01,
+    orbitY: 0,
+    spinAngle: 0,
+    spinSpeed: 0.05,
+    gravityRange: 140,
+    surfaceGravity: 20,
+  };
+  const orbitR = 64;
+  const pos = { x: planet.position.x + orbitR, y: planet.position.y, z: planet.position.z };
+  let well = evaluateDominantGravityWell(pos, { planets: [planet], stars: [], blackHoles: [] });
+  const vel = {
+    x: well.bodyVel.x,
+    y: well.bodyVel.y,
+    z: well.bodyVel.z + well.orbitalSpeed,
+  };
+
+  const dt = 1 / 60;
+  for (let i = 0; i < 600; i += 1) {
+    well = evaluateDominantGravityWell(pos, { planets: [planet], stars: [], blackHoles: [] });
+    const state = stabilizePlayerOrbit(vel, well, dt, well.bodyVel, pos, orbitR);
+    assert.equal(state.inOrbit, true, `dropped out of orbit at step ${i}`);
+    // Advance ship (simulating Ammo.js) and moving planet
+    pos.x += vel.x * dt;
+    pos.y += vel.y * dt;
+    pos.z += vel.z * dt;
+    planet.orbitAngle += planet.orbitSpeed * dt;
+    planet.position.x = planet.sunPosition.x + Math.cos(planet.orbitAngle) * planet.orbitRadius;
+    planet.position.z = planet.sunPosition.z + Math.sin(planet.orbitAngle) * planet.orbitRadius;
+  }
+
+  const finalDist = Math.hypot(
+    pos.x - planet.position.x,
+    pos.y - planet.position.y,
+    pos.z - planet.position.z
+  );
+  assert.ok(
+    Math.abs(finalDist - orbitR) < 1.5,
+    `expected stable orbit near ${orbitR}u around moving planet, got ${finalDist.toFixed(2)}u`
+  );
+});
+
 test('acceleration-limited thrusters cannot overpower deep black hole pull without boost', () => {
   const vel = { x: 0, y: 0, z: 0 };
   const desiredOutward = { x: 24, y: 0, z: 0 };

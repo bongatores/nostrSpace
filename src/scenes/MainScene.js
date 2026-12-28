@@ -5985,10 +5985,31 @@ export class MainScene extends Scene3D {
         stars: GALAXY_LAYOUT.systems,
         blackHoles: activeBlackHoles,
       });
-      const finalOrbit =
-        !thrusting && !braking && activeWell
-          ? stabilizePlayerOrbit(this._tmpVel, activeWell, dt)
-          : evaluateOrbitState(this._tmpVel, activeWell);
+      let orbitLocked = false;
+      let finalOrbit;
+      if (!thrusting && !braking && activeWell) {
+        const preCheck = evaluateOrbitState(this._tmpVel, activeWell, activeWell.bodyVel);
+        if (preCheck.inOrbit) {
+          if (!this.lockedOrbit || this.lockedOrbit.id !== activeWell.id) {
+            this.lockedOrbit = { id: activeWell.id, radius: activeWell.dist };
+          }
+          finalOrbit = stabilizePlayerOrbit(
+            this._tmpVel,
+            activeWell,
+            dt,
+            activeWell.bodyVel,
+            this.player.position,
+            this.lockedOrbit.radius
+          );
+          orbitLocked = Boolean(finalOrbit.inOrbit);
+        } else {
+          this.lockedOrbit = null;
+          finalOrbit = preCheck;
+        }
+      } else {
+        this.lockedOrbit = null;
+        finalOrbit = evaluateOrbitState(this._tmpVel, activeWell, activeWell?.bodyVel);
+      }
 
       this.gravityWell = activeWell
         ? {
@@ -6093,7 +6114,7 @@ export class MainScene extends Scene3D {
       }
 
       this.edge = limitOutwardVelocity(this._tmpVel, this.player.position, targetSpeed);
-      if (hitAnyBase || hitAnyPlanet) {
+      if (hitAnyBase || hitAnyPlanet || orbitLocked) {
         this.syncPlayerBody(this.player.position, this._tmpVel);
       } else {
         this.player.body.setVelocity(this._tmpVel.x, this._tmpVel.y, this._tmpVel.z);
