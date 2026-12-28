@@ -1473,8 +1473,8 @@ export class MainScene extends Scene3D {
       if (this.recentNostrActions.length > 24) {
         this.recentNostrActions.shift();
       }
-      if (this.planetWalk.active) {
-        this.wildlife?.spawnFromNostrEvent(data, this.planetWalk.up);
+      if (this.wildlife?.planet) {
+        this.wildlife.spawnFromNostrEvent(data, this.planetWalk.active ? this.planetWalk.up : null);
       }
       return;
     }
@@ -5130,7 +5130,9 @@ export class MainScene extends Scene3D {
       localDir,
       localFwd
     );
-    this.wildlife?.setActivePlanet(def, this.recentNostrActions, this.planetWalk.up);
+    if (this.wildlife?.planet?.id !== def.id) {
+      this.wildlife?.setActivePlanet(def, this.recentNostrActions, this.planetWalk.up);
+    }
     if (this.reentryMesh) this.reentryMesh.visible = false;
     // Anchor the parked ship upright and flush on the ground right where the pilot landed
     const parked = this.planetWalk.getParkedShipTransform(this._tmpVecA, this._tmpQuat);
@@ -5157,7 +5159,7 @@ export class MainScene extends Scene3D {
     const localDir = this.planetWalk.parkedLocalDir.clone();
     const localFwd = this.planetWalk.parkedLocalFwd.clone();
     this.planetWalk.leave(this.third.scene);
-    this.wildlife?.clear();
+    // Keep wildlife visible on the surface as the player boards & takes off; updateWorld clears it out of range
     this.landedPlanet = { def, localDir, localFwd };
     this.takeMouse();
     this.invulnUntil = Date.now() + GAME_CONSTANTS.PLAYER_RESPAWN_INVULN_MS;
@@ -6362,15 +6364,57 @@ export class MainScene extends Scene3D {
     this.updateEnemies(dt, now);
     this.updateBases(dt, now);
     this.updatePlanetBases(dt, now);
-    if (this.planetWalk.active) {
-      this.wildlife?.update(dt, now, {
-        playerPos: this.planetWalk.worldPos,
-        playerAlive: !this.isRespawning && !this.planetTurret.active,
-        onPlayerBite: (dmg, name) => {
-          this.planetAudio?.playBite();
-          this.damagePlayer(dmg, name);
-        },
-      });
+    // Activate and animate wildlife whenever on foot OR approaching/flying over a planet in your ship
+    if (this.wildlife && this.player) {
+      let wildlifePlanet = this.planetWalk.active
+        ? this.planetWalk.planet
+        : this.landedPlanet?.def || null;
+      if (!wildlifePlanet) {
+        const p = this.player.position;
+        let bestDistSq = Infinity;
+        for (const def of PLANET_DEFS) {
+          const activateR = Math.max(def.atmoRadius * 2.2, 110);
+          const dx = p.x - def.position.x;
+          const dy = p.y - def.position.y;
+          const dz = p.z - def.position.z;
+          const dSq = dx * dx + dy * dy + dz * dz;
+          if (dSq <= activateR * activateR && dSq < bestDistSq) {
+            bestDistSq = dSq;
+            wildlifePlanet = def;
+          }
+        }
+      }
+      if (wildlifePlanet) {
+        if (this.wildlife.planet?.id !== wildlifePlanet.id) {
+          const outDir = this._tmpVecA
+            .set(
+              this.player.position.x - wildlifePlanet.position.x,
+              this.player.position.y - wildlifePlanet.position.y,
+              this.player.position.z - wildlifePlanet.position.z
+            )
+            .normalize();
+          const localDir = worldDirToPlanetLocal(wildlifePlanet, outDir);
+          this.wildlife.setActivePlanet(wildlifePlanet, this.recentNostrActions, localDir);
+        }
+        this.wildlife.update(dt, now, {
+          playerPos: this.planetWalk.active ? this.planetWalk.worldPos : this.player.position,
+          playerAlive: this.planetWalk.active && !this.isRespawning && !this.planetTurret.active,
+          onPlayerBite: (dmg, name) => {
+            this.planetAudio?.playBite();
+            this.damagePlayer(dmg, name);
+          },
+        });
+      } else if (this.wildlife.planet) {
+        // Clear wildlife only after flying well clear of the planet (hysteresis)
+        const prev = this.wildlife.planet;
+        const clearR = Math.max(prev.atmoRadius * 2.6, 140);
+        const dx = this.player.position.x - prev.position.x;
+        const dy = this.player.position.y - prev.position.y;
+        const dz = this.player.position.z - prev.position.z;
+        if (dx * dx + dy * dy + dz * dz > clearR * clearR) {
+          this.wildlife.clear();
+        }
+      }
     }
     if (this.publishLayoutAt && now > this.publishLayoutAt) {
       this.publishLayoutAt = 0;
