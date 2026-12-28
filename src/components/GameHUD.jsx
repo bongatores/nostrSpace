@@ -652,14 +652,16 @@ export const GameHUD = ({
             hud.touch ? 'bottom-36 max-w-[92vw] sm:bottom-4' : 'bottom-4'
           }`}
         >
-          {hud.upgradeProximity?.allowed && onOpenUpgrades && (
-            <Action
-              keyName="G"
-              label={hud.touch ? 'Upgrade Ship' : `Upgrade Ship (${hud.upgradeProximity.baseLabel || 'Base'})`}
-              touch={hud.touch}
-              onClick={onOpenUpgrades}
-            />
-          )}
+          {hud.upgradeProximity?.allowed &&
+            onOpenUpgrades &&
+            hud.shipUpgrades?.some((t) => t.nextCost !== null) && (
+              <Action
+                keyName="G"
+                label="Upgrade Ship"
+                touch={hud.touch}
+                onClick={onOpenUpgrades}
+              />
+            )}
           {hud.onFoot && hud.onFoot.kind !== 'planet' && hud.onFoot.kind !== 'planetTurret' && (
             <BaseHUD foot={hud.onFoot} alloy={hud.alloy} touch={hud.touch} onAction={onAction} />
           )}

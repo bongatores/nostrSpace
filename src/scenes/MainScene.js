@@ -2053,9 +2053,11 @@ export class MainScene extends Scene3D {
   getShipUpgradeProximity() {
     if (!this.player) return canUpgradeShipAtBase({});
 
-    // 1) On foot inside the player's own space base (not manning turret)
+    // 1) On foot inside the player's own space base (ship is parked outside at the airlock)
     const inOwnSpaceBase = Boolean(
-      this.walk.active && !this.planetTurret.active && this.walk.own
+      this.walk.active &&
+        !this.planetTurret.active &&
+        (this.walk.own || (this.nostrPubKey && this.walk.pubkey === this.nostrPubKey))
     );
 
     // 2) On foot on a planet, near the player's own planetary base AND with parked ship nearby

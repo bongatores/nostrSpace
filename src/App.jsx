@@ -220,6 +220,9 @@ function App() {
           return next;
         });
       } else if ((event.key === 'g' || event.key === 'G') && enteredGame && !showLobby && !showZapModal) {
+        if (!showUpgrades && !hudState?.upgradeProximity?.allowed) {
+          return;
+        }
         event.preventDefault();
         setShowUpgrades((prev) => {
           const next = !prev;
@@ -244,7 +247,7 @@ function App() {
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [enteredGame, showLobby, showZapModal, showUpgrades]);
+  }, [enteredGame, showLobby, showZapModal, showUpgrades, hudState?.upgradeProximity?.allowed]);
 
   const handleCloseBaseModal = useCallback(() => {
     setInspectedBase(null);
@@ -311,9 +314,10 @@ function App() {
   }, [enteredGame, showLobby, inspectedBase, showUpgrades]);
 
   const handleOpenUpgrades = useCallback(() => {
+    if (!hudState?.upgradeProximity?.allowed) return;
     mainSceneRef.current?.unlockPointer?.();
     setShowUpgrades(true);
-  }, []);
+  }, [hudState?.upgradeProximity?.allowed]);
 
   const handleCloseUpgrades = useCallback(() => {
     setShowUpgrades(false);

@@ -280,13 +280,13 @@ export const LobbyModal = ({
                     Nostr Pilot Identity
                   </span>
                 </div>
-                <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[11px] font-medium text-slate-300">
-                  {nostrConnected
-                    ? `Connected${playerName ? ` · ${playerName}` : ''}`
-                    : connecting
-                      ? 'Connecting to relays…'
-                      : 'Nostr required · No guest mode'}
-                </span>
+                {(nostrConnected || connecting) && (
+                  <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[11px] font-medium text-slate-300">
+                    {nostrConnected
+                      ? `Connected${playerName ? ` · ${playerName}` : ''}`
+                      : 'Connecting to relays…'}
+                  </span>
+                )}
               </div>
 
               <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
