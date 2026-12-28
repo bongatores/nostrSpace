@@ -125,6 +125,7 @@ export const GameHUD = ({
   onAction,
   onCopyInvite,
   onOpenZap,
+  onOpenUpgrades,
   adsGramReady = false,
   watchingAd = false,
   onWatchRewardedAd,
@@ -426,6 +427,11 @@ export const GameHUD = ({
             </div>
             <Alloy amount={hud.alloy} />
             <Meter label="Hull" value={hud.hp} pct={hpPct} color={hpColor} compact={hud.touch} />
+            {hud.onFoot.mining && (
+              <div className={`${hud.touch ? 'text-[9px]' : 'text-[11px]'} truncate text-amber-200`}>
+                ⛏ {hud.onFoot.mining.oreName} (+{hud.onFoot.mining.alloyPerNode})
+              </div>
+            )}
             {!hud.touch && hud.onFoot.wildlife && (
               <div className="text-xs text-slate-300">
                 Wildlife:{' '}
@@ -458,6 +464,11 @@ export const GameHUD = ({
             )}
             <Alloy amount={hud.alloy} />
             <Meter label="Hull" value={hud.hp} pct={hpPct} color={hpColor} compact={hud.touch} />
+            {hud.onFoot.mining && (
+              <div className={`${hud.touch ? 'text-[9px]' : 'text-[11px]'} truncate text-amber-200`}>
+                ⛏ {hud.onFoot.mining.oreName} (+{hud.onFoot.mining.alloyPerNode})
+              </div>
+            )}
             {!hud.touch && !hud.onFoot.isSpaceBase && hud.onFoot.wildlife && (
               <div className="text-xs text-slate-300">
                 Wildlife:{' '}
@@ -641,6 +652,14 @@ export const GameHUD = ({
             hud.touch ? 'bottom-36 max-w-[92vw] sm:bottom-4' : 'bottom-4'
           }`}
         >
+          {hud.upgradeProximity?.allowed && onOpenUpgrades && (
+            <Action
+              keyName="G"
+              label={hud.touch ? 'Upgrade Ship' : `Upgrade Ship (${hud.upgradeProximity.baseLabel || 'Base'})`}
+              touch={hud.touch}
+              onClick={onOpenUpgrades}
+            />
+          )}
           {hud.onFoot && hud.onFoot.kind !== 'planet' && hud.onFoot.kind !== 'planetTurret' && (
             <BaseHUD foot={hud.onFoot} alloy={hud.alloy} touch={hud.touch} onAction={onAction} />
           )}

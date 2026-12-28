@@ -8,6 +8,7 @@ import {
   unitOnSphere,
   updatePlanetOrbits,
 } from './planets';
+import { getPlanetMiningProfile } from './planetMining';
 
 const DETAIL_RANGE = 210;
 
@@ -410,8 +411,49 @@ export function buildPlanetObject(def, sunDir) {
   let clouds = null;
   let cloudData = null;
   let label = null;
+  let crystalMesh = null;
+  const surfaceProps = [];
+  const miningNodes = [];
+  const miningProfile = getPlanetMiningProfile(def);
+
+  const syncMiningNodeVisual = (node, now = Date.now()) => {
+    if (!crystalMesh || !node || node.index == null) return;
+    const depleted = Boolean(node.depletedUntil && node.depletedUntil > now);
+    if (depleted) {
+      standMatrix(node.dir, node.tangent, node.baseH, 0, _m4);
+      node._visualHidden = true;
+    } else {
+      const hpFrac =
+        node.maxHp > 0 ? Math.max(0.45, Math.min(1, node.hp / node.maxHp)) : 1;
+      const visScale = node.scale * (0.72 + 0.28 * hpFrac);
+      standMatrix(node.dir, node.tangent, node.baseH, visScale, _m4);
+      node._visualHidden = false;
+    }
+    crystalMesh.setMatrixAt(node.index, _m4);
+    crystalMesh.instanceMatrix.needsUpdate = true;
+  };
+
+  const updateMiningRespawns = (now = Date.now()) => {
+    if (!crystalMesh || miningNodes.length === 0) return;
+    let changed = false;
+    for (let i = 0; i < miningNodes.length; i += 1) {
+      const node = miningNodes[i];
+      if (node.depletedUntil > 0 && now >= node.depletedUntil) {
+        node.depletedUntil = 0;
+        node.hp = node.maxHp;
+        standMatrix(node.dir, node.tangent, node.baseH, node.scale, _m4);
+        crystalMesh.setMatrixAt(node.index, _m4);
+        node._visualHidden = false;
+        changed = true;
+      }
+    }
+    if (changed) {
+      crystalMesh.instanceMatrix.needsUpdate = true;
+    }
+  };
 
   const buildDetails = () => {
+    if (detailGroup) return;
     detailGroup = new THREE.Group();
     const r = rng(def.seed + 31);
 
@@ -434,7 +476,18 @@ export function buildPlanetObject(def, sunDir) {
       flatShading: true,
     });
 
-    const scatter = (geometry, material, want, minH, maxH, scaleMin, scaleMax) => {
+    const scatter = (
+      geometry,
+      material,
+      want,
+      minH,
+      maxH,
+      scaleMin,
+      scaleMax,
+      kind,
+      radiusMult,
+      heightMult
+    ) => {
       const mesh = new THREE.InstancedMesh(geometry, material, want);
       let count = 0;
       let guard = 0;
@@ -445,17 +498,52 @@ export function buildPlanetObject(def, sunDir) {
         if (h < minH || h > maxH) continue;
         const t = anyTangent(p);
         const s = (scaleMin + r() * (scaleMax - scaleMin)) * propScale;
-        mesh.setMatrixAt(count, standMatrix(p, t, R + h - 0.1 * propScale, s, _m4));
+        const baseH = R + h - 0.1 * propScale;
+        mesh.setMatrixAt(count, standMatrix(p, t, baseH, s, _m4));
+
+        const propEntry = {
+          dir: { x: p.x, y: p.y, z: p.z },
+          tangent: { x: t.x, y: t.y, z: t.z },
+          radius: radiusMult * s,
+          height: heightMult * s,
+          kind,
+          baseH,
+          scale: s,
+          index: count,
+        };
+
+        if (kind === 'crystal') {
+          propEntry.id = `${def.id}-crystal-${count}`;
+          propEntry.planetId = def.id;
+          propEntry.hp = miningProfile.nodeHp;
+          propEntry.maxHp = miningProfile.nodeHp;
+          propEntry.depletedUntil = 0;
+          propEntry._visualHidden = false;
+          miningNodes.push(propEntry);
+        }
+        surfaceProps.push(propEntry);
         count += 1;
       }
       mesh.count = count;
       mesh.instanceMatrix.needsUpdate = true;
       detailGroup.add(mesh);
+      return mesh;
     };
 
-    scatter(sharedTreeGeo, treeMat, 55, def.water + 0.35 * hScale, 2.5 * hScale, 0.75, 1.35);
-    scatter(sharedRockGeo, rockMat, 36, def.water + 0.15 * hScale, 5.5 * hScale, 0.7, 1.5);
-    scatter(sharedCrystalGeo, gemMat, 14, 1.2 * hScale, 6.0 * hScale, 0.8, 1.45);
+    scatter(sharedTreeGeo, treeMat, 55, def.water + 0.35 * hScale, 2.5 * hScale, 0.75, 1.35, 'tree', 0.55, 2.4);
+    scatter(sharedRockGeo, rockMat, 36, def.water + 0.15 * hScale, 5.5 * hScale, 0.7, 1.5, 'rock', 0.72, 0.78);
+    crystalMesh = scatter(
+      sharedCrystalGeo,
+      gemMat,
+      14,
+      1.2 * hScale,
+      6.0 * hScale,
+      0.8,
+      1.45,
+      'crystal',
+      0.62,
+      1.75
+    );
 
     const cloudCount = 10;
     const cloudMat = new THREE.MeshLambertMaterial({
@@ -505,6 +593,12 @@ export function buildPlanetObject(def, sunDir) {
     spinGroup,
     atmoMat,
     innerAtmoMat,
+    surfaceProps,
+    miningNodes,
+    miningProfile,
+    ensureDetails: buildDetails,
+    syncMiningNodeVisual,
+    updateMiningRespawns,
     update(dt, playerDist) {
       // Sync orbital position, axial spin, and starward light direction each frame
       group.position.set(def.position.x, def.position.y, def.position.z);
@@ -566,9 +660,11 @@ export function buildPlanetObject(def, sunDir) {
 export class PlanetSystem {
   constructor(scene) {
     this.sunDir = new THREE.Vector3(120, 200, 100).normalize();
+    this.byId = new Map();
     this.items = PLANET_DEFS.map((def) => {
       const item = buildPlanetObject(def, this.sunDir);
       scene.add(item.group);
+      this.byId.set(def.id, item);
       return item;
     });
   }
@@ -577,8 +673,43 @@ export class PlanetSystem {
     return PLANET_DEFS;
   }
 
+  _getItem(planetOrId) {
+    const id = typeof planetOrId === 'string' ? planetOrId : planetOrId?.id;
+    return id ? this.byId.get(id) || null : null;
+  }
+
+  getSurfaceProps(planetId) {
+    const item = this._getItem(planetId);
+    if (!item) return [];
+    item.ensureDetails();
+    return item.surfaceProps;
+  }
+
+  getMiningNodes(planetId) {
+    const item = this._getItem(planetId);
+    if (!item) return [];
+    item.ensureDetails();
+    return item.miningNodes;
+  }
+
+  syncMiningNodeVisual(planetId, node, now = Date.now()) {
+    const item = this._getItem(planetId);
+    if (!item) return;
+    item.ensureDetails();
+    item.syncMiningNodeVisual(node, now);
+  }
+
+  updateMiningRespawns(now = Date.now()) {
+    for (const item of this.items) {
+      if (item.miningNodes.length > 0) {
+        item.updateMiningRespawns(now);
+      }
+    }
+  }
+
   update(dt, playerPos) {
     updatePlanetOrbits(dt);
+    const now = Date.now();
     for (const item of this.items) {
       const d = playerPos
         ? Math.hypot(
@@ -588,6 +719,9 @@ export class PlanetSystem {
           )
         : Infinity;
       item.update(dt, d);
+      if (item.miningNodes.length > 0) {
+        item.updateMiningRespawns(now);
+      }
     }
   }
 }

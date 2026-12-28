@@ -12,6 +12,7 @@ import {
   tangentOnSphere,
   worldDirToPlanetLocal,
 } from './planets';
+import { resolveSurfacePropCollisions } from './planetMining';
 
 const _X = new THREE.Vector3();
 const _Z = new THREE.Vector3();
@@ -52,6 +53,7 @@ export class PlanetWalk {
     this._move = new THREE.Vector3();
     this._eye = new THREE.Vector3();
     this._look = new THREE.Vector3();
+    this._getSurfaceProps = null;
   }
 
   _buildAstronautAndBeacon(hue, scene) {
@@ -121,9 +123,10 @@ export class PlanetWalk {
     this.getParkedShipTransform();
   }
 
-  enter(planetDef, shipPos, hue, scene, shipLocalDir = null, shipLocalFwd = null) {
+  enter(planetDef, shipPos, hue, scene, shipLocalDir = null, shipLocalFwd = null, options = null) {
     this.active = true;
     this.planet = planetDef;
+    this._getSurfaceProps = options?.getSurfaceProps || null;
     if (shipLocalDir) {
       this.up.set(shipLocalDir.x, shipLocalDir.y, shipLocalDir.z).normalize();
     } else {
@@ -153,6 +156,12 @@ export class PlanetWalk {
 
     // Step out from the parked ship so you don't spawn inside it
     glideOnSphere(this.up, this.forward, 2.8, planetDef.radius);
+    if (this._getSurfaceProps) {
+      const props = this._getSurfaceProps(planetDef.id);
+      if (props && props.length > 0) {
+        resolveSurfacePropCollisions(this.up, 0, planetDef, props);
+      }
+    }
     tangentOnSphere(this.up, this.forward);
 
     this.altitude = 0;
@@ -164,9 +173,10 @@ export class PlanetWalk {
     this._buildAstronautAndBeacon(hue, scene);
   }
 
-  enterAtSpot(planetDef, astronautLocalDir, shipLocalDir, hue, scene) {
+  enterAtSpot(planetDef, astronautLocalDir, shipLocalDir, hue, scene, options = null) {
     this.active = true;
     this.planet = planetDef;
+    this._getSurfaceProps = options?.getSurfaceProps || null;
 
     this.up.set(astronautLocalDir.x, astronautLocalDir.y, astronautLocalDir.z).normalize();
     this.parkedLocalDir.set(shipLocalDir.x, shipLocalDir.y, shipLocalDir.z).normalize();
@@ -204,6 +214,7 @@ export class PlanetWalk {
     this.blaster = null;
     this.landingBeacon = null;
     this.recoil = 0;
+    this._getSurfaceProps = null;
   }
 
   triggerRecoil() {
@@ -286,7 +297,7 @@ export class PlanetWalk {
   }
 
   /** input: { x: right, z: forward, run, jump } */
-  update(dt, input) {
+  update(dt, input, surfaceProps = null) {
     if (!this.active || !this.planet) return;
     const def = this.planet;
 
@@ -321,6 +332,13 @@ export class PlanetWalk {
     if (this.altitude <= 0) {
       this.altitude = 0;
       this.vy = 0;
+    }
+
+    const props =
+      surfaceProps ?? (this._getSurfaceProps ? this._getSurfaceProps(def.id) : null);
+    if (props && props.length > 0) {
+      resolveSurfacePropCollisions(this.up, this.altitude, def, props);
+      tangentOnSphere(this.up, this.forward);
     }
 
     this.syncTransform();

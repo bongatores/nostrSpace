@@ -7,6 +7,7 @@ import { LobbyModal } from './components/LobbyModal';
 import { GameHUD } from './components/GameHUD';
 import { TouchControls } from './components/TouchControls';
 import { BaseInfoModal } from './components/BaseInfoModal';
+import { ShipUpgradeModal } from './components/ShipUpgradeModal';
 import { ZapModal } from './components/ZapModal';
 import {
   isTelegramMiniApp,
@@ -50,6 +51,7 @@ function App() {
   const [adsGramReady, setAdsGramReady] = useState(() => isAdsGramAvailable());
   const [watchingAd, setWatchingAd] = useState(false);
   const [showZapModal, setShowZapModal] = useState(false);
+  const [showUpgrades, setShowUpgrades] = useState(false);
   const [hudState, setHudState] = useState(null);
   const [inspectedBase, setInspectedBase] = useState(null);
 
@@ -205,7 +207,7 @@ function App() {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || event.target?.isContentEditable) {
         return;
       }
-      if ((event.key === 'i' || event.key === 'I') && enteredGame && !showZapModal) {
+      if ((event.key === 'i' || event.key === 'I') && enteredGame && !showZapModal && !showUpgrades) {
         event.preventDefault();
         setShowLobby((prev) => {
           const next = !prev;
@@ -217,8 +219,23 @@ function App() {
           }
           return next;
         });
+      } else if ((event.key === 'g' || event.key === 'G') && enteredGame && !showLobby && !showZapModal) {
+        event.preventDefault();
+        setShowUpgrades((prev) => {
+          const next = !prev;
+          if (next) {
+            setInspectedBase(null);
+            mainSceneRef.current?.unlockPointer?.();
+          } else {
+            mainSceneRef.current?.lockPointer?.();
+          }
+          return next;
+        });
       } else if (event.key === 'Escape') {
-        if (showZapModal) {
+        if (showUpgrades) {
+          setShowUpgrades(false);
+          mainSceneRef.current?.lockPointer?.();
+        } else if (showZapModal) {
           setShowZapModal(false);
         } else {
           setInspectedBase(null);
@@ -227,7 +244,7 @@ function App() {
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [enteredGame, showZapModal]);
+  }, [enteredGame, showLobby, showZapModal, showUpgrades]);
 
   const handleCloseBaseModal = useCallback(() => {
     setInspectedBase(null);
@@ -288,10 +305,26 @@ function App() {
 
   const handleCloseZap = useCallback(() => {
     setShowZapModal(false);
-    if (enteredGame && !showLobby && !inspectedBase) {
+    if (enteredGame && !showLobby && !inspectedBase && !showUpgrades) {
       mainSceneRef.current?.lockPointer?.();
     }
-  }, [enteredGame, showLobby, inspectedBase]);
+  }, [enteredGame, showLobby, inspectedBase, showUpgrades]);
+
+  const handleOpenUpgrades = useCallback(() => {
+    mainSceneRef.current?.unlockPointer?.();
+    setShowUpgrades(true);
+  }, []);
+
+  const handleCloseUpgrades = useCallback(() => {
+    setShowUpgrades(false);
+    if (enteredGame && !showLobby && !inspectedBase && !showZapModal) {
+      mainSceneRef.current?.lockPointer?.();
+    }
+  }, [enteredGame, showLobby, inspectedBase, showZapModal]);
+
+  const handleUpgradeShip = useCallback((trackId) => {
+    mainSceneRef.current?.upgradeShip?.(trackId);
+  }, []);
 
   const handleWatchRewardedAd = useCallback(async () => {
     if (watchingAd) return;
@@ -357,9 +390,9 @@ function App() {
   useEffect(() => {
     if (!sceneReady || isDemoMode) return;
     mainSceneRef.current?.setUiBlocked?.(
-      !enteredGame || showLobby || Boolean(inspectedBase) || showZapModal
+      !enteredGame || showLobby || Boolean(inspectedBase) || showZapModal || showUpgrades
     );
-  }, [sceneReady, isDemoMode, enteredGame, showLobby, inspectedBase, showZapModal]);
+  }, [sceneReady, isDemoMode, enteredGame, showLobby, inspectedBase, showZapModal, showUpgrades]);
 
   return (
     <div
@@ -381,7 +414,7 @@ function App() {
 
       {!isDemoMode && sceneReady && enteredGame && (
         <>
-          {hudState?.touch && !showLobby && !inspectedBase && !showZapModal && !hudState?.isRespawning && (
+          {hudState?.touch && !showLobby && !inspectedBase && !showZapModal && !showUpgrades && !hudState?.isRespawning && (
             <TouchControls
               mode={
                 hudState?.onFoot?.kind === 'planetTurret'
@@ -408,6 +441,7 @@ function App() {
             onAction={handleAction}
             onCopyInvite={handleCopyInvite}
             onOpenZap={handleOpenZap}
+            onOpenUpgrades={handleOpenUpgrades}
             adsGramReady={adsGramReady}
             watchingAd={watchingAd}
             onWatchRewardedAd={handleWatchRewardedAd}
@@ -452,6 +486,16 @@ function App() {
 
       {!isDemoMode && showZapModal && (
         <ZapModal onClose={handleCloseZap} />
+      )}
+
+      {!isDemoMode && showUpgrades && (
+        <ShipUpgradeModal
+          upgrades={hudState?.shipUpgrades || []}
+          alloy={hudState?.alloy ?? 0}
+          proximity={hudState?.upgradeProximity || { allowed: false, baseLabel: null, baseType: null }}
+          onUpgrade={handleUpgradeShip}
+          onClose={handleCloseUpgrades}
+        />
       )}
     </div>
   );

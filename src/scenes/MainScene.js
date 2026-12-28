@@ -68,6 +68,12 @@ import { PlanetTurret } from '../game/PlanetTurret';
 import { PlanetSystem } from '../game/PlanetView';
 import { PlanetWalk } from '../game/PlanetWalk';
 import { PlanetWildlifeManager } from '../game/PlanetWildlife';
+import { getPlanetMiningProfile, hitMiningNode } from '../game/planetMining';
+import {
+  ShipUpgrades,
+  SHIP_UPGRADE_BASE_RANGE,
+  canUpgradeShipAtBase,
+} from '../game/shipUpgrades';
 import {
   buildEnemyShipModel,
   buildPlayerShipModel,
@@ -226,9 +232,11 @@ export class MainScene extends Scene3D {
     this.respawnCause = '';
     this.shockwaves = [];
 
-    // Player stats
-    this.hp = GAME_CONSTANTS.PLAYER_MAX_HP;
-    this.maxHp = GAME_CONSTANTS.PLAYER_MAX_HP;
+    // Player stats & persistent ship upgrades
+    this.shipUpgrades = new ShipUpgrades();
+    const initialUpgradeStats = this.shipUpgrades.getStats();
+    this.maxHp = initialUpgradeStats.maxHp;
+    this.hp = this.maxHp;
     this.boostEnergy = 100;
     this.score = 0;
     this.kills = 0;
@@ -294,7 +302,7 @@ export class MainScene extends Scene3D {
     this.boostHeld = false;
     this.nearestBase = null;
     this.playerSpeedDisplay = 0;
-    this.speedMultiplier = 1;
+    this.speedMultiplier = initialUpgradeStats.speedMult;
 
     // PeerJS & Lobbies
     this.connections = [];
@@ -411,6 +419,7 @@ export class MainScene extends Scene3D {
         wildlife: this.wildlife
           ? this.wildlife.getCounts()
           : { total: 0, hostile: 0, passive: 0 },
+        mining: this.planetWalk.planet ? getPlanetMiningProfile(this.planetWalk.planet) : null,
       };
     } else if (this.walk.active) {
       onFoot = this.walk.hudState();
@@ -468,6 +477,8 @@ export class MainScene extends Scene3D {
       hasBase: Boolean(this.ownBase()?.userData.claimed),
       occupying: this.occupying,
       alloy: this.home.alloy,
+      shipUpgrades: this.shipUpgrades.serialize(),
+      upgradeProximity: this.getShipUpgradeProximity(),
       spaceBaseCost: SPACE_BASE_COST,
       planetBaseCost: PLANET_BASE_COST,
       beaconActive: now < (this.beaconActiveUntil || 0),
@@ -2039,6 +2050,68 @@ export class MainScene extends Scene3D {
     return muted;
   }
 
+  getShipUpgradeProximity() {
+    if (!this.player) return canUpgradeShipAtBase({});
+    const refPos = this.planetWalk.active ? this.planetWalk.worldPos : this.player.position;
+
+    let nearSpaceBase = null;
+    if (this.walk.active && this.walk.view?.base) {
+      nearSpaceBase = { name: this.walk.view.base.userData?.name || 'Space Base' };
+    } else if (this.nearestBase) {
+      nearSpaceBase = { name: this.nearestBase.name || 'Space Base' };
+    } else {
+      for (const base of Object.values(this.profiles)) {
+        if (!base) continue;
+        if (base.position.distanceTo(refPos) <= SHIP_UPGRADE_BASE_RANGE) {
+          nearSpaceBase = { name: base.userData?.name || 'Space Base' };
+          break;
+        }
+      }
+    }
+
+    let nearPlanetBase = null;
+    for (const pb of this.planetBases.values()) {
+      if (!pb) continue;
+      const pbPos =
+        typeof pb.getWorldPosition === 'function'
+          ? pb.getWorldPosition(this._tmpVecA)
+          : pb.group?.position;
+      if (pbPos && pbPos.distanceTo(refPos) <= SHIP_UPGRADE_BASE_RANGE) {
+        nearPlanetBase = { name: `${pb.planetDef?.name || 'Planetary'} Outpost` };
+        break;
+      }
+    }
+
+    return canUpgradeShipAtBase({
+      dockedAtBase: this.dockedAtBase,
+      nearSpaceBase,
+      nearPlanetBase,
+    });
+  }
+
+  upgradeShip(trackId) {
+    const proximity = this.getShipUpgradeProximity();
+    const prevMaxHp = this.maxHp;
+    const res = this.shipUpgrades.upgrade(trackId, this.home, proximity);
+    if (!res.ok) {
+      if (res.reason === 'not_near_base') {
+        this.emitToast('Fly near a space base or planetary outpost to upgrade your ship.', 'warning');
+      } else if (res.reason === 'insufficient_alloy') {
+        this.emitToast(`Need ${res.cost} alloy for this upgrade.`, 'warning');
+      }
+      return res;
+    }
+    const { stats } = res;
+    this.maxHp = stats.maxHp;
+    this.speedMultiplier = stats.speedMult;
+    if (trackId === 'hull') {
+      this.hp = Math.min(this.maxHp, this.hp + Math.max(0, this.maxHp - prevMaxHp) + 20);
+    }
+    this.emitToast(`Ship ${trackId} upgraded to level ${res.level}!`, 'success');
+    this.pushHudState(true);
+    return res;
+  }
+
   grantRewardAlloy(amount = 150, label = 'Reward ad') {
     const qty = Math.max(0, Math.floor(Number(amount) || 0));
     if (!qty || !this.home) return 0;
@@ -2866,7 +2939,10 @@ export class MainScene extends Scene3D {
       (this.walk.active && !this.planetTurret.active)
     ) return;
     const now = performance.now();
-    const cooldown = this.planetTurret.active ? 95 : GAME_CONSTANTS.PLAYER_FIRE_COOLDOWN_MS;
+    const upgStats = this.shipUpgrades.getStats();
+    const cooldown = this.planetTurret.active
+      ? 95
+      : Math.round(GAME_CONSTANTS.PLAYER_FIRE_COOLDOWN_MS * upgStats.fireCooldownMult);
     if (now - this.lastFireTime < cooldown) return;
     this.lastFireTime = now;
 
@@ -2887,6 +2963,28 @@ export class MainScene extends Scene3D {
       dir = shot.direction;
       this.planetWalk.triggerRecoil();
       this.planetAudio?.playBlaster();
+
+      // Planetary crystal / ore vein mining via blaster
+      const planetDef = this.planetWalk.planet;
+      const nodes = planetDef ? this.planets?.getMiningNodes(planetDef.id) : null;
+      if (nodes && nodes.length > 0) {
+        const mineHit = hitMiningNode(nodes, origin, dir, planetDef, 28, 1);
+        if (mineHit.hit) {
+          this.planets.syncMiningNodeVisual(planetDef.id, mineHit.node);
+          this.hitMarkerAt = now;
+          this.spawnExplosion(
+            new THREE.Vector3(mineHit.worldPos.x, mineHit.worldPos.y, mineHit.worldPos.z),
+            planetDef.palette?.gem || 0x38bdf8,
+            mineHit.broken ? 14 : 5
+          );
+          this.planetAudio?.playWildlifeHit?.();
+          if (mineHit.broken) {
+            this.home.collect(mineHit.alloyEarned);
+            this.emitToast(`Mined ${mineHit.oreName}! +${mineHit.alloyEarned} alloy`, 'success');
+            this.pushHudState(true);
+          }
+        }
+      }
     } else {
       dir = new THREE.Vector3();
       this.third.camera.getWorldDirection(dir);
@@ -2898,12 +2996,15 @@ export class MainScene extends Scene3D {
       }
     }
 
+    const boltDamage =
+      this.planetTurret.active || this.planetWalk.active ? 1 : upgStats.weaponDamage;
+
     this.spawnProjectile({
       owner: 'player',
       origin,
       direction: dir,
       speed,
-      damage: 1,
+      damage: boltDamage,
       lifetimeMs: GAME_CONSTANTS.BULLET_LIFETIME_MS,
       sourceBase: this.planetTurret.active && this.planetTurret.isSpaceBase ? this.planetTurret.base?.baseObj || null : null,
       // Surface & space-base turret shots fly straight so they land exactly on the crosshair
@@ -5187,12 +5288,17 @@ export class MainScene extends Scene3D {
 
     const jumpInput = held(keys.space) || this.touchJumpHeld;
     const willJump = jumpInput && planetWalk.altitude <= 0.02;
-    planetWalk.update(dt, {
-      x,
-      z,
-      run: held(keys.shift) || this.boostHeld,
-      jump: jumpInput,
-    });
+    const surfaceProps = planetWalk.planet ? this.planets?.getSurfaceProps(planetWalk.planet.id) : null;
+    planetWalk.update(
+      dt,
+      {
+        x,
+        z,
+        run: held(keys.shift) || this.boostHeld,
+        jump: jumpInput,
+      },
+      surfaceProps
+    );
     if (willJump) {
       this.planetAudio?.playJump();
     }
@@ -5754,11 +5860,12 @@ export class MainScene extends Scene3D {
 
       const thrusting = desired.lengthSq() > 0.01;
       const boosting = (held(this.keys.shift) || this.boostHeld) && thrusting && this.boostEnergy > 1;
+      const upgStats = this.shipUpgrades.getStats();
       this.isBoosting = boosting;
       if (boosting) {
-        this.boostEnergy = Math.max(0, this.boostEnergy - dt * 36);
+        this.boostEnergy = Math.max(0, this.boostEnergy - dt * 36 * upgStats.boostDrainMult);
       } else {
-        this.boostEnergy = Math.min(100, this.boostEnergy + dt * 22);
+        this.boostEnergy = Math.min(100, this.boostEnergy + dt * 22 * upgStats.boostRegenMult);
       }
 
       const baseSpeed = GAME_CONSTANTS.PLAYER_SPEED * this.speedMultiplier;
