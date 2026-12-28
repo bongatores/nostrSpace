@@ -1054,7 +1054,11 @@ export class PlanetWildlifeManager {
     return true;
   }
 
-  update(dt, now = performance.now(), { playerPos = null, playerAlive = false, onPlayerBite = null } = {}) {
+  update(
+    dt,
+    now = performance.now(),
+    { playerPos = null, playerAlive = false, onPlayerBite = null, planetBases = [], onBaseAttack = null } = {}
+  ) {
     if (!this.planet) return;
     const stepDt = Math.min(Math.max(dt || 0, 0), 0.1);
     const isOceanic = this.planet.palette?.name === 'Oceanic';
@@ -1075,6 +1079,31 @@ export class PlanetWildlifeManager {
       }
     }
 
+    const activeBases = [];
+    if (Array.isArray(planetBases) && planetBases.length > 0) {
+      for (let b = 0; b < planetBases.length; b += 1) {
+        const base = planetBases[b];
+        if (!base?.position) continue;
+        const bdx = base.position.x - this.planet.position.x;
+        const bdy = base.position.y - this.planet.position.y;
+        const bdz = base.position.z - this.planet.position.z;
+        const bLen = Math.hypot(bdx, bdy, bdz);
+        if (bLen > 0.001) {
+          const localDir = worldDirToLocal(
+            this.planet,
+            { x: bdx / bLen, y: bdy / bLen, z: bdz / bLen },
+            { x: 0, y: 1, z: 0 }
+          );
+          activeBases.push({
+            pubkey: base.pubkey,
+            position: base.position,
+            radius: base.radius || 3.4,
+            localDir,
+          });
+        }
+      }
+    }
+
     for (let i = 0; i < this.creatures.length; i += 1) {
       const c = this.creatures[i];
       let moveSpeed = c.speed * 0.42;
@@ -1090,7 +1119,22 @@ export class PlanetWildlifeManager {
       let steeringActive = false;
 
       if (c.hostile) {
-        if (hasPlayerLocal && distToPlayer < 17) {
+        let targetBase = null;
+        let distToBase = Infinity;
+        for (let b = 0; b < activeBases.length; b += 1) {
+          const base = activeBases[b];
+          const d = Math.hypot(
+            base.position.x - c.worldPos.x,
+            base.position.y - c.worldPos.y,
+            base.position.z - c.worldPos.z
+          );
+          if (d <= 42 && d < distToBase) {
+            distToBase = d;
+            targetBase = base;
+          }
+        }
+
+        if (hasPlayerLocal && distToPlayer < 17 && (!targetBase || distToPlayer <= distToBase)) {
           _toPlayer.x = _pLocalDir.x;
           _toPlayer.y = _pLocalDir.y;
           _toPlayer.z = _pLocalDir.z;
@@ -1107,6 +1151,31 @@ export class PlanetWildlifeManager {
             c.attackAnimUntil = now + 260;
             onPlayerBite?.(c.damage || 14, c.name);
             // Callback may kill the player and clear() wildlife mid-frame
+            if (!this.planet) return;
+          }
+        } else if (targetBase) {
+          _toPlayer.x = targetBase.localDir.x;
+          _toPlayer.y = targetBase.localDir.y;
+          _toPlayer.z = targetBase.localDir.z;
+          const dot = _toPlayer.x * c.up.x + _toPlayer.y * c.up.y + _toPlayer.z * c.up.z;
+          if (dot < 0.99995) {
+            tangentOnSphere(c.up, _toPlayer);
+            this._steerToward(c, _toPlayer, Math.min(1, stepDt * 6.5));
+          }
+          const attackRange = targetBase.radius + 1.8;
+          moveSpeed =
+            distToBase <= targetBase.radius + 0.9
+              ? c.speed * 0.15
+              : distToBase <= attackRange
+                ? c.speed * 0.35
+                : c.speed * 1.18;
+          steeringActive = true;
+
+          if (distToBase <= attackRange && now - c.lastAttackAt > 1300) {
+            c.lastAttackAt = now;
+            c.attackAnimUntil = now + 260;
+            const dmg = Math.max(8, c.damage || 10);
+            onBaseAttack?.(targetBase.pubkey, dmg, c.name);
             if (!this.planet) return;
           }
         } else {

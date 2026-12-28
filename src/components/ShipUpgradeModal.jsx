@@ -33,6 +33,10 @@ export const ShipUpgradeModal = ({
   upgrades = [],
   alloy = 0,
   proximity = null,
+  hp = null,
+  maxHp = null,
+  shipRepair = null,
+  onRepairShip = null,
   onUpgrade,
   onClose,
 }) => {
@@ -123,6 +127,40 @@ export const ShipUpgradeModal = ({
                 {proximity?.reason ||
                   'Exit your ship inside your space base, or stand near your planetary base with your ship parked nearby.'}
               </span>
+            </div>
+          )}
+
+          {/* Hull Repair Bay */}
+          {canUpgrade && shipRepair?.needed && onRepairShip && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-400/35 bg-slate-900/85 px-3.5 py-2.5">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-white">
+                  <span aria-hidden="true">🔧</span>
+                  <span>Hull Repair Bay</span>
+                  {hp != null && maxHp != null && (
+                    <span className="rounded-md border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                      {Math.ceil(hp)} / {Math.ceil(maxHp)} HP
+                    </span>
+                  )}
+                </div>
+                {shipRepair.missingHp != null && (
+                  <p className="mt-0.5 text-[11px] text-slate-400">
+                    Restore +{Math.ceil(shipRepair.missingHp)} hull integrity
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={alloy < shipRepair.cost}
+                onClick={() => onRepairShip()}
+                className={`shrink-0 rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
+                  alloy < shipRepair.cost
+                    ? 'cursor-not-allowed border border-white/10 bg-slate-800/70 text-slate-400'
+                    : 'cursor-pointer bg-gradient-to-r from-emerald-400 to-teal-400 text-slate-950 shadow-[0_0_20px_rgba(52,211,153,0.28)] hover:from-emerald-300 hover:to-teal-300'
+                }`}
+              >
+                Repair Ship ({Math.ceil(shipRepair.cost).toLocaleString()} alloy)
+              </button>
             </div>
           )}
 

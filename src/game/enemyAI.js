@@ -343,13 +343,20 @@ export function stepEnemy(enemy, world, dt, now) {
     dz += ((p.z - pos.z) / d) * weight;
   };
 
-  if (!pilot && Array.isArray(world.armedBases) && world.armedBases.length > 0) {
-    let bestD = G.BASE_DEFENSE_RANGE + 20;
-    for (const ab of world.armedBases) {
-      const d = dist(ab.position, pos);
+  const baseCandidates =
+    world.targetBases ||
+    world.armedBases ||
+    (Array.isArray(world.bases)
+      ? world.bases.filter((b) => b && (b.destructible || b.hp > 0 || b.id || b.type || b.owner))
+      : null);
+  if (!pilot && Array.isArray(baseCandidates) && baseCandidates.length > 0) {
+    let bestD = 150;
+    for (const candidate of baseCandidates) {
+      if (!candidate?.position) continue;
+      const d = dist(candidate.position, pos);
       if (d < bestD) {
         bestD = d;
-        targetBase = ab;
+        targetBase = candidate;
       }
     }
     if (targetBase) baseDist = bestD;
@@ -403,7 +410,7 @@ export function stepEnemy(enemy, world, dt, now) {
     dy = ty * toward + sy * side;
     dz = tz * toward + sz * side;
   } else if (targetBase) {
-    // Engage armed base turrets: orbit at standoff distance and return fire
+    // Engage detected base (armed or unarmed): orbit at standoff distance and fire
     const tx = (targetBase.position.x - pos.x) / Math.max(baseDist, 0.001);
     const ty = (targetBase.position.y - pos.y) / Math.max(baseDist, 0.001);
     const tz = (targetBase.position.z - pos.z) / Math.max(baseDist, 0.001);
@@ -478,7 +485,7 @@ export function stepEnemy(enemy, world, dt, now) {
   if (r > G.WORLD_RADIUS * 0.85) steerTo(WORLD_CENTER, (r / G.WORLD_RADIUS - 0.85) * 12);
 
   const dl = Math.hypot(dx, dy, dz) || 1;
-  const turn = Math.min(1, dt * (pilot ? 2.6 : 1.1));
+  const turn = Math.min(1, dt * (pilot || targetBase ? 2.6 : 1.1));
   vel.x += ((dx / dl) * speed - vel.x) * turn;
   vel.y += ((dy / dl) * speed - vel.y) * turn;
   vel.z += ((dz / dl) * speed - vel.z) * turn;

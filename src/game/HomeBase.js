@@ -1,4 +1,11 @@
 import { MAX_LEVEL, STARTING_ALLOY, emptyBays, nextCost, parseTurrets, serializeTurrets } from './base.js';
+import { BASE_SHIELD_MAX_LEVEL, getBaseShieldNextCost } from './baseCombat.js';
+
+function clampShieldLevel(level) {
+  const n = Number(level);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(BASE_SHIELD_MAX_LEVEL, Math.floor(n)));
+}
 
 /*
  * This pilot's own base. The turrets also travel in the Nostr claim event.
@@ -17,6 +24,8 @@ export class HomeBase {
     this.createdAt = 0; // of the newest claim event this reflects
     this.unpublished = false;
     this.planetBase = null; // { planetId, dir: { x, y, z }, bays: number[], createdAt, unpublished }
+    this.spaceShieldLevel = 0;
+    this.planetShieldLevel = 0;
   }
 
   get key() {
@@ -45,6 +54,8 @@ export class HomeBase {
     this.place = saved.place || null;
     this.createdAt = saved.createdAt || 0;
     this.unpublished = Boolean(saved.unpublished);
+    this.spaceShieldLevel = clampShieldLevel(saved.spaceShieldLevel);
+    this.planetShieldLevel = clampShieldLevel(saved.planetShieldLevel);
     if (saved.planetBase && saved.planetBase.planetId && saved.planetBase.dir) {
       const d = saved.planetBase.dir;
       this.planetBase = {
@@ -74,6 +85,8 @@ export class HomeBase {
           place: this.place,
           createdAt: this.createdAt,
           unpublished: this.unpublished,
+          spaceShieldLevel: this.spaceShieldLevel,
+          planetShieldLevel: this.planetShieldLevel,
           planetBase: this.planetBase
             ? {
                 planetId: this.planetBase.planetId,
@@ -162,5 +175,43 @@ export class HomeBase {
     this.planetBase.unpublished = true;
     this.save();
     return { ok: true, bay, level: this.planetBase.bays[bay], cost };
+  }
+
+  /** Returns alloy cost for the next space base shield level, or null if maxed. */
+  nextSpaceShieldCost() {
+    return getBaseShieldNextCost(this.spaceShieldLevel);
+  }
+
+  /** Upgrades the space base shield level using alloy. */
+  upgradeSpaceShield() {
+    const cost = this.nextSpaceShieldCost();
+    if (cost === null) {
+      return { ok: false, reason: 'Space base shield is at max level' };
+    }
+    if (!this.spend(cost)) {
+      return { ok: false, reason: `Need ${cost - this.alloy} more alloy to upgrade space base shield` };
+    }
+    this.spaceShieldLevel += 1;
+    this.save();
+    return { ok: true, level: this.spaceShieldLevel, cost };
+  }
+
+  /** Returns alloy cost for the next planetary base shield level, or null if maxed. */
+  nextPlanetShieldCost() {
+    return getBaseShieldNextCost(this.planetShieldLevel);
+  }
+
+  /** Upgrades the planetary base shield level using alloy. */
+  upgradePlanetShield() {
+    const cost = this.nextPlanetShieldCost();
+    if (cost === null) {
+      return { ok: false, reason: 'Planetary base shield is at max level' };
+    }
+    if (!this.spend(cost)) {
+      return { ok: false, reason: `Need ${cost - this.alloy} more alloy to upgrade planetary base shield` };
+    }
+    this.planetShieldLevel += 1;
+    this.save();
+    return { ok: true, level: this.planetShieldLevel, cost };
   }
 }

@@ -330,6 +330,10 @@ function App() {
     mainSceneRef.current?.upgradeShip?.(trackId);
   }, []);
 
+  const handleRepairShip = useCallback(() => {
+    mainSceneRef.current?.repairShip?.();
+  }, []);
+
   const handleWatchRewardedAd = useCallback(async () => {
     if (watchingAd) return;
     setWatchingAd(true);
@@ -496,8 +500,12 @@ function App() {
         <ShipUpgradeModal
           upgrades={hudState?.shipUpgrades || []}
           alloy={hudState?.alloy ?? 0}
+          hp={hudState?.hp ?? null}
+          maxHp={hudState?.maxHp ?? null}
+          shipRepair={hudState?.shipRepair || null}
           proximity={hudState?.upgradeProximity || { allowed: false, baseLabel: null, baseType: null }}
           onUpgrade={handleUpgradeShip}
+          onRepairShip={handleRepairShip}
           onClose={handleCloseUpgrades}
         />
       )}

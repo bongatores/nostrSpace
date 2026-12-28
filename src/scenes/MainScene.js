@@ -75,6 +75,13 @@ import {
   canUpgradeShipAtBase,
 } from '../game/shipUpgrades';
 import {
+  applyBaseDamage,
+  createBaseCombatState,
+  getShipRepairCost,
+  regenBaseShield,
+  setBaseShieldLevel,
+} from '../game/baseCombat';
+import {
   buildEnemyShipModel,
   buildPlayerShipModel,
   buildSpaceStationModel,
@@ -418,6 +425,7 @@ export class MainScene extends Scene3D {
         nearPlanetBase: Boolean(this.nearestPlanetBase(9.5)),
         planetBaseTurrets: ownPb ? ownPb.activeTurretCount() : 0,
         planetBaseNextCost: nextUpg ? nextUpg.cost : null,
+        planetBaseCombat: nearOwnPlanetBase && ownPb?.combat ? { ...ownPb.combat } : null,
         wildlife: this.wildlife
           ? this.wildlife.getCounts()
           : { total: 0, hostile: 0, passive: 0 },
@@ -481,6 +489,13 @@ export class MainScene extends Scene3D {
       alloy: this.home.alloy,
       shipUpgrades: this.shipUpgrades.serialize(),
       upgradeProximity: this.getShipUpgradeProximity(),
+      shipRepair: getShipRepairCost(this.hp, this.maxHp),
+      spaceShieldNextCost: this.home.nextSpaceShieldCost(),
+      planetShieldNextCost: this.home.nextPlanetShieldCost(),
+      spaceBaseCombat:
+        this.walk.active && this.walk.view?.base?.userData?.combat
+          ? { ...this.walk.view.base.userData.combat }
+          : null,
       spaceBaseCost: SPACE_BASE_COST,
       planetBaseCost: PLANET_BASE_COST,
       beaconActive: now < (this.beaconActiveUntil || 0),
@@ -1068,6 +1083,7 @@ export class MainScene extends Scene3D {
       r: this.input.keyboard.addKey('r'),
       b: this.input.keyboard.addKey('b'),
       v: this.input.keyboard.addKey('v'),
+      h: this.input.keyboard.addKey('h'),
       space: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE),
       shift: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SHIFT),
       up: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.UP),
@@ -1727,14 +1743,16 @@ export class MainScene extends Scene3D {
     }
     const ownerName = content.display_name || content.name || shortNpub(pubkey);
 
+    const isOwn = pubkey === this.nostrPubKey;
     const view = new PlanetBaseView({
       pubkey,
       ownerName,
       planetDef,
       localDir,
       bays,
-      isOwn: pubkey === this.nostrPubKey,
+      isOwn,
     });
+    view.combat = createBaseCombatState('planet', isOwn ? this.home.planetShieldLevel : 0);
     this.third.scene.add(view.group);
     this.planetBases.set(pubkey, view);
     return view;
@@ -1880,6 +1898,9 @@ export class MainScene extends Scene3D {
     if (!this.planetBases || this.planetBases.size === 0) return;
     for (const pb of this.planetBases.values()) {
       pb.syncToPlanet();
+      if (pb.combat) {
+        regenBaseShield(pb.combat, dt, now);
+      }
       const turretCount = pb.activeTurretCount();
       if (turretCount <= 0) continue;
       if (now - (pb.lastShotAt || 0) < pb.fireCooldownMs()) continue;
@@ -2120,6 +2141,171 @@ export class MainScene extends Scene3D {
     }
     this.emitToast(`Ship ${trackId} upgraded to level ${res.level}!`, 'success');
     this.pushHudState(true);
+    return res;
+  }
+
+  repairShip() {
+    const proximity = this.getShipUpgradeProximity();
+    if (!proximity.allowed) {
+      this.emitToast(
+        proximity.reason ||
+          'Enter your space base or stand near your planetary base with your ship parked nearby to repair.',
+        'warning'
+      );
+      return { ok: false, reason: 'not_near_base' };
+    }
+    const repair = getShipRepairCost(this.hp, this.maxHp);
+    if (!repair.needed) {
+      this.emitToast('Ship hull is already at 100%.', 'info');
+      return { ok: false, reason: 'already_full' };
+    }
+    if (!this.home.spend(repair.cost)) {
+      this.emitToast(`Need ${repair.cost} alloy to repair your ship.`, 'warning');
+      return { ok: false, reason: 'insufficient_alloy', cost: repair.cost };
+    }
+    this.hp = this.maxHp;
+    this.emitToast(`Ship hull repaired to ${this.maxHp} HP (-${repair.cost} alloy)!`, 'success');
+    this.pushHudState(true);
+    return { ok: true, cost: repair.cost, hp: this.hp };
+  }
+
+  upgradeSpaceShield() {
+    if (!this.walk.active || !this.walk.own) return { ok: false, reason: 'not_in_own_base' };
+    const res = this.home.upgradeSpaceShield();
+    if (!res.ok) {
+      if (res.reason === 'insufficient_alloy') {
+        this.emitToast(`Need ${res.cost} alloy to upgrade space base shields.`, 'warning');
+      } else if (res.reason === 'max_level') {
+        this.emitToast('Space base shields are already at max level.', 'info');
+      }
+      return res;
+    }
+    const baseObj = this.walk.view?.base || this.ownBase();
+    if (baseObj?.userData?.combat) {
+      setBaseShieldLevel(baseObj.userData.combat, res.level);
+    }
+    this.emitToast(`Space base shields upgraded to Level ${res.level}!`, 'success');
+    this.pushHudState(true);
+    return res;
+  }
+
+  upgradePlanetShield() {
+    if (!this.planetWalk.active || !this.planetWalk.planet) {
+      return { ok: false, reason: 'not_on_planet' };
+    }
+    const pb = this.ownPlanetBase(this.planetWalk.planet.id);
+    if (!pb) return { ok: false, reason: 'no_planet_base' };
+    const res = this.home.upgradePlanetShield();
+    if (!res.ok) {
+      if (res.reason === 'insufficient_alloy') {
+        this.emitToast(`Need ${res.cost} alloy to upgrade planetary base shields.`, 'warning');
+      } else if (res.reason === 'max_level') {
+        this.emitToast('Planetary base shields are already at max level.', 'info');
+      }
+      return res;
+    }
+    if (pb.combat) {
+      setBaseShieldLevel(pb.combat, res.level);
+    }
+    this.emitToast(`Planetary base shields upgraded to Level ${res.level}!`, 'success');
+    this.pushHudState(true);
+    return res;
+  }
+
+  damageSpaceBase(baseObj, amount, attackerLabel = 'enemy fire', now = performance.now()) {
+    if (!baseObj || !baseObj.userData) return null;
+    const pubkey = baseObj.userData.pubkey;
+    const isOwn = pubkey === this.nostrPubKey;
+    if (!baseObj.userData.combat) {
+      baseObj.userData.combat = createBaseCombatState('space', isOwn ? this.home.spaceShieldLevel : 0);
+    }
+    const res = applyBaseDamage(baseObj.userData.combat, amount, now);
+    const ringMat = baseObj.userData.defenseRingMat;
+    if (ringMat) {
+      ringMat.color.setHex(res.shieldAbsorbed > 0 ? 0x38bdf8 : 0xfb4d6d);
+      ringMat.opacity = 0.95;
+    }
+    if (res.destroyed) {
+      const pos = baseObj.position.clone();
+      const baseName = baseObj.userData.name || 'Space Base';
+      this.spawnExplosion(pos, 0xf97316, 36);
+      this.spawnBeaconPulse(pos, 0xfb4d6d);
+
+      const playerWasInside = Boolean(this.walk.active && this.walk.view?.base === baseObj);
+      if (playerWasInside) {
+        if (this.planetTurret.active && this.planetTurret.isSpaceBase) {
+          this.planetTurret.leave(this.third.scene);
+        }
+        this.walk.leave();
+        if (this.player) this.player.visible = true;
+      }
+      if (this.dockedAtBase?.base === baseObj) {
+        this.dockedAtBase = null;
+      }
+      if (this.nearestBase?.pubkey === pubkey) {
+        this.nearestBase = null;
+      }
+      this.third.scene.remove(baseObj);
+      delete this.profiles[pubkey];
+      if (isOwn) {
+        this.home.place = null;
+        this.home.save();
+      }
+      this.emitToast(`${baseName}'s space base was destroyed by ${attackerLabel}!`, 'error');
+      if (playerWasInside && !this.isRespawning) {
+        this.damagePlayer(this.maxHp, `${baseName} destroyed by ${attackerLabel}`, true);
+      }
+      this.pushHudState(true);
+    } else if (isOwn && now - (baseObj.userData.lastAttackWarnAt || 0) > 4500) {
+      baseObj.userData.lastAttackWarnAt = now;
+      this.emitToast(
+        `Your space base is under attack! Shield ${Math.round(res.shield)}/${res.maxShield} · Hull ${Math.round(res.hp)}/${res.maxHp}`,
+        'warning'
+      );
+      this.pushHudState(true);
+    }
+    return res;
+  }
+
+  damagePlanetBase(pb, amount, attackerLabel = 'hostile attack', now = performance.now()) {
+    if (!pb) return null;
+    if (!pb.combat) {
+      pb.combat = createBaseCombatState('planet', pb.isOwn ? this.home.planetShieldLevel : 0);
+    }
+    const res = applyBaseDamage(pb.combat, amount, now);
+    if (res.destroyed) {
+      const pos = pb.getWorldPosition(this._tmpVecA).clone();
+      const label = pb.isOwn ? 'Your planetary base' : `${pb.ownerName}'s outpost`;
+      this.spawnExplosion(pos, 0xf97316, 32);
+      this.spawnBeaconPulse(pos, 0xfb4d6d);
+
+      const playerInGun = Boolean(
+        this.planetTurret.active && !this.planetTurret.isSpaceBase && this.planetTurret.base === pb
+      );
+      if (playerInGun) {
+        this.planetTurret.leave(this.third.scene);
+        if (this.planetWalk.body?.root) this.planetWalk.body.root.visible = true;
+      }
+      this.third.scene.remove(pb.group);
+      pb.dispose?.();
+      this.planetBases.delete(pb.pubkey);
+      if (pb.isOwn) {
+        this.home.planetBase = null;
+        this.home.save();
+      }
+      this.emitToast(`${label} was destroyed by ${attackerLabel}!`, 'error');
+      if (playerInGun && !this.isRespawning) {
+        this.damagePlayer(this.maxHp, `${label} destroyed by ${attackerLabel}`, true);
+      }
+      this.pushHudState(true);
+    } else if (pb.isOwn && now - (pb.lastAttackWarnAt || 0) > 4500) {
+      pb.lastAttackWarnAt = now;
+      this.emitToast(
+        `Your planetary base is under attack! Shield ${Math.round(res.shield)}/${res.maxShield} · Hull ${Math.round(res.hp)}/${res.maxHp}`,
+        'warning'
+      );
+      this.pushHudState(true);
+    }
     return res;
   }
 
@@ -3276,6 +3462,10 @@ export class MainScene extends Scene3D {
     body.userData.view = new BaseView(body, exterior);
     body.userData.defenseRingMat = defenseRingMat;
     body.userData.lastShotAt = 0;
+    body.userData.combat = createBaseCombatState(
+      'space',
+      pubkey === this.nostrPubKey ? this.home.spaceShieldLevel : 0
+    );
 
     exterior.add(sprite3d);
     body.position.copy(clampToWorld({ x: info.x, y: info.y, z: info.z }));
@@ -3527,14 +3717,21 @@ export class MainScene extends Scene3D {
     }
     const bases = Object.values(this.profiles);
     const armedBases = [];
+    const targetBases = [];
     for (const b of bases) {
-      if (b?.userData?.view?.bays?.some((lvl) => lvl > 0)) {
-        armedBases.push({ position: b.position, velocity: this.getBaseVelocity(b) });
+      if (!b) continue;
+      const entry = { position: b.position, velocity: this.getBaseVelocity(b) };
+      targetBases.push(entry);
+      if (b.userData?.view?.bays?.some((lvl) => lvl > 0)) {
+        armedBases.push(entry);
       }
     }
     for (const pb of this.planetBases.values()) {
-      if (pb?.group && pb.bays?.some((lvl) => lvl > 0)) {
-        armedBases.push({ position: pb.group.position, velocity: { x: 0, y: 0, z: 0 } });
+      if (!pb?.group) continue;
+      const entry = { position: pb.group.position, velocity: { x: 0, y: 0, z: 0 } };
+      targetBases.push(entry);
+      if (pb.bays?.some((lvl) => lvl > 0)) {
+        armedBases.push(entry);
       }
     }
     return {
@@ -3545,6 +3742,7 @@ export class MainScene extends Scene3D {
         .map((h) => ({ position: h.mesh.position, range: h.gravityRange })),
       bases,
       armedBases,
+      targetBases,
       planets: PLANET_DEFS,
       rocks: this.asteroids ? this.asteroids.rocks.filter((r) => r.hp > 0) : [],
       random: Math.random,
@@ -4269,6 +4467,13 @@ export class MainScene extends Scene3D {
       }
     }
 
+    for (const pubkey of Object.keys(this.profiles)) {
+      const base = this.profiles[pubkey];
+      if (base?.userData?.combat) {
+        regenBaseShield(base.userData.combat, dt, now);
+      }
+    }
+
     if (this.enemies.size === 0) {
       // Gently return defense rings to idle state when no enemies are present
       for (const pubkey of Object.keys(this.profiles)) {
@@ -4460,31 +4665,37 @@ export class MainScene extends Scene3D {
       );
       if (hitBase) {
         this.spawnExplosion(p.mesh.position, p.owner === 'enemy' ? 0xf97316 : 0xa78bfa, 5);
-        const ringMat = hitBase.userData?.defenseRingMat;
-        if (ringMat) {
-          ringMat.color.setHex(p.owner === 'enemy' ? 0xfb4d6d : 0xd8b4fe);
-          ringMat.opacity = 0.95;
-        }
         if (p.owner === 'enemy') {
           this.damageSpaceBaseTurret(hitBase, p.mesh.position);
+          this.damageSpaceBase(hitBase, 18, 'enemy fire', now);
+        } else if (p.owner === 'player') {
+          const dmg = Math.round(14 * (p.damage || 1));
+          this.damageSpaceBase(hitBase, dmg, 'player fire', now);
         }
         this.third.scene.remove(p.mesh);
         this.projectiles.splice(i, 1);
         continue;
       }
 
-      // Enemy bolts can also strike and damage planetary base turrets
-      if (p.owner === 'enemy' && this.planetBases.size > 0) {
+      // Enemy and player bolts can strike and damage/destroy planetary bases
+      if ((p.owner === 'enemy' || p.owner === 'player') && this.planetBases.size > 0) {
         let hitPb = null;
         for (const pb of this.planetBases.values()) {
-          if (pb?.group && p.mesh.position.distanceToSquared(pb.group.position) <= 3.2 * 3.2) {
+          if (pb === p.sourceBase) continue;
+          if (pb?.group && p.mesh.position.distanceToSquared(pb.group.position) <= 3.3 * 3.3) {
             hitPb = pb;
             break;
           }
         }
         if (hitPb) {
-          this.spawnExplosion(p.mesh.position, 0xf97316, 6);
-          this.damagePlanetBaseTurret(hitPb, p.mesh.position);
+          this.spawnExplosion(p.mesh.position, p.owner === 'enemy' ? 0xf97316 : 0xa78bfa, 6);
+          if (p.owner === 'enemy') {
+            this.damagePlanetBaseTurret(hitPb, p.mesh.position);
+            this.damagePlanetBase(hitPb, 16, 'enemy fire', now);
+          } else {
+            const dmg = Math.round(14 * (p.damage || 1));
+            this.damagePlanetBase(hitPb, dmg, 'player fire', now);
+          }
           this.third.scene.remove(p.mesh);
           this.projectiles.splice(i, 1);
           continue;
@@ -4971,6 +5182,14 @@ export class MainScene extends Scene3D {
       }
       return;
     }
+    if (action === 'upgradeSpaceShield') {
+      this.upgradeSpaceShield();
+      return;
+    }
+    if (action === 'repairShip') {
+      this.repairShip();
+      return;
+    }
     if (action !== 'upgrade' || !walk.own || walk.bay === null) return;
     const { bay } = walk;
     const refused = home.upgrade(bay);
@@ -5085,6 +5304,8 @@ export class MainScene extends Scene3D {
       return;
     }
     if (pressed(keys.f)) this.footAction('upgrade');
+    if (pressed(keys.h)) this.upgradeSpaceShield();
+    if (pressed(keys.r)) this.repairShip();
     if (pressed(keys.x)) this.broadcastPosition();
     if (pressed(keys.b)) {
       this.boardShip();
@@ -5291,6 +5512,16 @@ export class MainScene extends Scene3D {
       this.upgradeOwnPlanetBase();
     }
 
+    if (pressed(keys.h)) {
+      this.upgradePlanetShield();
+    }
+
+    if (pressed(keys.r)) {
+      if (this.getShipUpgradeProximity().allowed) {
+        this.repairShip();
+      }
+    }
+
     if (pressed(keys.x)) {
       this.broadcastPosition();
     }
@@ -5358,6 +5589,8 @@ export class MainScene extends Scene3D {
       else if (action === 'leave') this.leavePlanet();
       else if (action === 'claimPlanetBase') this.occupyPlanetBase();
       else if (action === 'upgradePlanetBase') this.upgradeOwnPlanetBase();
+      else if (action === 'upgradePlanetShield') this.upgradePlanetShield();
+      else if (action === 'repairShip') this.repairShip();
       return;
     }
     if (this.walk.active) this.footAction(action);
@@ -6401,12 +6634,30 @@ export class MainScene extends Scene3D {
           const localDir = worldDirToPlanetLocal(wildlifePlanet, outDir);
           this.wildlife.setActivePlanet(wildlifePlanet, this.recentNostrActions, localDir);
         }
+        const activePlanetBases = [];
+        for (const pb of this.planetBases.values()) {
+          if (pb?.planetDef?.id === wildlifePlanet.id && pb.group) {
+            activePlanetBases.push({
+              pubkey: pb.pubkey,
+              position: pb.group.position,
+              radius: 3.4,
+            });
+          }
+        }
         this.wildlife.update(dt, now, {
           playerPos: this.planetWalk.active ? this.planetWalk.worldPos : this.player.position,
           playerAlive: this.planetWalk.active && !this.isRespawning && !this.planetTurret.active,
+          planetBases: activePlanetBases,
           onPlayerBite: (dmg, name) => {
             this.planetAudio?.playBite();
             this.damagePlayer(dmg, name);
+          },
+          onBaseAttack: (pubkey, dmg, critterName) => {
+            const pb = this.planetBases.get(pubkey);
+            if (pb) {
+              this.planetAudio?.playBite();
+              this.damagePlanetBase(pb, dmg, critterName || 'hostile wildlife', now);
+            }
           },
         });
       } else if (this.wildlife.planet) {

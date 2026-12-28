@@ -688,7 +688,15 @@ export const GameHUD = ({
               />
             )}
           {hud.onFoot && hud.onFoot.kind !== 'planet' && hud.onFoot.kind !== 'planetTurret' && (
-            <BaseHUD foot={hud.onFoot} alloy={hud.alloy} touch={hud.touch} onAction={onAction} />
+            <BaseHUD
+              foot={hud.onFoot}
+              alloy={hud.alloy}
+              touch={compact}
+              onAction={onAction}
+              shipRepair={hud.shipRepair}
+              baseCombat={hud.spaceBaseCombat}
+              shieldNextCost={hud.spaceShieldNextCost}
+            />
           )}
           {hud.onFoot?.kind === 'planetTurret' && (
             <div className="flex flex-col items-center gap-2">
@@ -756,9 +764,27 @@ export const GameHUD = ({
                   <Action
                     keyName="U"
                     label={`Upgrade turret (${hud.onFoot.planetBaseNextCost} alloy)`}
-                    touch={hud.touch}
+                    touch={compact}
                     disabled={hud.alloy < hud.onFoot.planetBaseNextCost}
                     onClick={() => onAction('upgradePlanetBase')}
+                  />
+                )}
+                {hud.onFoot.nearOwnPlanetBase && hud.planetShieldNextCost != null && (
+                  <Action
+                    keyName="H"
+                    label={`Upgrade shields (${hud.planetShieldNextCost} alloy)`}
+                    touch={compact}
+                    disabled={hud.alloy < hud.planetShieldNextCost}
+                    onClick={() => onAction('upgradePlanetShield')}
+                  />
+                )}
+                {hud.upgradeProximity?.allowed && hud.shipRepair?.needed && (
+                  <Action
+                    keyName="R"
+                    label={`Repair ship (${hud.shipRepair.cost} alloy)`}
+                    touch={compact}
+                    disabled={hud.alloy < hud.shipRepair.cost}
+                    onClick={() => onAction('repairShip')}
                   />
                 )}
               </div>

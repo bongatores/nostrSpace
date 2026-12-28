@@ -30,10 +30,47 @@ export const Action = ({ keyName, label, onClick, touch, disabled, children }) =
 );
 
 /** Prompts shown while walking inside a base. */
-export const BaseHUD = ({ foot, alloy, touch, onAction }) => {
+export const BaseHUD = ({
+  foot,
+  alloy,
+  touch,
+  onAction,
+  shipRepair = null,
+  baseCombat = null,
+  shieldNextCost = null,
+}) => {
   const atBay = foot.bay !== null;
+  const shieldVal = baseCombat ? Math.max(0, Math.ceil(baseCombat.shield ?? 0)) : 0;
+  const maxShieldVal = baseCombat ? Math.max(0, Math.ceil(baseCombat.maxShield ?? 0)) : 0;
+  const hullVal = baseCombat ? Math.max(0, Math.ceil(baseCombat.hp ?? baseCombat.hull ?? 0)) : 0;
+  const maxHullVal = baseCombat ? Math.max(0, Math.ceil(baseCombat.maxHp ?? baseCombat.maxHull ?? 0)) : 0;
+  const shieldLevel = baseCombat?.shieldLevel;
+  const hullRatio = maxHullVal > 0 ? hullVal / maxHullVal : 1;
+  const hullTone = hullRatio <= 0.35 ? 'text-rose-300' : hullRatio <= 0.65 ? 'text-amber-300' : 'text-emerald-300';
+
   return (
     <div className="flex flex-col items-center gap-2">
+      {baseCombat && (
+        <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-cyan-400/25 bg-slate-950/80 px-3.5 py-1.5 font-mono text-xs tabular-nums text-slate-200">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="font-sans text-[10px] font-semibold uppercase tracking-wider text-cyan-300/80">
+              Shield{shieldLevel != null ? ` L${shieldLevel}` : ''}
+            </span>
+            <span className={shieldVal > 0 ? 'font-bold text-cyan-200' : 'font-bold text-slate-400'}>
+              {shieldVal}/{maxShieldVal}
+            </span>
+          </span>
+          <span className="text-slate-600" aria-hidden="true">·</span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="font-sans text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Hull
+            </span>
+            <span className={`font-bold ${hullTone}`}>
+              {hullVal}/{maxHullVal}
+            </span>
+          </span>
+        </div>
+      )}
       {atBay && (
         <div className="rounded-xl border border-white/10 bg-slate-950/75 px-4 py-2 text-center text-sm">
           <span className="font-semibold text-white">Turret bay {foot.bay + 1}</span>
@@ -52,6 +89,28 @@ export const BaseHUD = ({ foot, alloy, touch, onAction }) => {
             onClick={() => onAction('upgrade')}
           >
             <Alloy amount={foot.cost} tone={alloy < foot.cost ? 'text-rose-300' : 'text-white'} />
+          </Action>
+        )}
+        {foot.own && shieldNextCost != null && (
+          <Action
+            keyName="H"
+            label="Upgrade shields"
+            touch={touch}
+            disabled={alloy < shieldNextCost}
+            onClick={() => onAction('upgradeSpaceShield')}
+          >
+            <Alloy amount={shieldNextCost} tone={alloy < shieldNextCost ? 'text-rose-300' : 'text-white'} />
+          </Action>
+        )}
+        {shipRepair?.needed && (
+          <Action
+            keyName="R"
+            label="Repair ship"
+            touch={touch}
+            disabled={alloy < shipRepair.cost}
+            onClick={() => onAction('repairShip')}
+          >
+            <Alloy amount={shipRepair.cost} tone={alloy < shipRepair.cost ? 'text-rose-300' : 'text-white'} />
           </Action>
         )}
         <Action keyName="E" label="Machine gun" touch={touch} onClick={() => onAction('turret')} />
