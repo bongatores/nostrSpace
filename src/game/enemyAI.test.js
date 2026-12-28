@@ -208,6 +208,26 @@ test('shooting in the direction of a far-away enemy makes it search toward the s
   );
 });
 
+test('pickSpawnPoint spawns enemies near a planet when planets exist rather than right around the player', () => {
+  const planets = [
+    { id: 'p1', position: at(600, 0, 600), radius: 40, atmoRadius: 56 },
+    { id: 'p2', position: at(-600, -50, -600), radius: 36, atmoRadius: 50 },
+  ];
+  const w = makeWorld(42, {
+    players: [pilot('p', at(0, 0, 0))],
+    planets,
+  });
+  for (let i = 0; i < 12; i += 1) {
+    const sp = pickSpawnPoint(w);
+    const d1 = Math.hypot(sp.x - planets[0].position.x, sp.y - planets[0].position.y, sp.z - planets[0].position.z);
+    const d2 = Math.hypot(sp.x - planets[1].position.x, sp.y - planets[1].position.y, sp.z - planets[1].position.z);
+    const nearAnyPlanet =
+      (d1 >= planets[0].atmoRadius + 10 && d1 <= planets[0].atmoRadius + 55) ||
+      (d2 >= planets[1].atmoRadius + 10 && d2 <= planets[1].atmoRadius + 55);
+    assert.ok(nearAnyPlanet, `expected spawn near one of the planets, got dists ${d1.toFixed(1)}, ${d2.toFixed(1)}`);
+  }
+});
+
 test('enemies near an armed base circle and shoot at its turrets', () => {
   const rand = rng(42);
   const basePos = { x: 0, y: 0, z: 0 };

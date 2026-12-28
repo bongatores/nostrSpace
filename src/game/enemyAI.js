@@ -107,10 +107,62 @@ export function pickDarkSidePlanetSpawn(planetDef, random = Math.random) {
   );
 }
 
-/** Spawn out of sensor range of every pilot, but near enough to one to matter. */
+/**
+ * Spawn enemies near a planet (just outside its atmosphere) so they emerge from worlds
+ * and travel across deep space, rather than popping in around the player.
+ * Falls back to anchor-offset spawning only if `world.planets` is empty.
+ */
 export function pickSpawnPoint(world, near = null) {
   const { random } = world;
   const alive = world.players.filter((p) => p.alive);
+  const planets = world.planets || [];
+
+  if (planets.length > 0) {
+    // Prefer planets outside immediate player sensor range so enemies don't pop in on top of a pilot
+    const clearPlanets = planets.filter((pl) =>
+      alive.every((p) => dist(p.position, pl.position) > (pl.atmoRadius || pl.radius + 10) + 45)
+    );
+    const pool = clearPlanets.length > 0 ? clearPlanets : planets;
+
+    let chosen;
+    if (near) {
+      // Pick randomly among the 6 closest planets to the requested sector
+      const sorted = [...pool].sort((a, b) => dist(a.position, near) - dist(b.position, near));
+      const slice = sorted.slice(0, Math.min(6, sorted.length));
+      chosen = slice[Math.floor(random() * slice.length)];
+    } else {
+      // Pick any planet in the galaxy (55% weighted toward the 10 nearest planets to a pilot
+      // so deep-space traffic eventually reaches explored systems, 45% anywhere in the galaxy)
+      if (alive.length > 0 && random() < 0.55) {
+        const pilot = alive[Math.floor(random() * alive.length)];
+        const sorted = [...pool].sort(
+          (a, b) => dist(a.position, pilot.position) - dist(b.position, pilot.position)
+        );
+        const slice = sorted.slice(0, Math.min(10, sorted.length));
+        chosen = slice[Math.floor(random() * slice.length)];
+      } else {
+        chosen = pool[Math.floor(random() * pool.length)];
+      }
+    }
+
+    const baseR = (chosen.atmoRadius || chosen.radius + 12) + 14;
+    return pickSafe(() => {
+      let p;
+      for (let i = 0; i < 8; i += 1) {
+        const dir = randomUnit(random);
+        const r = baseR + random() * 34;
+        p = {
+          x: chosen.position.x + dir.x * r,
+          y: chosen.position.y + dir.y * r,
+          z: chosen.position.z + dir.z * r,
+        };
+        const spot = p;
+        if (alive.every((pl) => dist(pl.position, spot) > G.ENEMY_DETECT_RANGE)) break;
+      }
+      return p;
+    }, world);
+  }
+
   const anchor =
     near || alive[Math.floor(random() * alive.length)]?.position || WORLD_CENTER;
   return pickSafe(() => {
@@ -127,11 +179,23 @@ export function pickSpawnPoint(world, near = null) {
 function pickWaypoint(enemy, world) {
   const { random } = world;
   const alive = world.players.filter((p) => p.alive);
+  const planets = world.planets || [];
   return pickSafe(() => {
-    // Part of the traffic crosses the sectors pilots are in, the rest covers the map.
-    if (alive.length > 0 && random() < 0.4) {
+    // 45% travel from planet to planet across space
+    if (planets.length > 0 && random() < 0.45) {
+      const targetPlanet = planets[Math.floor(random() * planets.length)];
+      const dir = randomUnit(random);
+      const r = (targetPlanet.atmoRadius || targetPlanet.radius + 12) + 25 + random() * 60;
+      return {
+        x: targetPlanet.position.x + dir.x * r,
+        y: targetPlanet.position.y + dir.y * r,
+        z: targetPlanet.position.z + dir.z * r,
+      };
+    }
+    // 25% cross sectors pilots are in, 30% roam open deep space
+    if (alive.length > 0 && random() < 0.35) {
       const pilot = alive[Math.floor(random() * alive.length)];
-      return offsetFrom(pilot.position, 50, 170, random);
+      return offsetFrom(pilot.position, 60, 190, random);
     }
     const d = randomUnit(random);
     const r = G.WORLD_RADIUS * 0.8 * Math.cbrt(random());
