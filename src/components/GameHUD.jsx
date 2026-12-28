@@ -584,17 +584,6 @@ export const GameHUD = ({
               ? 'Beacon active [X]'
               : 'Share position [X]'}
           </button>
-          {adsGramReady && onWatchRewardedAd && (
-            <button
-              onClick={onWatchRewardedAd}
-              disabled={watchingAd}
-              className={`cursor-pointer rounded-lg border border-emerald-400/55 bg-emerald-950/75 font-semibold text-emerald-200 transition hover:bg-emerald-900/80 disabled:cursor-not-allowed disabled:opacity-60 ${
-                compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs'
-              }`}
-            >
-              {watchingAd ? 'Ad…' : compact ? '+150 Ad' : '+150 Alloy (Ad)'}
-            </button>
-          )}
           {onOpenZap && (
             <button
               onClick={onOpenZap}

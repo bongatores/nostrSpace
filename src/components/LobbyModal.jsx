@@ -59,6 +59,7 @@ export const LobbyModal = ({
   adsGramReady = false,
   watchingAd = false,
   onWatchRewardedAd,
+  alloy = null,
   initialJoinCode = '',
   ready = false,
 }) => {
@@ -650,6 +651,11 @@ export const LobbyModal = ({
               Open-source Nostr spaceflight · Support or earn bonus alloy
             </span>
             <div className="flex flex-wrap items-center gap-2">
+              {alloy !== null && adsGramReady && (
+                <span className="rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1 font-mono text-xs font-semibold text-amber-200">
+                  {alloy} alloy
+                </span>
+              )}
               {adsGramReady && onWatchRewardedAd && (
                 <button
                   type="button"

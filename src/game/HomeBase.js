@@ -14,6 +14,7 @@ function clampShieldLevel(level) {
 export class HomeBase {
   constructor() {
     this.pubkey = null;
+    this._pendingAlloy = 0;
     this.reset();
   }
 
@@ -32,9 +33,11 @@ export class HomeBase {
     return `nostr-space-home:${this.pubkey}`;
   }
 
-  /** Alloy gathered before signing in comes along. */
+  /** Alloy gathered before signing in comes along (including main-menu ad rewards). */
   open(pubkey) {
     const carried = this.alloy;
+    const pending = this._pendingAlloy || 0;
+    this._pendingAlloy = 0;
     this.pubkey = pubkey;
     this.reset();
     let saved = null;
@@ -45,11 +48,13 @@ export class HomeBase {
     }
     if (!saved) {
       this.alloy = carried;
+      if (pending > 0) this.save();
       return;
     }
     // The first version kept three materials in `stock`. They all count as alloy now
     const alloy = saved.alloy ?? (Array.isArray(saved.stock) ? saved.stock.reduce((a, b) => a + b, 0) : NaN);
-    if (Number.isFinite(alloy)) this.alloy = Math.max(0, Math.floor(alloy));
+    if (Number.isFinite(alloy)) this.alloy = Math.max(0, Math.floor(alloy)) + pending;
+    if (pending > 0) this.save();
     this.bays = parseTurrets(saved.turrets ?? saved.layout);
     this.place = saved.place || null;
     this.createdAt = saved.createdAt || 0;
@@ -104,8 +109,14 @@ export class HomeBase {
   }
 
   collect(amount) {
-    this.alloy += amount;
-    this.save();
+    const qty = Math.max(0, Math.floor(Number(amount) || 0));
+    if (!qty) return;
+    this.alloy += qty;
+    if (!this.pubkey) {
+      this._pendingAlloy = (this._pendingAlloy || 0) + qty;
+    } else {
+      this.save();
+    }
   }
 
   /** Deducts alloy if sufficient, persists, and returns true; otherwise returns false. */

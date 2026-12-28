@@ -157,6 +157,16 @@ test('HomeBase.spend rejects insufficient alloy and deducts & persists when suff
     const reloaded = new HomeBase();
     reloaded.open('pubkey-spend');
     assert.equal(reloaded.alloy, 0);
+
+    // Reward alloy collected in main menu (before open) is added to saved alloy and persisted
+    const menuSession = new HomeBase();
+    menuSession.collect(150);
+    menuSession.open('pubkey-spend');
+    assert.equal(menuSession.alloy, 150);
+
+    const afterReload = new HomeBase();
+    afterReload.open('pubkey-spend');
+    assert.equal(afterReload.alloy, 150);
   } finally {
     if (prevStorage === undefined) {
       delete globalThis.localStorage;

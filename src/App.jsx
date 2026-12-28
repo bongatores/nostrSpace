@@ -480,6 +480,7 @@ function App() {
           adsGramReady={adsGramReady}
           watchingAd={watchingAd}
           onWatchRewardedAd={handleWatchRewardedAd}
+          alloy={hudState?.alloy ?? null}
           initialJoinCode={initialJoinCode}
           ready={sceneReady}
         />

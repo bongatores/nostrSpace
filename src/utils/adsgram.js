@@ -31,7 +31,7 @@ export async function showAdsGramRewardedAd({ blockId } = {}) {
       return { ok: false, rewarded: false, reason: 'invalid_controller' }
     }
     const result = await controller.show()
-    if (result && result.done === false) {
+    if (result && (result.done === false || result.error === true)) {
       return {
         ok: false,
         rewarded: false,
