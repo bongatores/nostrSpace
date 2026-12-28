@@ -43,6 +43,8 @@ test('canUpgradeShipAtBase allows upgrades only on foot inside own space base or
   assert.equal(ownSpace.allowed, true);
   assert.equal(ownSpace.baseType, 'space');
   assert.ok(typeof ownSpace.baseLabel === 'string' && ownSpace.baseLabel.length > 0);
+  // Pre-evaluated proximity result must also be accepted by canUpgradeShipAtBase & upgrade()
+  assert.equal(canUpgradeShipAtBase(ownSpace).allowed, true);
 
   const planetNoShip = canUpgradeShipAtBase({
     onPlanetFoot: true,

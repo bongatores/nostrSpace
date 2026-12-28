@@ -75,6 +75,14 @@ export const SHIP_UPGRADE_TRACKS = {
  * @returns {{ allowed: boolean, baseLabel: string | null, baseType: 'space' | 'planet' | null, reason: string | null }}
  */
 export function canUpgradeShipAtBase(proximity = {}) {
+  if (proximity && proximity.allowed === true) {
+    return {
+      allowed: true,
+      baseLabel: proximity.baseLabel || 'Your Base',
+      baseType: proximity.baseType || 'space',
+      reason: null,
+    };
+  }
   const {
     inOwnSpaceBase = false,
     onPlanetFoot = false,
