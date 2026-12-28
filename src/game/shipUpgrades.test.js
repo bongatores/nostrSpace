@@ -30,33 +30,45 @@ function createMockHomeBase(initialAlloy = 0) {
   };
 }
 
-test('canUpgradeShipAtBase rejects when away from bases and allows near/docked at space or planet bases', () => {
+test('canUpgradeShipAtBase allows upgrades only on foot inside own space base or near own planetary base with ship nearby', () => {
   assert.equal(SHIP_UPGRADE_BASE_RANGE, 38);
 
-  assert.deepEqual(canUpgradeShipAtBase(), {
-    allowed: false,
-    baseLabel: null,
-    baseType: null,
-  });
-  assert.deepEqual(
-    canUpgradeShipAtBase({ nearSpaceBase: false, dockedAtBase: false, nearPlanetBase: false }),
-    { allowed: false, baseLabel: null, baseType: null }
+  assert.equal(canUpgradeShipAtBase().allowed, false);
+  assert.equal(
+    canUpgradeShipAtBase({ inOwnSpaceBase: false, onPlanetFoot: false }).allowed,
+    false
   );
 
-  const nearSpace = canUpgradeShipAtBase({ nearSpaceBase: true });
-  assert.equal(nearSpace.allowed, true);
-  assert.equal(nearSpace.baseType, 'space');
-  assert.ok(typeof nearSpace.baseLabel === 'string' && nearSpace.baseLabel.length > 0);
+  const ownSpace = canUpgradeShipAtBase({ inOwnSpaceBase: true });
+  assert.equal(ownSpace.allowed, true);
+  assert.equal(ownSpace.baseType, 'space');
+  assert.ok(typeof ownSpace.baseLabel === 'string' && ownSpace.baseLabel.length > 0);
 
-  const docked = canUpgradeShipAtBase({ dockedAtBase: true });
-  assert.equal(docked.allowed, true);
-  assert.equal(docked.baseType, 'space');
-  assert.ok(typeof docked.baseLabel === 'string' && docked.baseLabel.length > 0);
+  const planetNoShip = canUpgradeShipAtBase({
+    onPlanetFoot: true,
+    nearOwnPlanetBase: true,
+    shipNearPlanetBase: false,
+  });
+  assert.equal(planetNoShip.allowed, false);
+  assert.match(planetNoShip.reason, /ship/i);
 
-  const nearPlanet = canUpgradeShipAtBase({ nearPlanetBase: true });
-  assert.equal(nearPlanet.allowed, true);
-  assert.equal(nearPlanet.baseType, 'planet');
-  assert.ok(typeof nearPlanet.baseLabel === 'string' && nearPlanet.baseLabel.length > 0);
+  const planetWithShip = canUpgradeShipAtBase({
+    onPlanetFoot: true,
+    nearOwnPlanetBase: true,
+    shipNearPlanetBase: true,
+    planetBaseLabel: 'Veldor Base',
+  });
+  assert.equal(planetWithShip.allowed, true);
+  assert.equal(planetWithShip.baseType, 'planet');
+  assert.equal(planetWithShip.baseLabel, 'Veldor Base');
+
+  // Inside ship cockpit (not on foot) is rejected
+  const inCockpit = canUpgradeShipAtBase({
+    onPlanetFoot: false,
+    nearOwnPlanetBase: true,
+    shipNearPlanetBase: true,
+  });
+  assert.equal(inCockpit.allowed, false);
 });
 
 test('ShipUpgrades.upgrade refuses when not near a base without spending alloy', () => {
@@ -65,9 +77,8 @@ test('ShipUpgrades.upgrade refuses when not near a base without spending alloy',
   const homeBase = createMockHomeBase(500);
 
   const res = upgrades.upgrade('hull', homeBase, {
-    nearSpaceBase: false,
-    dockedAtBase: false,
-    nearPlanetBase: false,
+    inOwnSpaceBase: false,
+    onPlanetFoot: false,
   });
 
   assert.deepEqual(res, { ok: false, reason: 'not_near_base' });
@@ -80,7 +91,7 @@ test('ShipUpgrades.upgrade refuses when alloy is insufficient', () => {
   const upgrades = new ShipUpgrades({ storage });
   const homeBase = createMockHomeBase(50); // Hull level 1 costs 60
 
-  const res = upgrades.upgrade('hull', homeBase, { nearSpaceBase: true });
+  const res = upgrades.upgrade('hull', homeBase, { inOwnSpaceBase: true });
 
   assert.deepEqual(res, { ok: false, reason: 'insufficient_alloy', cost: 60 });
   assert.equal(homeBase.alloy, 50);
@@ -103,7 +114,7 @@ test('ShipUpgrades.upgrade deducts alloy, persists to storage, and updates getSt
     levels: { hull: 0, weapons: 0, engines: 0, boost: 0 },
   });
 
-  const r1 = upgrades.upgrade('hull', homeBase, { dockedAtBase: true });
+  const r1 = upgrades.upgrade('hull', homeBase, { inOwnSpaceBase: true });
   assert.equal(r1.ok, true);
   assert.equal(r1.trackId, 'hull');
   assert.equal(r1.level, 1);
@@ -111,7 +122,11 @@ test('ShipUpgrades.upgrade deducts alloy, persists to storage, and updates getSt
   assert.equal(r1.stats.maxHp, 130);
   assert.equal(homeBase.alloy, 940);
 
-  const r2 = upgrades.upgrade('weapons', homeBase, { nearPlanetBase: true });
+  const r2 = upgrades.upgrade('weapons', homeBase, {
+    onPlanetFoot: true,
+    nearOwnPlanetBase: true,
+    shipNearPlanetBase: true,
+  });
   assert.equal(r2.ok, true);
   assert.equal(r2.level, 1);
   assert.equal(r2.cost, 75);
@@ -119,11 +134,15 @@ test('ShipUpgrades.upgrade deducts alloy, persists to storage, and updates getSt
   assert.equal(r2.stats.fireCooldownMult, 0.88);
   assert.equal(homeBase.alloy, 865);
 
-  const r3 = upgrades.upgrade('engines', homeBase, { nearSpaceBase: true });
+  const r3 = upgrades.upgrade('engines', homeBase, { inOwnSpaceBase: true });
   assert.equal(r3.ok, true);
   assert.equal(r3.stats.speedMult, 1.14);
 
-  const r4 = upgrades.upgrade('boost', homeBase, { nearPlanetBase: true });
+  const r4 = upgrades.upgrade('boost', homeBase, {
+    onPlanetFoot: true,
+    nearOwnPlanetBase: true,
+    shipNearPlanetBase: true,
+  });
   assert.equal(r4.ok, true);
   assert.equal(r4.stats.boostDrainMult, 0.85);
   assert.equal(r4.stats.boostRegenMult, 1.2);
@@ -142,7 +161,7 @@ test('ShipUpgrades.upgrade stops at MAX_UPGRADE_LEVEL and getNextCost returns nu
   const expectedCosts = SHIP_UPGRADE_TRACKS.hull.costs;
   for (let i = 0; i < MAX_UPGRADE_LEVEL; i += 1) {
     assert.equal(upgrades.getNextCost('hull'), expectedCosts[i]);
-    const res = upgrades.upgrade('hull', homeBase, { nearSpaceBase: true });
+    const res = upgrades.upgrade('hull', homeBase, { inOwnSpaceBase: true });
     assert.equal(res.ok, true);
     assert.equal(res.level, i + 1);
   }
@@ -151,7 +170,7 @@ test('ShipUpgrades.upgrade stops at MAX_UPGRADE_LEVEL and getNextCost returns nu
   assert.equal(upgrades.getStats().maxHp, 250);
 
   const alloyBefore = homeBase.alloy;
-  const maxedRes = upgrades.upgrade('hull', homeBase, { nearSpaceBase: true });
+  const maxedRes = upgrades.upgrade('hull', homeBase, { inOwnSpaceBase: true });
   assert.deepEqual(maxedRes, { ok: false, reason: 'max_level' });
   assert.equal(homeBase.alloy, alloyBefore);
 });
@@ -163,7 +182,7 @@ test('ShipUpgrades.serialize returns HUD-friendly snapshots for all 4 tracks', (
 
   // Max out boost track
   for (let i = 0; i < MAX_UPGRADE_LEVEL; i += 1) {
-    upgrades.upgrade('boost', homeBase, { nearSpaceBase: true });
+    upgrades.upgrade('boost', homeBase, { inOwnSpaceBase: true });
   }
 
   const snapshot = upgrades.serialize();
@@ -195,7 +214,7 @@ test('ShipUpgrades handles corrupt or unavailable storage safely', () => {
   assert.deepEqual(upgrades.getStats().levels, { hull: 0, weapons: 0, engines: 0, boost: 0 });
 
   const homeBase = createMockHomeBase(500);
-  const res = upgrades.upgrade('engines', homeBase, { nearSpaceBase: true });
+  const res = upgrades.upgrade('engines', homeBase, { inOwnSpaceBase: true });
   assert.equal(res.ok, true);
   assert.equal(res.level, 1);
 });

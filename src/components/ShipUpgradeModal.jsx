@@ -106,7 +106,7 @@ export const ShipUpgradeModal = ({
           {canUpgrade ? (
             <div className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-400/35 bg-emerald-950/50 px-3.5 py-2.5 text-xs text-emerald-200">
               <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]" />
-              <span className="font-semibold">Docked / Near {baseLabel}</span>
+              <span className="font-semibold">Upgrading at {baseLabel}</span>
               <span className="ml-auto font-mono text-[10px] uppercase tracking-wider text-emerald-300/80">
                 Bay Online
               </span>
@@ -120,7 +120,8 @@ export const ShipUpgradeModal = ({
                 ⚠
               </span>
               <span>
-                Fly near a space base or planetary outpost to upgrade your ship
+                {proximity?.reason ||
+                  'Exit your ship inside your space base, or stand near your planetary base with your ship parked nearby.'}
               </span>
             </div>
           )}

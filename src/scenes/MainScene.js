@@ -2052,40 +2052,42 @@ export class MainScene extends Scene3D {
 
   getShipUpgradeProximity() {
     if (!this.player) return canUpgradeShipAtBase({});
-    const refPos = this.planetWalk.active ? this.planetWalk.worldPos : this.player.position;
 
-    let nearSpaceBase = null;
-    if (this.walk.active && this.walk.view?.base) {
-      nearSpaceBase = { name: this.walk.view.base.userData?.name || 'Space Base' };
-    } else if (this.nearestBase) {
-      nearSpaceBase = { name: this.nearestBase.name || 'Space Base' };
-    } else {
-      for (const base of Object.values(this.profiles)) {
-        if (!base) continue;
-        if (base.position.distanceTo(refPos) <= SHIP_UPGRADE_BASE_RANGE) {
-          nearSpaceBase = { name: base.userData?.name || 'Space Base' };
-          break;
+    // 1) On foot inside the player's own space base (not manning turret)
+    const inOwnSpaceBase = Boolean(
+      this.walk.active && !this.planetTurret.active && this.walk.own
+    );
+
+    // 2) On foot on a planet, near the player's own planetary base AND with parked ship nearby
+    const onPlanetFoot = Boolean(this.planetWalk.active && !this.planetTurret.active);
+    let nearOwnPlanetBase = false;
+    let shipNearPlanetBase = false;
+    let planetBaseLabel = null;
+
+    if (onPlanetFoot && this.planetWalk.planet) {
+      const ownPb = this.ownPlanetBase(this.planetWalk.planet.id);
+      if (ownPb) {
+        const pbPos =
+          typeof ownPb.getWorldPosition === 'function'
+            ? ownPb.getWorldPosition(this._tmpVecA)
+            : ownPb.group?.position;
+        if (pbPos) {
+          nearOwnPlanetBase = pbPos.distanceTo(this.planetWalk.worldPos) <= 24;
+          const parked = this.planetWalk.getParkedShipTransform(this._tmpVecB, this._tmpQuat);
+          shipNearPlanetBase =
+            parked.position.distanceTo(pbPos) <= 32 ||
+            this.planetWalk.distanceToParkedShip() <= 28;
+          planetBaseLabel = `${this.planetWalk.planet.name} Base`;
         }
       }
     }
 
-    let nearPlanetBase = null;
-    for (const pb of this.planetBases.values()) {
-      if (!pb) continue;
-      const pbPos =
-        typeof pb.getWorldPosition === 'function'
-          ? pb.getWorldPosition(this._tmpVecA)
-          : pb.group?.position;
-      if (pbPos && pbPos.distanceTo(refPos) <= SHIP_UPGRADE_BASE_RANGE) {
-        nearPlanetBase = { name: `${pb.planetDef?.name || 'Planetary'} Outpost` };
-        break;
-      }
-    }
-
     return canUpgradeShipAtBase({
-      dockedAtBase: this.dockedAtBase,
-      nearSpaceBase,
-      nearPlanetBase,
+      inOwnSpaceBase,
+      onPlanetFoot,
+      nearOwnPlanetBase,
+      shipNearPlanetBase,
+      planetBaseLabel,
     });
   }
 
@@ -2095,7 +2097,11 @@ export class MainScene extends Scene3D {
     const res = this.shipUpgrades.upgrade(trackId, this.home, proximity);
     if (!res.ok) {
       if (res.reason === 'not_near_base') {
-        this.emitToast('Fly near a space base or planetary outpost to upgrade your ship.', 'warning');
+        this.emitToast(
+          proximity.reason ||
+            'Exit your ship inside your space base, or stand near your planetary base with your ship parked nearby.',
+          'warning'
+        );
       } else if (res.reason === 'insufficient_alloy') {
         this.emitToast(`Need ${res.cost} alloy for this upgrade.`, 'warning');
       }

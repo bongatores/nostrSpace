@@ -60,27 +60,54 @@ export const SHIP_UPGRADE_TRACKS = {
 };
 
 /**
- * Checks whether the ship is within upgrade range of a friendly space base or planetary outpost.
- * @param {{ nearSpaceBase?: boolean, dockedAtBase?: boolean, nearPlanetBase?: boolean }} [proximity]
- * @returns {{ allowed: boolean, baseLabel: string | null, baseType: 'space' | 'planet' | null }}
+ * Checks whether the player can upgrade their ship right now.
+ * Upgrades are only allowed OUTSIDE the ship (on foot):
+ * 1) Inside the player's own space base, OR
+ * 2) On foot near the player's own planetary base with their parked ship nearby.
+ *
+ * @param {{
+ *   inOwnSpaceBase?: boolean,
+ *   onPlanetFoot?: boolean,
+ *   nearOwnPlanetBase?: boolean,
+ *   shipNearPlanetBase?: boolean,
+ *   planetBaseLabel?: string | null,
+ * }} [proximity]
+ * @returns {{ allowed: boolean, baseLabel: string | null, baseType: 'space' | 'planet' | null, reason: string | null }}
  */
 export function canUpgradeShipAtBase(proximity = {}) {
   const {
-    nearSpaceBase = false,
-    dockedAtBase = false,
-    nearPlanetBase = false,
+    inOwnSpaceBase = false,
+    onPlanetFoot = false,
+    nearOwnPlanetBase = false,
+    shipNearPlanetBase = false,
+    planetBaseLabel = null,
   } = proximity || {};
 
-  if (dockedAtBase) {
-    return { allowed: true, baseLabel: 'Space Base', baseType: 'space' };
+  if (inOwnSpaceBase) {
+    return { allowed: true, baseLabel: 'Your Space Base', baseType: 'space', reason: null };
   }
-  if (nearSpaceBase) {
-    return { allowed: true, baseLabel: 'Space Base', baseType: 'space' };
+  if (onPlanetFoot && nearOwnPlanetBase && shipNearPlanetBase) {
+    return {
+      allowed: true,
+      baseLabel: planetBaseLabel || 'Your Planetary Base',
+      baseType: 'planet',
+      reason: null,
+    };
   }
-  if (nearPlanetBase) {
-    return { allowed: true, baseLabel: 'Planetary Outpost', baseType: 'planet' };
+  if (onPlanetFoot && nearOwnPlanetBase && !shipNearPlanetBase) {
+    return {
+      allowed: false,
+      baseLabel: null,
+      baseType: null,
+      reason: 'Park your ship closer to your planetary base to upgrade it.',
+    };
   }
-  return { allowed: false, baseLabel: null, baseType: null };
+  return {
+    allowed: false,
+    baseLabel: null,
+    baseType: null,
+    reason: 'Exit your ship inside your space base, or stand near your planetary base with your ship parked nearby.',
+  };
 }
 
 function clampLevel(value) {
