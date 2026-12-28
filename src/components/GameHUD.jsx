@@ -52,7 +52,7 @@ const initialHud = {
   invulnerable: false,
   isRespawning: false,
   respawnTimer: 0,
-  respawnDuration: 2.8,
+  respawnDuration: 10,
   respawnCause: '',
   contacts: [],
   threats: [],
@@ -301,23 +301,38 @@ export const GameHUD = ({
 
       {/* Ship destroyed */}
       {hud.isRespawning && (
-        <div className="fixed inset-0 flex items-center justify-center bg-rose-950/20">
-          <div className="w-80 rounded-2xl border border-rose-500/50 bg-slate-950/85 p-5 text-center backdrop-blur-md">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-rose-950/25 p-4">
+          <div
+            className={`pointer-events-auto w-80 max-w-[92vw] rounded-2xl border border-rose-500/50 bg-slate-950/90 p-5 text-center shadow-[0_0_40px_rgba(244,63,94,0.25)] ${
+              compact ? '' : 'backdrop-blur-md'
+            }`}
+          >
             <div className="text-lg font-bold text-rose-300">Ship destroyed</div>
             <div className="mt-1 text-sm text-slate-300">
               Taken out by <span className="font-semibold text-white">{hud.respawnCause}</span>
             </div>
             <div className="mt-4 font-mono text-2xl font-bold text-cyan-300">
-              Back in {Math.ceil(hud.respawnTimer)}
+              Back in {Math.max(1, Math.ceil(hud.respawnTimer))}s
             </div>
             <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-800">
               <div
                 className="h-full bg-cyan-400 transition-[width] duration-100"
                 style={{
-                  width: `${Math.max(0, Math.min(100, (1 - hud.respawnTimer / (hud.respawnDuration || 2.8)) * 100))}%`,
+                  width: `${Math.max(0, Math.min(100, (1 - hud.respawnTimer / (hud.respawnDuration || 10)) * 100))}%`,
                 }}
               />
             </div>
+            {adsGramReady && onWatchRewardedAd && (
+              <button
+                type="button"
+                onClick={onWatchRewardedAd}
+                disabled={watchingAd}
+                style={{ touchAction: 'manipulation' }}
+                className="mt-4 w-full cursor-pointer rounded-xl border border-emerald-400/60 bg-gradient-to-r from-emerald-500/30 to-cyan-500/30 px-4 py-2.5 text-sm font-bold text-emerald-100 shadow-[0_0_20px_rgba(16,185,129,0.28)] transition active:scale-95 hover:from-emerald-500/45 hover:to-cyan-500/45 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {watchingAd ? 'Loading reward ad…' : '🎁 Watch Ad · +150 Alloy'}
+              </button>
+            )}
           </div>
         </div>
       )}

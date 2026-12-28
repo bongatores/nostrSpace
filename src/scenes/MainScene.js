@@ -230,7 +230,7 @@ export class MainScene extends Scene3D {
     this.isBoosting = false;
     this.isRespawning = false;
     this.respawnTimer = 0;
-    this.respawnDuration = 2.8;
+    this.respawnDuration = 10;
     this.respawnCause = '';
     this.shockwaves = [];
 
@@ -1343,6 +1343,7 @@ export class MainScene extends Scene3D {
     this.respawnCause = sourceLabel;
     this.hp = 0;
     this.isBoosting = false;
+    this.unlockPointer?.();
 
     const isBlackHole = sourceLabel.toLowerCase().includes('black hole');
     this.spawnShipDestructionEffect(this.player.position, isBlackHole);
@@ -5525,9 +5526,11 @@ export class MainScene extends Scene3D {
         return;
       }
 
-      // Dramatic death sequence & delayed respawn countdown
+      // Dramatic death sequence & delayed respawn countdown (paused while watching a rewarded ad)
       if (this.isRespawning) {
-        this.respawnTimer -= dt;
+        if (!this._audioPausedForAd) {
+          this.respawnTimer -= dt;
+        }
         // Gently orbit & pull camera back so player sees the ship destruction
         this.controls.targetRadius = THREE.MathUtils.lerp(
           this.controls.targetRadius,
