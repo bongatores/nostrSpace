@@ -65,6 +65,14 @@ export const Radar = ({ contacts, rim, label, className }) => (
           const k = Math.min(1, (RANGE - 20) / (Math.hypot(c.x, c.y) || 1));
           const x = c.x * k;
           const y = -c.y * k;
+          if (c.isEnemyHomeBase) {
+            return (
+              <g key={c.id} transform={`translate(${x} ${y})`}>
+                <circle r="22" fill="#fb4d6d" fillOpacity="0.22" stroke="#fb4d6d" strokeWidth="3.5" strokeDasharray="7 5" />
+                <circle r="10" fill="#fb4d6d" stroke="#ffffff" strokeWidth="2" />
+              </g>
+            );
+          }
           return (
             <g key={c.id} transform={`translate(${x} ${y})`}>
               <circle r="18" fill={c.color || '#5eead4'} fillOpacity="0.18" stroke={c.color || '#5eead4'} strokeWidth="2.5" />

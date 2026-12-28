@@ -21,6 +21,7 @@ import { GAME_CONSTANTS, NOSTR_CONSTANTS, TEXTURE_PATHS } from '../game/constant
 import {
   ENEMY_STATES,
   createBrain,
+  getEnemyHomePlanet,
   notifyHit,
   notifyShotNearby,
   pickDarkSidePlanetSpawn,
@@ -546,6 +547,8 @@ export class MainScene extends Scene3D {
     let addedPlanet = false;
     let nearestPlanet = null;
     let nearestPlanetDist = Infinity;
+    const enemyHomePlanet = getEnemyHomePlanet(PLANET_DEFS);
+    let addedEnemyHome = false;
     for (const def of PLANET_DEFS) {
       d.set(def.position.x - p.x, def.position.y - p.y, def.position.z - p.z);
       const dist = d.length();
@@ -553,12 +556,31 @@ export class MainScene extends Scene3D {
         nearestPlanetDist = dist;
         nearestPlanet = def;
       }
-      if (dist > range) continue;
+      const isHome = Boolean(enemyHomePlanet && def.id === enemyHomePlanet.id);
+      if (dist > range && !isHome) continue;
       addedPlanet = true;
+      if (isHome) addedEnemyHome = true;
       contacts.push({
         id: `planet_${def.id}`,
         type: 'planet',
         color: def.palette.radar,
+        isEnemyHomeBase: isHome,
+        x: Math.round(d.dot(right)),
+        y: Math.round(d.dot(forward)),
+        dy: Math.round(d.dot(up)),
+      });
+    }
+    if (!addedEnemyHome && enemyHomePlanet) {
+      d.set(
+        enemyHomePlanet.position.x - p.x,
+        enemyHomePlanet.position.y - p.y,
+        enemyHomePlanet.position.z - p.z
+      );
+      contacts.push({
+        id: `planet_${enemyHomePlanet.id}`,
+        type: 'planet',
+        color: enemyHomePlanet.palette.radar,
+        isEnemyHomeBase: true,
         x: Math.round(d.dot(right)),
         y: Math.round(d.dot(forward)),
         dy: Math.round(d.dot(up)),
@@ -3450,7 +3472,10 @@ export class MainScene extends Scene3D {
     if (this.seenKind1Ids.has(id)) return;
     if (this.enemies.size >= GAME_CONSTANTS.ENEMY_MAX_COUNT) return;
 
-    const targetPlanet = planetDef || this.getActiveOrNearestPlanet(Infinity);
+    const targetPlanet =
+      planetDef ||
+      (this.planetWalk.active ? this.planetWalk.planet : null) ||
+      getEnemyHomePlanet(PLANET_DEFS);
     if (!targetPlanet) return;
 
     this.seenKind1Ids.add(id);

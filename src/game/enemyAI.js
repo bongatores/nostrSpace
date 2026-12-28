@@ -107,59 +107,39 @@ export function pickDarkSidePlanetSpawn(planetDef, random = Math.random) {
   );
 }
 
+export const ENEMY_HOME_PLANET_ID = 'brimstone';
+
+/** Returns the single designated Enemy Main Base planet (Brimstone by default). */
+export function getEnemyHomePlanet(planets = []) {
+  if (!Array.isArray(planets) || planets.length === 0) return null;
+  return (
+    planets.find((p) => p?.isEnemyHomeBase || p?.id === ENEMY_HOME_PLANET_ID) ||
+    planets.find((p) => p?.palette?.name === 'Volcanic') ||
+    planets[0]
+  );
+}
+
 /**
- * Spawn enemies near a planet (just outside its atmosphere) so they emerge from worlds
- * and travel across deep space, rather than popping in around the player.
- * Falls back to anchor-offset spawning only if `world.planets` is empty.
+ * Spawn enemies at their designated Enemy Main Base planet (launching just outside its
+ * atmosphere) so all hostile traffic originates from one stronghold planet and travels
+ * across deep space. Falls back to anchor-offset spawning only if `world.planets` is empty.
  */
 export function pickSpawnPoint(world, near = null) {
   const { random } = world;
   const alive = world.players.filter((p) => p.alive);
   const planets = world.planets || [];
+  const homePlanet = getEnemyHomePlanet(planets);
 
-  if (planets.length > 0) {
-    // Prefer planets outside immediate player sensor range so enemies don't pop in on top of a pilot
-    const clearPlanets = planets.filter((pl) =>
-      alive.every((p) => dist(p.position, pl.position) > (pl.atmoRadius || pl.radius + 10) + 45)
-    );
-    const pool = clearPlanets.length > 0 ? clearPlanets : planets;
-
-    let chosen;
-    if (near) {
-      // Pick randomly among the 6 closest planets to the requested sector
-      const sorted = [...pool].sort((a, b) => dist(a.position, near) - dist(b.position, near));
-      const slice = sorted.slice(0, Math.min(6, sorted.length));
-      chosen = slice[Math.floor(random() * slice.length)];
-    } else {
-      // Pick any planet in the galaxy (55% weighted toward the 10 nearest planets to a pilot
-      // so deep-space traffic eventually reaches explored systems, 45% anywhere in the galaxy)
-      if (alive.length > 0 && random() < 0.55) {
-        const pilot = alive[Math.floor(random() * alive.length)];
-        const sorted = [...pool].sort(
-          (a, b) => dist(a.position, pilot.position) - dist(b.position, pilot.position)
-        );
-        const slice = sorted.slice(0, Math.min(10, sorted.length));
-        chosen = slice[Math.floor(random() * slice.length)];
-      } else {
-        chosen = pool[Math.floor(random() * pool.length)];
-      }
-    }
-
-    const baseR = (chosen.atmoRadius || chosen.radius + 12) + 14;
+  if (homePlanet) {
+    const baseR = (homePlanet.atmoRadius || homePlanet.radius + 12) + 10;
     return pickSafe(() => {
-      let p;
-      for (let i = 0; i < 8; i += 1) {
-        const dir = randomUnit(random);
-        const r = baseR + random() * 34;
-        p = {
-          x: chosen.position.x + dir.x * r,
-          y: chosen.position.y + dir.y * r,
-          z: chosen.position.z + dir.z * r,
-        };
-        const spot = p;
-        if (alive.every((pl) => dist(pl.position, spot) > G.ENEMY_DETECT_RANGE)) break;
-      }
-      return p;
+      const dir = randomUnit(random);
+      const r = baseR + random() * 20;
+      return {
+        x: homePlanet.position.x + dir.x * r,
+        y: homePlanet.position.y + dir.y * r,
+        z: homePlanet.position.z + dir.z * r,
+      };
     }, world);
   }
 
@@ -180,9 +160,21 @@ function pickWaypoint(enemy, world) {
   const { random } = world;
   const alive = world.players.filter((p) => p.alive);
   const planets = world.planets || [];
+  const homePlanet = getEnemyHomePlanet(planets);
   return pickSafe(() => {
-    // 45% travel from planet to planet across space
-    if (planets.length > 0 && random() < 0.45) {
+    const roll = random();
+    // 20% return to patrol / reinforce their Enemy Main Base planet
+    if (homePlanet && roll < 0.2) {
+      const dir = randomUnit(random);
+      const r = (homePlanet.atmoRadius || homePlanet.radius + 12) + 22 + random() * 45;
+      return {
+        x: homePlanet.position.x + dir.x * r,
+        y: homePlanet.position.y + dir.y * r,
+        z: homePlanet.position.z + dir.z * r,
+      };
+    }
+    // 30% travel out to other planets across space
+    if (planets.length > 0 && roll < 0.5) {
       const targetPlanet = planets[Math.floor(random() * planets.length)];
       const dir = randomUnit(random);
       const r = (targetPlanet.atmoRadius || targetPlanet.radius + 12) + 25 + random() * 60;
@@ -192,11 +184,12 @@ function pickWaypoint(enemy, world) {
         z: targetPlanet.position.z + dir.z * r,
       };
     }
-    // 25% cross sectors pilots are in, 30% roam open deep space
-    if (alive.length > 0 && random() < 0.35) {
+    // 25% sweep sectors where pilots are flying
+    if (alive.length > 0 && roll < 0.75) {
       const pilot = alive[Math.floor(random() * alive.length)];
       return offsetFrom(pilot.position, 60, 190, random);
     }
+    // 25% roam open deep space
     const d = randomUnit(random);
     const r = G.WORLD_RADIUS * 0.8 * Math.cbrt(random());
     return {

@@ -486,8 +486,12 @@ export function buildPlanetObject(def, sunDir) {
     spinGroup.add(detailGroup);
 
     if (!label) {
+      const isEnemyBase = def.id === 'brimstone';
+      const labelText = isEnemyBase
+        ? `${def.name} · Enemy Main Base · ${def.gravityRatio.toFixed(2)}g`
+        : `${def.name} · ${def.gravityRatio.toFixed(2)}g`;
       label = new FLAT.TextSprite(
-        new FLAT.TextTexture(`${def.name} · ${def.gravityRatio.toFixed(2)}g`, { color: pal.radar })
+        new FLAT.TextTexture(labelText, { color: isEnemyBase ? '#fb4d6d' : pal.radar })
       );
       label.position.y = def.atmoRadius + 2.8;
       label.setScale(0.014);
