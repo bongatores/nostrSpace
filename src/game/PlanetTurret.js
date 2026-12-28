@@ -271,6 +271,9 @@ export class PlanetTurret {
     this.active = true;
     this.base = baseView;
     this.isSpaceBase = Boolean(baseView?.isSpaceBase);
+    if (this.base?.cupolaGun) {
+      this.base.cupolaGun.visible = false;
+    }
     this.yaw = 0;
     this.pitch = this.isSpaceBase ? 0.04 : 0.14;
     this.barrelSide = 0;
@@ -292,6 +295,9 @@ export class PlanetTurret {
 
   leave(scene) {
     if (!this.active) return;
+    if (this.base?.cupolaGun) {
+      this.base.cupolaGun.visible = true;
+    }
     if (this.gunRig) {
       if (scene) {
         scene.remove(this.gunRig);

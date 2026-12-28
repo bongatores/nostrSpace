@@ -106,24 +106,48 @@ export class PlanetBaseView {
     dome.position.y = 0.16;
     this.group.add(dome);
 
-    // Glowing beacon spire + emissive tip
-    const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.12, 1.7, 8), this._trimMat);
-    spire.position.y = 2.15;
-    this.group.add(spire);
+    // Dorsal cupola twin-barrel machine gun mounted cleanly on top of the dome
+    this.cupolaGun = new THREE.Group();
+    this.cupolaGun.position.y = 1.38;
 
-    const beaconTip = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), this._accentMat);
-    beaconTip.position.y = 3.08;
-    this.group.add(beaconTip);
+    const cupolaRing = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.46, 0.56, 0.24, 10),
+      this._trimMat
+    );
+    cupolaRing.position.y = 0.08;
+    this.cupolaGun.add(cupolaRing);
+
+    const gunHousing = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.34, 0.68), this._hullMat);
+    gunHousing.position.y = 0.34;
+    this.cupolaGun.add(gunHousing);
+
+    const gunAccent = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.07, 0.42), this._accentMat);
+    gunAccent.position.set(0, 0.52, -0.02);
+    this.cupolaGun.add(gunAccent);
+
+    const cupolaBarrelGeo = new THREE.CylinderGeometry(0.055, 0.055, 0.96, 8);
+    cupolaBarrelGeo.rotateX(Math.PI / 2);
+    for (const side of [-0.16, 0.16]) {
+      const barrel = new THREE.Mesh(cupolaBarrelGeo, this._trimMat);
+      barrel.position.set(side, 0.36, 0.72);
+      this.cupolaGun.add(barrel);
+
+      const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.12, 8), this._accentMat);
+      muzzle.rotation.x = Math.PI / 2;
+      muzzle.position.set(side, 0.36, 1.18);
+      this.cupolaGun.add(muzzle);
+    }
+    this.group.add(this.cupolaGun);
 
     // Radial defense turrets at radius 2.35
     this.turretGroup = new THREE.Group();
     this.group.add(this.turretGroup);
 
-    // Nameplate floating above the beacon
+    // Nameplate floating above the cupola gun
     const labelText = this.isOwn ? 'Your Planet Base' : `${this.ownerName}'s Outpost`;
     const texture = new FLAT.TextTexture(labelText, { color: labelColor });
     this.label = new FLAT.TextSprite(texture);
-    this.label.position.y = 3.95;
+    this.label.position.y = 2.95;
     this.label.setScale(0.0032);
     this.group.add(this.label);
 
