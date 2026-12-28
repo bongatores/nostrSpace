@@ -109,7 +109,9 @@ import {
 const relays = NOSTR_CONSTANTS.RELAYS;
 const isTouchDevice =
   typeof window !== 'undefined' &&
-  ('ontouchstart' in window || (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0));
+  ('ontouchstart' in window ||
+    (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0) ||
+    Boolean(window.matchMedia?.('(pointer: coarse)')?.matches));
 const delay = (ms) => new Promise((res) => setTimeout(res, ms));
 const pool = new SimplePool({ enablePing: true, enableReconnect: true });
 const NOSTR_ASSETS_PUBKEY = NOSTR_CONSTANTS.NOSTR_ASSETS_PUBKEY;

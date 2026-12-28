@@ -2,6 +2,19 @@ import React, { useEffect, useState } from 'react';
 import { Action, Alloy, BaseHUD } from './BaseHUD';
 import { Radar } from './Radar';
 
+function useIsNarrow(breakpoint = 768) {
+  const [narrow, setNarrow] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth < breakpoint
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onResize = () => setNarrow(window.innerWidth < breakpoint);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [breakpoint]);
+  return narrow;
+}
+
 const initialHud = {
   ready: false,
   connected: false,
@@ -133,6 +146,8 @@ export const GameHUD = ({
   currentLobby,
 }) => {
   const hud = { ...initialHud, ...(hudState || {}) };
+  const isNarrow = useIsNarrow(768);
+  const compact = Boolean(hud.touch || isNarrow);
   const showDamageFlash = useFlash(hud.damageFlashAt, 260);
   const showHitMarker = useFlash(hud.hitMarkerAt, 160);
   const showToast = useFlash(hud.toast?.id, 3200);
@@ -148,7 +163,7 @@ export const GameHUD = ({
   const near = hud.nearestBase;
   const hpPct = (hud.hp / hud.maxHp) * 100;
   const hpColor = hpPct > 55 ? 'bg-emerald-400' : hpPct > 25 ? 'bg-amber-400' : 'bg-rose-500';
-  const PANEL = hud.touch ? PANEL_TOUCH : PANEL_DESKTOP;
+  const PANEL = compact ? PANEL_TOUCH : PANEL_DESKTOP;
   const tgProfile = telegramProfile || hud.telegramProfile || null;
   const status = tgProfile
     ? 'Telegram Pilot'
@@ -202,14 +217,14 @@ export const GameHUD = ({
         </div>
       )}
 
-      {/* Top centre: one stack, so messages never cover each other */}
+      {/* Top centre: one stack, cleanly below top bars on compact/mobile viewports */}
       <div
-        className={`fixed left-1/2 flex w-max max-w-[90vw] -translate-x-1/2 flex-col items-center gap-1.5 text-center ${
-          hud.touch ? 'top-36 sm:top-4' : 'top-4'
+        className={`fixed left-1/2 flex w-max max-w-[92vw] -translate-x-1/2 flex-col items-center gap-1 text-center ${
+          compact ? 'top-[146px]' : 'top-4 gap-1.5'
         }`}
       >
         {flying && hud.lockedBy > 0 && (
-          <div className={`rounded-lg border border-rose-400/60 bg-rose-950/80 font-semibold text-rose-100 ${hud.touch ? 'px-2.5 py-1 text-xs' : 'px-3.5 py-1.5 text-sm'}`}>
+          <div className={`rounded-lg border border-rose-400/60 bg-rose-950/85 font-semibold text-rose-100 ${compact ? 'px-2.5 py-1 text-[11px]' : 'px-3.5 py-1.5 text-sm'}`}>
             {hud.lockedBy === 1 ? 'An enemy is locked on you' : `${hud.lockedBy} enemies are locked on you`}
           </div>
         )}
@@ -249,12 +264,12 @@ export const GameHUD = ({
             ? 'Black hole gravity well'
             : 'Gravity well';
           return (
-            <div className={`rounded-lg border ${hud.touch ? 'px-2.5 py-1' : 'px-3.5 py-1.5 backdrop-blur-md'} ${borderTone}`}>
-              <div className={hud.touch ? 'text-xs font-semibold' : 'text-sm font-semibold'}>
+            <div className={`rounded-lg border ${compact ? 'px-2.5 py-1' : 'px-3.5 py-1.5 backdrop-blur-md'} ${borderTone}`}>
+              <div className={compact ? 'text-[11px] font-semibold' : 'text-sm font-semibold'}>
                 {gw.name} ·{' '}
                 <span className={`font-mono ${gColor}`}>{gw.pullG.toFixed(2)}g</span>
               </div>
-              <div className={hud.touch ? 'text-[10px] text-slate-300' : 'text-xs text-slate-300'}>
+              <div className={compact ? 'text-[10px] text-slate-300' : 'text-xs text-slate-300'}>
                 {statusLine} · Alt {gw.altitude} u
                 {!gw.inAtmosphere && gw.orbitalSpeed > 0 ? ` · Orbit ${gw.orbitalSpeed} u/s` : ''}
               </div>
@@ -276,7 +291,7 @@ export const GameHUD = ({
           <div
             role="status"
             className={`rounded-lg border font-medium ${
-              hud.touch ? 'max-w-[86vw] px-2.5 py-1 text-[11px] leading-snug' : 'px-3.5 py-1.5 text-sm'
+              compact ? 'max-w-[88vw] px-2.5 py-1 text-[11px] leading-snug' : 'px-3.5 py-1.5 text-sm'
             } ${TOAST_STYLES[hud.toast.type] || TOAST_STYLES.info}`}
           >
             {hud.toast.message}
@@ -307,16 +322,16 @@ export const GameHUD = ({
         </div>
       )}
 
-      {/* Left column: single non-overlapping stack (compact on mobile/touch) */}
+      {/* Left column: single non-overlapping stack (compact on mobile or narrow viewports) */}
       <div
         className={`fixed flex flex-col items-start ${
-          hud.touch ? 'left-2 top-2 max-w-[47vw] gap-1' : 'left-4 top-4 gap-2'
+          compact ? 'left-2 top-2 max-w-[46vw] gap-1' : 'left-4 top-4 gap-2'
         }`}
       >
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+        <div className="flex flex-wrap items-center gap-1 sm:gap-2">
           <div
             className={`pointer-events-auto flex items-center ${
-              hud.touch ? 'gap-1.5 px-2 py-1' : 'gap-3 px-3.5 py-2'
+              compact ? 'gap-1.5 px-2 py-1' : 'gap-3 px-3.5 py-2'
             } ${PANEL}`}
           >
             {tgProfile ? (
@@ -325,13 +340,13 @@ export const GameHUD = ({
                   src={tgProfile.photoUrl}
                   alt={tgProfile.name}
                   className={`shrink-0 rounded-full border border-sky-300/50 object-cover ${
-                    hud.touch ? 'h-5 w-5' : 'h-7 w-7'
+                    compact ? 'h-5 w-5' : 'h-7 w-7'
                   }`}
                 />
               ) : (
                 <div
                   className={`flex shrink-0 items-center justify-center rounded-full border border-sky-300/40 bg-sky-500/30 font-bold text-sky-100 ${
-                    hud.touch ? 'h-5 w-5 text-[10px]' : 'h-7 w-7 text-xs'
+                    compact ? 'h-5 w-5 text-[10px]' : 'h-7 w-7 text-xs'
                   }`}
                 >
                   {(tgProfile.name || hud.playerName || 'T').slice(0, 1).toUpperCase()}
@@ -339,16 +354,16 @@ export const GameHUD = ({
               )
             ) : (
               <div
-                className={`shrink-0 rounded-full ${hud.touch ? 'h-2 w-2' : 'h-2.5 w-2.5'} ${
+                className={`shrink-0 rounded-full ${compact ? 'h-2 w-2' : 'h-2.5 w-2.5'} ${
                   hud.connected ? 'bg-emerald-400' : hud.connecting ? 'animate-pulse bg-amber-400' : 'bg-slate-500'
                 }`}
               />
             )}
-            <div className={`${hud.touch ? 'max-w-28' : 'max-w-60'} whitespace-nowrap leading-tight`}>
-              <div className={`truncate font-semibold text-cyan-100 ${hud.touch ? 'text-[11px]' : 'text-sm'}`}>
+            <div className={`${compact ? 'max-w-24' : 'max-w-60'} whitespace-nowrap leading-tight`}>
+              <div className={`truncate font-semibold text-cyan-100 ${compact ? 'text-[11px]' : 'text-sm'}`}>
                 {hud.playerName}
               </div>
-              {!hud.touch && (
+              {!compact && (
                 <div className="text-[11px] text-slate-400">
                   {status} · {hud.pilotCount === 1 ? 'flying solo' : `${hud.pilotCount} pilots`}
                 </div>
@@ -359,7 +374,7 @@ export const GameHUD = ({
                 onClick={onConnectNostr}
                 disabled={hud.connecting}
                 className={`cursor-pointer rounded-lg border border-cyan-400/50 bg-cyan-500/20 font-semibold text-cyan-100 transition hover:bg-cyan-500/35 disabled:opacity-50 ${
-                  hud.touch ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs'
+                  compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs'
                 }`}
               >
                 {hud.connecting ? '…' : 'Connect'}
@@ -369,28 +384,28 @@ export const GameHUD = ({
           {lobbyInfo && (
             <div
               className={`pointer-events-auto flex items-center ${
-                hud.touch ? 'gap-1 px-2 py-0.5 text-[10px]' : 'gap-2 px-3 py-2 text-xs'
+                compact ? 'gap-1 px-2 py-0.5 text-[10px]' : 'gap-2 px-3 py-2 text-xs'
               } ${PANEL}`}
             >
-              <span className={`${hud.touch ? 'max-w-20' : 'max-w-40'} truncate font-semibold text-cyan-200`}>
-                {hud.touch ? `${lobbyInfo.playerCount}/${lobbyInfo.maxPlayers}` : `${lobbyInfo.name} · ${lobbyInfo.playerCount}/${lobbyInfo.maxPlayers}`}
+              <span className={`${compact ? 'max-w-16' : 'max-w-40'} truncate font-semibold text-cyan-200`}>
+                {compact ? `${lobbyInfo.playerCount}/${lobbyInfo.maxPlayers}` : `${lobbyInfo.name} · ${lobbyInfo.playerCount}/${lobbyInfo.maxPlayers}`}
               </span>
               {onCopyInvite && (
                 <button
                   onClick={handleCopyInvite}
                   className={`cursor-pointer rounded-md border border-cyan-400/45 bg-cyan-500/20 font-semibold text-cyan-100 transition hover:bg-cyan-500/35 ${
-                    hud.touch ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-[11px]'
+                    compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-[11px]'
                   }`}
                 >
-                  {copiedInvite ? 'Copied!' : hud.touch ? 'Invite' : 'Copy Invite'}
+                  {copiedInvite ? 'Copied!' : compact ? 'Invite' : 'Copy Invite'}
                 </button>
               )}
             </div>
           )}
         </div>
 
-        {/* Mobile/touch ship status lives cleanly inside the left flex column so nothing overlaps */}
-        {!hud.onFoot && hud.touch && (
+        {/* Compact ship status lives cleanly inside the left flex column so nothing overlaps */}
+        {!hud.onFoot && compact && (
           <div className={`w-36 space-y-1 p-2 ${PANEL}`}>
             <Alloy amount={hud.alloy} />
             <Meter label="Hull" value={hud.hp} pct={hpPct} color={hpColor} compact />
@@ -405,11 +420,11 @@ export const GameHUD = ({
         )}
 
         {active && hud.onFoot && hud.onFoot.kind !== 'planet' && hud.onFoot.kind !== 'planetTurret' && (
-          <div className={`${hud.touch ? 'w-36 space-y-0.5 px-2 py-1.5' : 'space-y-1 px-3.5 py-2.5'} ${PANEL}`}>
-            <div className={`truncate font-semibold text-violet-100 ${hud.touch ? 'text-[11px]' : 'max-w-56 text-sm'}`}>
+          <div className={`${compact ? 'w-36 space-y-0.5 px-2 py-1.5' : 'space-y-1 px-3.5 py-2.5'} ${PANEL}`}>
+            <div className={`truncate font-semibold text-violet-100 ${compact ? 'text-[11px]' : 'max-w-56 text-sm'}`}>
               {hud.onFoot.own ? 'Your base' : `${hud.onFoot.name}'s base`}
             </div>
-            <div className={hud.touch ? 'text-[10px] text-slate-300' : 'text-xs text-slate-300'}>
+            <div className={compact ? 'text-[10px] text-slate-300' : 'text-xs text-slate-300'}>
               {hud.onFoot.turrets}/{hud.onFoot.bays} turrets
             </div>
             {hud.onFoot.own && <Alloy amount={hud.alloy} />}
@@ -417,22 +432,22 @@ export const GameHUD = ({
         )}
 
         {active && hud.onFoot?.kind === 'planet' && (
-          <div className={`${hud.touch ? 'w-36 space-y-1 px-2 py-1.5' : 'w-56 space-y-1.5 px-3.5 py-2.5'} ${PANEL}`}>
-            <div className={`truncate font-semibold text-teal-200 ${hud.touch ? 'text-[11px]' : 'text-sm'}`}>
+          <div className={`${compact ? 'w-36 space-y-1 px-2 py-1.5' : 'w-56 space-y-1.5 px-3.5 py-2.5'} ${PANEL}`}>
+            <div className={`truncate font-semibold text-teal-200 ${compact ? 'text-[11px]' : 'text-sm'}`}>
               {hud.onFoot.name}
             </div>
-            <div className={hud.touch ? 'text-[10px] text-slate-300' : 'text-xs text-slate-300'}>
+            <div className={compact ? 'text-[10px] text-slate-300' : 'text-xs text-slate-300'}>
               <span className="font-mono text-teal-300">{hud.onFoot.gravityRatio.toFixed(2)}g</span>
               {hud.onFoot.wet ? ' · wading' : ''}
             </div>
             <Alloy amount={hud.alloy} />
-            <Meter label="Hull" value={hud.hp} pct={hpPct} color={hpColor} compact={hud.touch} />
+            <Meter label="Hull" value={hud.hp} pct={hpPct} color={hpColor} compact={compact} />
             {hud.onFoot.mining && (
-              <div className={`${hud.touch ? 'text-[9px]' : 'text-[11px]'} truncate text-amber-200`}>
+              <div className={`${compact ? 'text-[9px]' : 'text-[11px]'} truncate text-amber-200`}>
                 ⛏ {hud.onFoot.mining.oreName} (+{hud.onFoot.mining.alloyPerNode})
               </div>
             )}
-            {!hud.touch && hud.onFoot.wildlife && (
+            {!compact && hud.onFoot.wildlife && (
               <div className="text-xs text-slate-300">
                 Wildlife:{' '}
                 <span className="font-mono text-rose-300">
@@ -443,7 +458,7 @@ export const GameHUD = ({
               </div>
             )}
             {(hud.onFoot.canBoardShip || hud.onFoot.shipDist != null) && (
-              <div className={`${hud.touch ? 'text-[10px]' : 'text-xs'} ${hud.onFoot.canBoardShip ? 'font-medium text-emerald-300' : 'text-slate-300'}`}>
+              <div className={`${compact ? 'text-[10px]' : 'text-xs'} ${hud.onFoot.canBoardShip ? 'font-medium text-emerald-300' : 'text-slate-300'}`}>
                 {hud.onFoot.canBoardShip ? 'Ship ready' : `Ship ${hud.onFoot.shipDist} u`}
               </div>
             )}
@@ -451,11 +466,11 @@ export const GameHUD = ({
         )}
 
         {active && hud.onFoot?.kind === 'planetTurret' && (
-          <div className={`${hud.touch ? 'w-36 space-y-1 px-2 py-1.5' : 'w-56 space-y-1.5 px-3.5 py-2.5'} ${PANEL}`}>
-            <div className={`truncate font-semibold text-emerald-300 ${hud.touch ? 'text-[11px]' : 'text-sm'}`}>
-              {hud.touch ? 'Machine Gun' : `${hud.onFoot.name} · Machine Gun`}
+          <div className={`${compact ? 'w-36 space-y-1 px-2 py-1.5' : 'w-56 space-y-1.5 px-3.5 py-2.5'} ${PANEL}`}>
+            <div className={`truncate font-semibold text-emerald-300 ${compact ? 'text-[11px]' : 'text-sm'}`}>
+              {compact ? 'Machine Gun' : `${hud.onFoot.name} · Machine Gun`}
             </div>
-            {!hud.touch && (
+            {!compact && (
               <div className="text-xs text-slate-300">
                 {hud.onFoot.isSpaceBase
                   ? 'Space base dorsal cupola · Exposed'
@@ -463,13 +478,8 @@ export const GameHUD = ({
               </div>
             )}
             <Alloy amount={hud.alloy} />
-            <Meter label="Hull" value={hud.hp} pct={hpPct} color={hpColor} compact={hud.touch} />
-            {hud.onFoot.mining && (
-              <div className={`${hud.touch ? 'text-[9px]' : 'text-[11px]'} truncate text-amber-200`}>
-                ⛏ {hud.onFoot.mining.oreName} (+{hud.onFoot.mining.alloyPerNode})
-              </div>
-            )}
-            {!hud.touch && !hud.onFoot.isSpaceBase && hud.onFoot.wildlife && (
+            <Meter label="Hull" value={hud.hp} pct={hpPct} color={hpColor} compact={compact} />
+            {!compact && !hud.onFoot.isSpaceBase && hud.onFoot.wildlife && (
               <div className="text-xs text-slate-300">
                 Wildlife:{' '}
                 <span className="font-mono text-rose-300">
@@ -484,7 +494,7 @@ export const GameHUD = ({
       </div>
 
       {/* Desktop bottom-left ship status card */}
-      {!hud.onFoot && !hud.touch && (
+      {!hud.onFoot && !compact && (
       <div className={`fixed bottom-4 left-4 w-64 space-y-2 p-3 ${PANEL}`}>
         <Alloy amount={hud.alloy} />
         <Meter
@@ -514,44 +524,44 @@ export const GameHUD = ({
       {/* Right column: score, compact radar stacked cleanly (never overlapping left), actions */}
       <div
         className={`fixed flex flex-col items-end ${
-          hud.touch ? 'right-2 top-2 max-w-[49vw] gap-1' : 'right-4 top-4 gap-2'
+          compact ? 'right-2 top-2 max-w-[49vw] gap-1' : 'right-4 top-4 gap-2'
         }`}
       >
-        <div className={`flex items-center ${hud.touch ? 'gap-2.5 px-2.5 py-1' : 'gap-4 px-4 py-2'} ${PANEL}`}>
-          <Stat label="Score" value={hud.score} tone="text-cyan-300" compact={hud.touch} />
-          <Stat label="Kills" value={hud.kills} compact={hud.touch} />
+        <div className={`flex items-center ${compact ? 'gap-2.5 px-2.5 py-1' : 'gap-4 px-4 py-2'} ${PANEL}`}>
+          <Stat label="Score" value={hud.score} tone="text-cyan-300" compact={compact} />
+          <Stat label="Kills" value={hud.kills} compact={compact} />
           <Stat
             label="Hostiles"
             value={hud.enemyCount}
             tone={hud.lockedBy > 0 ? 'text-rose-400' : 'text-amber-300'}
-            compact={hud.touch}
+            compact={compact}
           />
         </div>
         {showRadar && (
           <Radar
-            className={hud.touch ? 'h-14 w-14' : 'h-40 w-40'}
+            className={compact ? 'h-14 w-14' : 'h-40 w-40'}
             contacts={hud.contacts}
             rim={hud.rim}
             label={`Radar: ${hud.enemyCount} hostiles, ${hud.lockedBy} locked on you`}
           />
         )}
-        {!hud.touch && !hud.onFoot && hud.nearestEnemyDist !== null && (
+        {!compact && !hud.onFoot && hud.nearestEnemyDist !== null && (
           <div className="font-mono text-xs tabular-nums text-slate-100 [text-shadow:0_1px_4px_#000]">
             Nearest hostile {hud.nearestEnemyDist} u
           </div>
         )}
-        <div className={`pointer-events-auto flex flex-wrap items-center justify-end ${hud.touch ? 'gap-1' : 'gap-2'}`}>
+        <div className={`pointer-events-auto flex flex-wrap items-center justify-end ${compact ? 'gap-1' : 'gap-2'}`}>
           <button
             onClick={onBroadcastPosition}
             className={`cursor-pointer rounded-lg border font-semibold transition ${
-              hud.touch ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs'
+              compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs'
             } ${
               hud.beaconActive
                 ? 'border-emerald-400/70 bg-emerald-950/75 text-emerald-200 shadow-[0_0_12px_rgba(52,211,153,0.35)] hover:bg-emerald-900/80'
                 : 'border-cyan-400/45 bg-cyan-950/60 text-cyan-200 hover:bg-cyan-900/70'
             }`}
           >
-            {hud.touch
+            {compact
               ? hud.beaconActive
                 ? '📡 On'
                 : '📡 Ping'
@@ -564,45 +574,45 @@ export const GameHUD = ({
               onClick={onWatchRewardedAd}
               disabled={watchingAd}
               className={`cursor-pointer rounded-lg border border-emerald-400/55 bg-emerald-950/75 font-semibold text-emerald-200 transition hover:bg-emerald-900/80 disabled:cursor-not-allowed disabled:opacity-60 ${
-                hud.touch ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs'
+                compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs'
               }`}
             >
-              {watchingAd ? 'Ad…' : hud.touch ? '+150 Ad' : '+150 Alloy (Ad)'}
+              {watchingAd ? 'Ad…' : compact ? '+150 Ad' : '+150 Alloy (Ad)'}
             </button>
           )}
           {onOpenZap && (
             <button
               onClick={onOpenZap}
               className={`cursor-pointer rounded-lg border border-amber-400/55 bg-amber-950/75 font-semibold text-amber-200 transition hover:bg-amber-900/80 ${
-                hud.touch ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs'
+                compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs'
               }`}
             >
-              {hud.touch ? '⚡' : '⚡ Zap'}
+              {compact ? '⚡' : '⚡ Zap'}
             </button>
           )}
           <button
             onClick={onToggleMute}
             aria-pressed={Boolean(hud.muted)}
             className={`cursor-pointer rounded-lg border font-semibold transition ${
-              hud.touch ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs'
+              compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs'
             } ${
               hud.muted
                 ? 'border-amber-400/50 bg-amber-950/70 text-amber-200 hover:bg-amber-900/75'
                 : 'border-white/20 bg-slate-950/70 text-slate-200 hover:border-cyan-400/60'
             }`}
           >
-            {hud.touch ? (hud.muted ? '🔇' : '🔊') : hud.muted ? 'Muted' : 'Sound'}
+            {compact ? (hud.muted ? '🔇' : '🔊') : hud.muted ? 'Muted' : 'Sound'}
           </button>
           <button
             onClick={onOpenHelp}
             className={`cursor-pointer rounded-lg border border-white/20 bg-slate-950/70 font-semibold text-slate-200 transition hover:border-cyan-400/60 ${
-              hud.touch ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs'
+              compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs'
             }`}
           >
-            {hud.touch ? '?' : 'Help'}
+            {compact ? '?' : 'Help'}
           </button>
         </div>
-        {!hud.touch && hud.pilots && hud.pilots.length > 0 && (
+        {!compact && hud.pilots && hud.pilots.length > 0 && (
           <div className={`hidden w-60 space-y-1.5 px-3 py-2.5 md:block ${PANEL}`}>
             <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-cyan-300">
               <span>Pilots in Lobby</span>
@@ -649,7 +659,7 @@ export const GameHUD = ({
       {active && (
         <div
           className={`fixed left-1/2 z-30 flex -translate-x-1/2 flex-col items-center gap-1.5 ${
-            hud.touch ? 'bottom-36 max-w-[92vw] sm:bottom-4' : 'bottom-4'
+            hud.touch ? 'bottom-36 max-w-[92vw] sm:bottom-4' : compact ? 'bottom-3 max-w-[92vw]' : 'bottom-4'
           }`}
         >
           {hud.upgradeProximity?.allowed &&
@@ -815,9 +825,11 @@ export const GameHUD = ({
           {!hud.touch && !hud.pointerLocked && (
             <button
               onClick={onLockPointer}
-              className="pointer-events-auto cursor-pointer rounded-lg border border-cyan-400/60 bg-cyan-950/80 px-4 py-2 text-sm font-semibold text-cyan-100 transition hover:bg-cyan-900/80"
+              className={`pointer-events-auto cursor-pointer rounded-lg border border-cyan-400/60 bg-cyan-950/80 font-semibold text-cyan-100 transition hover:bg-cyan-900/80 ${
+                compact ? 'px-3 py-1 text-xs' : 'px-4 py-2 text-sm'
+              }`}
             >
-              Click to aim with the mouse
+              {compact ? 'Click to aim' : 'Click to aim with the mouse'}
             </button>
           )}
           {flying && !hud.touch && (
