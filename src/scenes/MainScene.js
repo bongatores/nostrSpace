@@ -2960,32 +2960,11 @@ export class MainScene extends Scene3D {
     player.add(shipPivot);
     this.shipPivot = shipPivot;
 
-    // Ship model cleanly aligned straight forward along +Z
+    // Ship model cleanly aligned straight forward along +Z (already includes clean recessed engine nozzles)
     this.playerShipModel = buildPlayerShipModel({ accentHex: 0x38bdf8, withLandingGear: true });
     shipPivot.add(this.playerShipModel.group);
 
-    // Dual dynamic engine thruster plumes so thrust & boost are unmistakably visible
     this.thrusterPlumes = [];
-    const plumeGeo = new THREE.ConeGeometry(0.055, 0.44, 10);
-    plumeGeo.rotateX(-Math.PI / 2); // Point cone tip backward along -Z
-    plumeGeo.translate(0, 0, -0.22); // Anchor base at thruster nozzle
-    const plumeOffsets = [
-      new THREE.Vector3(-0.28, -0.28, -0.95),
-      new THREE.Vector3(0.28, -0.28, -0.95),
-    ];
-    for (const offset of plumeOffsets) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: 0x38f9d7,
-        transparent: true,
-        opacity: 0.78,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const cone = new THREE.Mesh(plumeGeo, mat);
-      cone.position.copy(offset);
-      shipPivot.add(cone);
-      this.thrusterPlumes.push({ mesh: cone, mat });
-    }
 
     this.headingLine = null;
 
@@ -6143,48 +6122,7 @@ export class MainScene extends Scene3D {
         this.shipPivot.scale.z = 1 + this.edge * 0.7;
       }
 
-      // Dynamic engine thruster plumes scaling with speed & boost
       const speedRatio = THREE.MathUtils.clamp(this.playerSpeedDisplay / baseSpeed, 0, 2.2);
-      if (this.thrusterPlumes.length > 0) {
-        const flicker = 0.9 + Math.random() * 0.25;
-        const plumeLength = braking
-          ? 0.16 * flicker
-          : (0.35 + speedRatio * 1.1) * (boosting ? 1.55 : 1.0) * flicker;
-        const plumeWidth = boosting ? 1.35 : braking ? 0.55 : 0.85 + speedRatio * 0.2;
-        const plumeColor = boosting ? 0x7df9ff : braking ? 0xfb7185 : thrusting ? 0x38f9d7 : 0x0ea5e9;
-        for (let i = 0; i < this.thrusterPlumes.length; i += 1) {
-          const p = this.thrusterPlumes[i];
-          p.mesh.scale.set(plumeWidth, plumeWidth, plumeLength);
-          p.mat.color.setHex(plumeColor);
-          p.mat.opacity = boosting ? 0.95 : THREE.MathUtils.clamp(0.35 + speedRatio * 0.45, 0.3, 0.88);
-        }
-      }
-
-      // Subtle thruster wake trail behind ship while moving
-      if (this.playerSpeedDisplay > 4 && now - this.lastTrailTime > (boosting ? 28 : 65)) {
-        this.lastTrailTime = now;
-        const trailPos = this._tmpVecB
-          .copy(this.player.position)
-          .addScaledVector(camDir, -0.26);
-        const trailMat = new THREE.MeshBasicMaterial({
-          color: boosting ? 0x7df9ff : 0x38f9d7,
-          transparent: true,
-          opacity: boosting ? 0.75 : 0.4,
-        });
-        const trailMesh = new THREE.Mesh(this._particleGeo, trailMat);
-        trailMesh.position.copy(trailPos);
-        const s = boosting ? 0.13 : 0.07;
-        trailMesh.scale.setScalar(s);
-        this.third.scene.add(trailMesh);
-        this.particles.push({
-          mesh: trailMesh,
-          mat: trailMat,
-          velocity: this._tmpVecC.copy(camDir).multiplyScalar(-3).clone(),
-          life: boosting ? 0.45 : 0.3,
-          maxLife: boosting ? 0.45 : 0.3,
-          baseScale: s,
-        });
-      }
 
       // Smooth dynamic camera FOV for crisp sense of speed & boost
       if (this.third.camera.isPerspectiveCamera) {
