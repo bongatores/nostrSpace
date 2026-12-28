@@ -877,6 +877,23 @@ export class MainScene extends Scene3D {
     this.third.camera.far = Math.max(this.third.camera.far || 1000, isTouchDevice ? 5200 : 9600);
     this.third.camera.updateProjectionMatrix();
 
+    // Lock the flight camera to the player's post-physics position every frame right before render
+    // (enable3d steps Ammo.js inside its own postupdate listener registered before create()).
+    this.events.on('postupdate', () => {
+      if (
+        this.player &&
+        this.controls &&
+        !this.walk?.active &&
+        !this.planetWalk?.active &&
+        !this.planetTurret?.active &&
+        !this.docked &&
+        !this.demoDirector?.active &&
+        !this.isRespawning
+      ) {
+        this.controls.syncCamera(this.player.position);
+      }
+    });
+
     this.docked = true;
     this.uiBlocked = true;
     await this.generatePlayer();
@@ -6134,7 +6151,10 @@ export class MainScene extends Scene3D {
         }
       }
 
-      this.controls.targetRadius = 1.75 + this.edge * 1.4;
+      const isPortrait =
+        this.third.camera?.isPerspectiveCamera && this.third.camera.aspect < 0.85;
+      const baseCamRadius = isPortrait ? 2.25 : 1.95;
+      this.controls.targetRadius = baseCamRadius + this.edge * 1.4;
 
       // Shooting (works immediately for Guest Pilots too!)
       if (held(this.keys.f, this.keys.space) || this.mouseFireHeld || this.touchFireHeld) {

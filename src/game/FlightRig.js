@@ -3,7 +3,7 @@ import { THREE } from '@enable3d/phaser-extension';
 /*
  * Free flight with no world "up": yaw, pitch and roll always turn around the ship's own
  * axes, so there is no horizon, no pitch limit and nothing that levels the ship out.
- * Ship axes: +Z nose, +Y top, -X starboard. The camera rides behind and slightly above.
+ * Ship axes: +Z nose, +Y top, -X starboard. The camera rides behind and slightly below.
  */
 const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
@@ -18,8 +18,8 @@ export class FlightRig {
     this.camera = camera;
     this.quaternion = new THREE.Quaternion();
     this.radius = 2.4;
-    this.targetRadius = 1.75;
-    this.height = 0.38;
+    this.targetRadius = 1.95;
+    this.height = -0.26;
     this.rollSpeed = 0;
     this.forward = new THREE.Vector3(0, 0, 1);
     this.up = new THREE.Vector3(0, 1, 0);
@@ -43,6 +43,17 @@ export class FlightRig {
     this.quaternion.multiply(this._q.setFromAxisAngle(axis, angle));
   }
 
+  /** Lock camera transform directly to the ship's current world position (post-physics). */
+  syncCamera(position) {
+    if (!position) return;
+    this.camera.position
+      .copy(position)
+      .addScaledVector(this.up, this.height)
+      .addScaledVector(this.forward, -this.radius);
+    this.camera.quaternion.copy(this.quaternion).multiply(TO_CAMERA);
+    this.camera.updateMatrixWorld();
+  }
+
   /** dx: turn right, dy: turn down (pointer units). roll: -1 left to 1 right, held. */
   update(position, dx, dy, roll, dt) {
     const k = THREE.MathUtils.DEG2RAD * DEG_PER_UNIT;
@@ -54,12 +65,7 @@ export class FlightRig {
     this.quaternion.normalize();
     this.updateAxes();
 
-    this.radius = THREE.MathUtils.lerp(this.radius, this.targetRadius, 0.05);
-    this.camera.position
-      .copy(position)
-      .addScaledVector(this.up, this.height)
-      .addScaledVector(this.forward, -this.radius);
-    this.camera.quaternion.copy(this.quaternion).multiply(TO_CAMERA);
-    this.camera.updateMatrixWorld();
+    this.radius = THREE.MathUtils.lerp(this.radius, this.targetRadius, 0.08);
+    this.syncCamera(position);
   }
 }
