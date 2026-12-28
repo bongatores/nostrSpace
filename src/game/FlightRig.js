@@ -3,7 +3,7 @@ import { THREE } from '@enable3d/phaser-extension';
 /*
  * Free flight with no world "up": yaw, pitch and roll always turn around the ship's own
  * axes, so there is no horizon, no pitch limit and nothing that levels the ship out.
- * Ship axes: +Z nose, +Y top, -X starboard. The camera rides behind and slightly below.
+ * Ship axes: +Z nose, +Y top, -X starboard. The camera rides behind and slightly above.
  */
 const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
@@ -19,7 +19,7 @@ export class FlightRig {
     this.quaternion = new THREE.Quaternion();
     this.radius = 2.4;
     this.targetRadius = 1.95;
-    this.height = -0.26;
+    this.height = 0.24;
     this.rollSpeed = 0;
     this.forward = new THREE.Vector3(0, 0, 1);
     this.up = new THREE.Vector3(0, 1, 0);
