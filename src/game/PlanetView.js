@@ -17,6 +17,59 @@ const _m4 = new THREE.Matrix4();
 const _sunTmp = new THREE.Vector3();
 const _zenithDeep = new THREE.Color(0x0c1a40);
 
+/**
+ * Applies a real-time per-planet solar terminator to a Three.js material so each of the
+ * 56 planets has a bright sunlit day side, warm twilight band, and dark night side
+ * aligned toward its own parent star as it orbits and spins.
+ */
+function applyPlanetDayNight(material, sunUniform, { nightFloor = 0.08, twilight = 0.16 } = {}) {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uPlanetSunDir = sunUniform;
+    shader.uniforms.uNightFloor = { value: nightFloor };
+    shader.uniforms.uTwilight = { value: twilight };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vPlanetRadial;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vec4 _pLocal = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          _pLocal = instanceMatrix * _pLocal;
+        #endif
+        vec3 _pWorldPos = (modelMatrix * _pLocal).xyz;
+        vec3 _pCenter = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        vPlanetRadial = normalize(_pWorldPos - _pCenter);`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform vec3 uPlanetSunDir;
+        uniform float uNightFloor;
+        uniform float uTwilight;
+        varying vec3 vPlanetRadial;`
+      )
+      .replace(
+        '#include <tonemapping_fragment>',
+        `float _pNdl = dot(normalize(vPlanetRadial), normalize(uPlanetSunDir));
+        float _pDay = smoothstep(-0.16, 0.28, _pNdl);
+        float _pTwX = (_pNdl + 0.02) * 5.2;
+        float _pTw = exp(-(_pTwX * _pTwX));
+        vec3 _pNightTint = vec3(0.70, 0.82, 1.18);
+        vec3 _pShade = mix(_pNightTint * uNightFloor, vec3(1.08), _pDay);
+        gl_FragColor.rgb = gl_FragColor.rgb * _pShade + vec3(1.0, 0.42, 0.16) * (_pTw * uTwilight) * gl_FragColor.rgb;
+        #include <tonemapping_fragment>`
+      );
+  };
+  material.customProgramCacheKey = () => `planet-daynight-${nightFloor}-${twilight}`;
+}
+
 function standMatrix(p, f, h, s, out = new THREE.Matrix4()) {
   const pv = new THREE.Vector3(p.x, p.y, p.z);
   const fv = new THREE.Vector3(f.x, f.y, f.z);
@@ -237,6 +290,9 @@ export function buildPlanetObject(def, sunDir) {
   spinGroup.rotation.y = def.spinAngle || 0;
   group.add(spinGroup);
 
+  const localSunDir = computeLocalSunDir(def, sunDir, new THREE.Vector3());
+  const planetSunUniform = { value: localSunDir.clone() };
+
   // 1) Fast low-poly terrain mesh for orbital view; lazily swapped to hi-res (detail 32) on approach
   const groundMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -244,6 +300,7 @@ export function buildPlanetObject(def, sunDir) {
     metalness: 0.05,
     flatShading: true,
   });
+  applyPlanetDayNight(groundMat, planetSunUniform, { nightFloor: 0.08, twilight: 0.24 });
   const ground = new THREE.Mesh(buildTerrainGeo(def, 8), groundMat);
   spinGroup.add(ground);
   let hiResGround = null;
@@ -260,12 +317,15 @@ export function buildPlanetObject(def, sunDir) {
     flatShading: true,
     ...(isVolcanic ? { emissive: pal.water, emissiveIntensity: 0.45 } : {}),
   });
+  applyPlanetDayNight(waterMat, planetSunUniform, {
+    nightFloor: isVolcanic ? 0.52 : 0.06,
+    twilight: isVolcanic ? 0.08 : 0.22,
+  });
   const waterMesh = new THREE.Mesh(sharedOceanGeo, waterMat);
   waterMesh.scale.setScalar(R + def.water);
   spinGroup.add(waterMesh);
 
   // 3) Glowing Fresnel atmosphere shell aligned toward the planet's parent star
-  const localSunDir = computeLocalSunDir(def, sunDir, new THREE.Vector3());
   const horizonColor = new THREE.Color(pal.horizon);
   const zenithColor = horizonColor.clone().lerp(_zenithDeep, 0.58);
 
@@ -300,7 +360,7 @@ export function buildPlanetObject(def, sunDir) {
         float fresnel = max(0.0001, -dot(vNormal, vEye));
         float twilight = 1.0 - abs(vSun * 2.0 - 1.0);
         vec3 col = mix(c, vec3(1.0, 0.52, 0.28), twilight * 0.52);
-        float alpha = pow(fresnel, 2.4) * 1.15 * k * (0.28 + 0.72 * vSun);
+        float alpha = pow(fresnel, 2.4) * 1.15 * k * (0.05 + 0.95 * vSun);
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -404,6 +464,7 @@ export function buildPlanetObject(def, sunDir) {
       opacity: 0.82,
       flatShading: true,
     });
+    applyPlanetDayNight(cloudMat, planetSunUniform, { nightFloor: 0.07, twilight: 0.28 });
     clouds = new THREE.InstancedMesh(sharedCloudGeo, cloudMat, cloudCount);
     cloudData = [];
     for (let i = 0; i < cloudCount; i += 1) {
@@ -445,6 +506,7 @@ export function buildPlanetObject(def, sunDir) {
       group.position.set(def.position.x, def.position.y, def.position.z);
       spinGroup.rotation.y = def.spinAngle || 0;
       computeLocalSunDir(def, sunDir, _sunTmp);
+      planetSunUniform.value.copy(_sunTmp);
       atmoMat.uniforms.uSun.value.copy(_sunTmp);
       innerAtmoMat.uniforms.uSun.value.copy(_sunTmp);
 

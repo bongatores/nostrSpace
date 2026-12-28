@@ -850,6 +850,8 @@ export class MainScene extends Scene3D {
   async create() {
     const { lights } = await this.third.warpSpeed('-ground', '-orbitControls', '-sky');
     this.mainDirLight = lights?.directionalLight || null;
+    this.hemiLight = lights?.hemisphereLight || null;
+    this.ambientLight = lights?.ambientLight || null;
     if (isTouchDevice) {
       // Mobile GPU optimization: skip expensive real-time shadow maps and cap DPR to 1
       if (this.third.renderer) {
@@ -861,16 +863,17 @@ export class MainScene extends Scene3D {
       }
     }
     if (lights) {
-      lights.hemisphereLight.intensity = 0.85;
-      lights.ambientLight.intensity = 0.65;
-      lights.directionalLight.intensity = 1.25;
+      lights.hemisphereLight.intensity = 0.35;
+      lights.ambientLight.intensity = 0.22;
+      lights.directionalLight.intensity = 2.0;
       lights.directionalLight.position.set(120, 200, 100);
     }
 
-    // Subtle rim light so spaceships pop against dark space
-    const rimLight = new THREE.DirectionalLight(0x4cc9f0, 0.7);
+    // Subtle rim light so spaceships pop against dark space without washing out planet night sides
+    const rimLight = new THREE.DirectionalLight(0x4cc9f0, 0.32);
     rimLight.position.set(-100, -40, -120);
     this.third.scene.add(rimLight);
+    this.rimLight = rimLight;
 
     this.third.physics.setGravity(0, 0, 0);
 
@@ -6278,11 +6281,52 @@ export class MainScene extends Scene3D {
             sunPlanet.position.y + sunDir.y * 260,
             sunPlanet.position.z + sunDir.z * 260
           );
+
+          // When on foot or inside a planet's atmosphere, dynamically dim ambient/sun lighting on the night side
+          const observerPos = this.planetWalk.active
+            ? this.planetWalk.worldPos
+            : this.player?.position;
+          let insideAtmo = 0;
+          if (observerPos) {
+            const oDx = observerPos.x - sunPlanet.position.x;
+            const oDy = observerPos.y - sunPlanet.position.y;
+            const oDz = observerPos.z - sunPlanet.position.z;
+            const oDist = Math.hypot(oDx, oDy, oDz);
+            if (oDist > 0.001 && oDist < sunPlanet.atmoRadius * 1.15) {
+              insideAtmo = THREE.MathUtils.clamp(
+                (sunPlanet.atmoRadius * 1.15 - oDist) / Math.max(1, sunPlanet.atmoRadius * 0.35),
+                0,
+                1
+              );
+              const sunElev = (oDx * sunDir.x + oDy * sunDir.y + oDz * sunDir.z) / oDist;
+              const dayAmt = THREE.MathUtils.smoothstep(sunElev, -0.18, 0.25);
+              this.mainDirLight.intensity = THREE.MathUtils.lerp(2.0, THREE.MathUtils.lerp(0.1, 2.25, dayAmt), insideAtmo);
+              if (this.hemiLight) {
+                this.hemiLight.intensity = THREE.MathUtils.lerp(0.35, THREE.MathUtils.lerp(0.08, 0.42, dayAmt), insideAtmo);
+              }
+              if (this.ambientLight) {
+                this.ambientLight.intensity = THREE.MathUtils.lerp(0.22, THREE.MathUtils.lerp(0.06, 0.24, dayAmt), insideAtmo);
+              }
+              if (this.rimLight) {
+                this.rimLight.intensity = THREE.MathUtils.lerp(0.32, THREE.MathUtils.lerp(0.12, 0.28, dayAmt), insideAtmo);
+              }
+            }
+          }
+          if (insideAtmo <= 0.001) {
+            this.mainDirLight.intensity = 2.0;
+            if (this.hemiLight) this.hemiLight.intensity = 0.35;
+            if (this.ambientLight) this.ambientLight.intensity = 0.22;
+            if (this.rimLight) this.rimLight.intensity = 0.32;
+          }
         }
       } else {
         this.mainDirLight.target.position.set(0, 0, 0);
         this.mainDirLight.target.updateMatrixWorld();
         this.mainDirLight.position.set(120, 200, 100);
+        this.mainDirLight.intensity = 2.0;
+        if (this.hemiLight) this.hemiLight.intensity = 0.35;
+        if (this.ambientLight) this.ambientLight.intensity = 0.22;
+        if (this.rimLight) this.rimLight.intensity = 0.32;
       }
     }
     this.asteroids?.update(
