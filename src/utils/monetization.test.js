@@ -119,25 +119,33 @@ test('isTelegramMobile allows only mobile Telegram clients and rejects desktop/w
   }
 })
 
-test('isAdsGramAvailable and showAdsGramRewardedAd fail safely in Node and on Telegram Desktop', async () => {
+test('isAdsGramAvailable and showAdsGramRewardedAd require Telegram (mobile or desktop) and fail safely outside Telegram', async () => {
   assert.equal(isAdsGramAvailable(), false)
 
   const noTelegramResult = await showAdsGramRewardedAd({ blockId: '12345' })
   assert.equal(noTelegramResult.ok, false)
   assert.equal(noTelegramResult.rewarded, false)
-  assert.equal(noTelegramResult.reason, 'telegram_mobile_only')
+  assert.equal(noTelegramResult.reason, 'telegram_only')
 
   const originalWindow = globalThis.window
   try {
+    // Telegram Desktop works when Adsgram SDK is present
     globalThis.window = {
       Telegram: { WebApp: { initData: 'user=1', platform: 'tdesktop' } },
       Adsgram: { init: () => ({ show: async () => ({ done: true }) }) },
     }
-    assert.equal(isAdsGramAvailable(), false)
     const desktopResult = await showAdsGramRewardedAd({ blockId: '12345' })
-    assert.equal(desktopResult.ok, false)
-    assert.equal(desktopResult.rewarded, false)
-    assert.equal(desktopResult.reason, 'telegram_mobile_only')
+    assert.deepEqual(desktopResult, { ok: true, rewarded: true })
+
+    // Outside Telegram (no initData) is rejected even if Adsgram global exists
+    globalThis.window = {
+      Telegram: { WebApp: { initData: '', platform: 'web' } },
+      Adsgram: { init: () => ({ show: async () => ({ done: true }) }) },
+    }
+    assert.equal(isAdsGramAvailable(), false)
+    const outsideResult = await showAdsGramRewardedAd({ blockId: '12345' })
+    assert.equal(outsideResult.ok, false)
+    assert.equal(outsideResult.reason, 'telegram_only')
 
     globalThis.window = {
       Telegram: { WebApp: { initData: 'user=1', platform: 'android' } },
