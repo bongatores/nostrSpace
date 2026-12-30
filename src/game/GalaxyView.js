@@ -588,6 +588,24 @@ export class GalaxyView {
     this._buildGalaxyLayer();
     this._buildBlackHoles();
     this._buildStarSystems();
+    this._disableFogOnSpaceBackdrops();
+  }
+
+  _disableFogOnSpaceBackdrops() {
+    const roots = [this.skyGroup, this.galaxyGroup, this.blackHolesGroup, this.systemsGroup];
+    for (const root of roots) {
+      if (!root) continue;
+      root.traverse((obj) => {
+        if (!obj.material) return;
+        if (Array.isArray(obj.material)) {
+          for (const m of obj.material) {
+            if (m) m.fog = false;
+          }
+        } else {
+          obj.material.fog = false;
+        }
+      });
+    }
   }
 
   _buildSkyLayer() {
@@ -599,6 +617,7 @@ export class GalaxyView {
       side: THREE.BackSide,
       depthWrite: false,
       depthTest: false,
+      fog: false,
       uniforms: {
         uTime: { value: 0 },
       },
@@ -639,6 +658,7 @@ export class GalaxyView {
         transparent: true,
         depthWrite: false,
         depthTest: true,
+        fog: false,
         side: THREE.DoubleSide,
         blending: isEdgeOn ? THREE.NormalBlending : THREE.AdditiveBlending,
         uniforms: {
@@ -760,6 +780,7 @@ export class GalaxyView {
     this.galaxyStarsMat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
+      fog: false,
       blending: THREE.AdditiveBlending,
       uniforms: {
         uTime: { value: 0 },
@@ -802,6 +823,7 @@ export class GalaxyView {
             opacity,
             blending: THREE.AdditiveBlending,
             depthWrite: false,
+            fog: false,
           })
         );
         sprite.position.set(
@@ -853,7 +875,7 @@ export class GalaxyView {
       // 1. Pitch-black Event Horizon sphere
       const horizon = new THREE.Mesh(
         new THREE.SphereGeometry(horizonRadius, 28, 28),
-        new THREE.MeshBasicMaterial({ color: 0x000000 })
+        new THREE.MeshBasicMaterial({ color: 0x000000, fog: false })
       );
       horizon.renderOrder = 2;
       grp.add(horizon);
@@ -864,6 +886,7 @@ export class GalaxyView {
       const diskMat = new THREE.ShaderMaterial({
         transparent: true,
         depthWrite: false,
+        fog: false,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         uniforms: {
@@ -888,6 +911,7 @@ export class GalaxyView {
       const haloMat = new THREE.ShaderMaterial({
         transparent: true,
         depthWrite: false,
+        fog: false,
         side: THREE.DoubleSide,
         blending: THREE.NormalBlending,
         uniforms: {
@@ -917,6 +941,7 @@ export class GalaxyView {
           opacity: 0.42,
           side: THREE.DoubleSide,
           depthWrite: false,
+          fog: false,
         })
       );
       grp.add(danger);
@@ -969,6 +994,7 @@ export class GalaxyView {
       this.bhOrbitStarsMat = new THREE.ShaderMaterial({
         transparent: true,
         depthWrite: false,
+        fog: false,
         blending: THREE.AdditiveBlending,
         uniforms: {
           uTime: { value: 0 },
@@ -995,6 +1021,7 @@ export class GalaxyView {
       transparent: true,
       opacity: 0.22,
       depthWrite: false,
+      fog: false,
     });
 
     systems.forEach((sys, idx) => {
@@ -1011,7 +1038,7 @@ export class GalaxyView {
 
       const sun = new THREE.Mesh(
         new THREE.IcosahedronGeometry(sunRadius, 3),
-        new THREE.MeshBasicMaterial({ color: coreColor, toneMapped: false })
+        new THREE.MeshBasicMaterial({ color: coreColor, toneMapped: false, fog: false })
       );
       sysGroup.add(sun);
 
@@ -1024,6 +1051,7 @@ export class GalaxyView {
           opacity: 0.85,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
+          fog: false,
         })
       );
       corona.scale.setScalar(baseScale);

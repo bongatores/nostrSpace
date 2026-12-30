@@ -1,4 +1,5 @@
 import { THREE } from '@enable3d/phaser-extension';
+import { getHullPBRMaps, applyFresnelRim } from './ProceduralMaterials.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -6,27 +7,53 @@ const UP = new THREE.Vector3(0, 1, 0);
  * Builds a closed, watertight lofted BufferGeometry from cross-sections ordered
  * from rear (-Z) to front (+Z). Each section's ring points must wind CCW in XY
  * when looking from +Z toward -Z so all outward normals face away from center.
+ * Generates clean, seam-free cylindrical UVs so procedural hull PBR maps wrap smoothly.
  */
 function createLoftedHull(sections, { flat = false, closeRear = true, closeFront = true } = {}) {
   const ringCount = sections[0].points.length;
+  const ringStride = ringCount + 1; // Duplicate closing seam vertex so UV u reaches perimeterScale cleanly
   const positions = [];
+  const uvs = [];
   const indices = [];
 
-  for (const s of sections) {
+  const zMin = sections[0].z;
+  let maxPerimeter = 0;
+  const sectionArcs = sections.map((s) => {
     const oy = s.yOffset || 0;
+    const cum = [0];
     for (let i = 0; i < ringCount; i += 1) {
-      positions.push(s.points[i][0], s.points[i][1] + oy, s.z);
+      const p0 = s.points[i];
+      const p1 = s.points[(i + 1) % ringCount];
+      const dx = p1[0] - p0[0];
+      const dy = p1[1] + oy - (p0[1] + oy);
+      cum.push(cum[i] + Math.hypot(dx, dy));
+    }
+    const perim = cum[ringCount];
+    if (perim > maxPerimeter) maxPerimeter = perim;
+    return cum;
+  });
+  const uScale = Math.max(1.0, maxPerimeter * 0.85);
+
+  for (let sIdx = 0; sIdx < sections.length; sIdx += 1) {
+    const s = sections[sIdx];
+    const oy = s.yOffset || 0;
+    const cum = sectionArcs[sIdx];
+    const perim = cum[ringCount] > 1e-5 ? cum[ringCount] : 1;
+    const vCoord = (s.z - zMin) * 0.85;
+    for (let i = 0; i <= ringCount; i += 1) {
+      const pt = s.points[i % ringCount];
+      positions.push(pt[0], pt[1] + oy, s.z);
+      uvs.push((cum[i] / perim) * uScale, vCoord);
     }
   }
 
   for (let s = 0; s < sections.length - 1; s += 1) {
-    const baseA = s * ringCount;
-    const baseB = (s + 1) * ringCount;
+    const baseA = s * ringStride;
+    const baseB = (s + 1) * ringStride;
     for (let i = 0; i < ringCount; i += 1) {
-      const next = (i + 1) % ringCount;
       const a = baseA + i;
-      const b = baseA + next;
-      const c = baseB + next;
+      const b = baseA + i + 1;
+      const c = baseB + i + 1;
       const d = baseB + i;
       // Verified outward winding for z1 > z0 and CCW XY ring: (A, B, D) and (B, C, D)
       indices.push(a, b, d, b, c, d);
@@ -37,30 +64,48 @@ function createLoftedHull(sections, { flat = false, closeRear = true, closeFront
     const first = sections[0];
     const centerIdx = positions.length / 3;
     positions.push(0, first.yOffset || 0, first.z);
+    uvs.push(0.5, 0.5);
     for (let i = 0; i < ringCount; i += 1) {
-      const next = (i + 1) % ringCount;
-      indices.push(centerIdx, next, i);
+      indices.push(centerIdx, i + 1, i);
     }
   }
 
   if (closeFront) {
     const last = sections[sections.length - 1];
-    const base = (sections.length - 1) * ringCount;
+    const base = (sections.length - 1) * ringStride;
     const centerIdx = positions.length / 3;
     positions.push(0, last.yOffset || 0, last.z);
+    uvs.push(0.5, 0.5);
     for (let i = 0; i < ringCount; i += 1) {
-      const next = (i + 1) % ringCount;
-      indices.push(centerIdx, base + i, base + next);
+      indices.push(centerIdx, base + i, base + i + 1);
     }
   }
 
   let geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   if (flat) {
     geo = geo.toNonIndexed();
   }
   geo.computeVertexNormals();
+
+  // Weld smooth vertex normals across the duplicated UV seam vertex when not flat-shaded
+  if (!flat) {
+    const norm = geo.getAttribute('normal');
+    for (let s = 0; s < sections.length; s += 1) {
+      const i0 = s * ringStride;
+      const i1 = i0 + ringCount;
+      const nx = norm.getX(i0) + norm.getX(i1);
+      const ny = norm.getY(i0) + norm.getY(i1);
+      const nz = norm.getZ(i0) + norm.getZ(i1);
+      const len = Math.hypot(nx, ny, nz) || 1;
+      norm.setXYZ(i0, nx / len, ny / len, nz / len);
+      norm.setXYZ(i1, nx / len, ny / len, nz / len);
+    }
+    norm.needsUpdate = true;
+  }
+
   return geo;
 }
 
@@ -86,14 +131,22 @@ function mirrorGeometryX(src) {
     }
     geo.index.needsUpdate = true;
   } else {
+    const uv = geo.getAttribute('uv');
     for (let i = 0; i < pos.count; i += 3) {
       const x1 = pos.getX(i + 1);
       const y1 = pos.getY(i + 1);
       const z1 = pos.getZ(i + 1);
       pos.setXYZ(i + 1, pos.getX(i + 2), pos.getY(i + 2), pos.getZ(i + 2));
       pos.setXYZ(i + 2, x1, y1, z1);
+      if (uv) {
+        const u1 = uv.getX(i + 1);
+        const v1 = uv.getY(i + 1);
+        uv.setXY(i + 1, uv.getX(i + 2), uv.getY(i + 2));
+        uv.setXY(i + 2, u1, v1);
+      }
     }
     pos.needsUpdate = true;
+    if (uv) uv.needsUpdate = true;
   }
 
   geo.computeVertexNormals();
@@ -195,6 +248,10 @@ function makeMesh(geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.set(x, y, z);
   if (rx || ry || rz) mesh.rotation.set(rx, ry, rz);
+  if (!mat?.transparent) {
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+  }
   return mesh;
 }
 
@@ -208,6 +265,10 @@ function createStrutMesh(p1, p2, geo, mat) {
   if (len > 1e-5) {
     mesh.quaternion.setFromUnitVectors(UP, dir.normalize());
     mesh.scale.set(1, len, 1);
+  }
+  if (!mat?.transparent) {
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
   }
   return mesh;
 }
@@ -226,51 +287,104 @@ const _accentMatCache = new Map();
 
 function getSharedMaterials() {
   if (_sharedMats) return _sharedMats;
+  const hullPBR = getHullPBRMaps();
+  const hullNormalScale = new THREE.Vector2(0.72, 0.72);
+  const hullFullPBR = hullPBR.normalMap
+    ? {
+        map: hullPBR.map,
+        normalMap: hullPBR.normalMap,
+        normalScale: hullNormalScale,
+        roughnessMap: hullPBR.roughnessMap,
+        aoMap: hullPBR.aoMap,
+        aoMapIntensity: 0.65,
+      }
+    : {};
+  const hullReliefPBR = hullPBR.normalMap
+    ? {
+        normalMap: hullPBR.normalMap,
+        normalScale: hullNormalScale,
+        roughnessMap: hullPBR.roughnessMap,
+        aoMap: hullPBR.aoMap,
+        aoMapIntensity: 0.58,
+      }
+    : {};
+
   _sharedMats = {
-    ceramic: new THREE.MeshStandardMaterial({
-      color: 0xe6ebf2,
-      metalness: 0.14,
-      roughness: 0.42,
-    }),
-    ceramicShade: new THREE.MeshStandardMaterial({
-      color: 0xc8d2e0,
-      metalness: 0.22,
-      roughness: 0.48,
-    }),
-    titanium: new THREE.MeshStandardMaterial({
-      color: 0x8b98ac,
-      metalness: 0.78,
-      roughness: 0.30,
-    }),
-    gunmetal: new THREE.MeshStandardMaterial({
-      color: 0x2c3648,
-      metalness: 0.74,
-      roughness: 0.34,
-    }),
+    ceramic: applyFresnelRim(
+      new THREE.MeshStandardMaterial({
+        color: 0xe6ebf2,
+        metalness: 0.16,
+        roughness: hullPBR.roughnessMap ? 0.94 : 0.42,
+        envMapIntensity: 1.25,
+        ...hullFullPBR,
+      }),
+      { color: 0x93c5fd, intensity: 0.45, power: 3.0 }
+    ),
+    ceramicShade: applyFresnelRim(
+      new THREE.MeshStandardMaterial({
+        color: 0xc8d2e0,
+        metalness: 0.24,
+        roughness: hullPBR.roughnessMap ? 0.92 : 0.48,
+        envMapIntensity: 1.25,
+        ...hullFullPBR,
+      }),
+      { color: 0x93c5fd, intensity: 0.42, power: 3.0 }
+    ),
+    titanium: applyFresnelRim(
+      new THREE.MeshStandardMaterial({
+        color: 0x8b98ac,
+        metalness: 0.80,
+        roughness: hullPBR.roughnessMap ? 0.78 : 0.30,
+        envMapIntensity: 1.25,
+        ...hullFullPBR,
+      }),
+      { color: 0x93c5fd, intensity: 0.48, power: 3.0 }
+    ),
+    gunmetal: applyFresnelRim(
+      new THREE.MeshStandardMaterial({
+        color: 0x2c3648,
+        metalness: 0.76,
+        roughness: hullPBR.roughnessMap ? 0.84 : 0.34,
+        envMapIntensity: 1.25,
+        ...hullFullPBR,
+      }),
+      { color: 0x93c5fd, intensity: 0.42, power: 3.0 }
+    ),
     darkInterior: new THREE.MeshStandardMaterial({
       color: 0x101622,
       metalness: 0.35,
       roughness: 0.85,
+      envMapIntensity: 0.6,
     }),
-    chrome: new THREE.MeshStandardMaterial({
-      color: 0xdbe4ef,
-      metalness: 0.88,
-      roughness: 0.18,
-    }),
+    chrome: applyFresnelRim(
+      new THREE.MeshStandardMaterial({
+        color: 0xdbe4ef,
+        metalness: 0.90,
+        roughness: hullPBR.roughnessMap ? 0.48 : 0.18,
+        envMapIntensity: 1.35,
+        ...hullReliefPBR,
+      }),
+      { color: 0xe0f2fe, intensity: 0.45, power: 2.8 }
+    ),
     rubber: new THREE.MeshStandardMaterial({
       color: 0x1b222e,
       metalness: 0.12,
       roughness: 0.84,
+      envMapIntensity: 0.5,
     }),
-    canopyGlass: new THREE.MeshStandardMaterial({
-      color: 0x0b1f33,
-      metalness: 0.90,
-      roughness: 0.12,
-      transparent: true,
-      opacity: 0.74,
-      emissive: 0x0a4a6e,
-      emissiveIntensity: 0.28,
-    }),
+    canopyGlass: applyFresnelRim(
+      new THREE.MeshStandardMaterial({
+        color: 0x0b1f33,
+        metalness: 0.92,
+        roughness: 0.10,
+        envMapIntensity: 1.5,
+        transparent: true,
+        opacity: 0.74,
+        emissive: 0x0a4a6e,
+        emissiveIntensity: 0.28,
+      }),
+      { color: 0xbae6fd, intensity: 0.62, power: 2.6 }
+    ),
     hudGlow: new THREE.MeshStandardMaterial({
       color: 0xbae6fd,
       emissive: 0x38bdf8,
@@ -315,26 +429,41 @@ function getSharedMaterials() {
       roughness: 0.2,
     }),
     // Enemy stealth palette
-    obsidian: new THREE.MeshStandardMaterial({
-      color: 0x1b2130,
-      metalness: 0.78,
-      roughness: 0.30,
-      flatShading: true,
-    }),
-    enemySlate: new THREE.MeshStandardMaterial({
-      color: 0x333f54,
-      metalness: 0.72,
-      roughness: 0.32,
-      flatShading: true,
-    }),
-    enemyCrimson: new THREE.MeshStandardMaterial({
-      color: 0xe11d48,
-      metalness: 0.50,
-      roughness: 0.32,
-      emissive: 0x5c0920,
-      emissiveIntensity: 0.24,
-      flatShading: true,
-    }),
+    obsidian: applyFresnelRim(
+      new THREE.MeshStandardMaterial({
+        color: 0x1b2130,
+        metalness: 0.80,
+        roughness: hullPBR.roughnessMap ? 0.78 : 0.30,
+        envMapIntensity: 1.25,
+        flatShading: true,
+        ...hullFullPBR,
+      }),
+      { color: 0xf43f5e, intensity: 0.52, power: 2.8 }
+    ),
+    enemySlate: applyFresnelRim(
+      new THREE.MeshStandardMaterial({
+        color: 0x333f54,
+        metalness: 0.74,
+        roughness: hullPBR.roughnessMap ? 0.82 : 0.32,
+        envMapIntensity: 1.25,
+        flatShading: true,
+        ...hullFullPBR,
+      }),
+      { color: 0xf43f5e, intensity: 0.46, power: 2.9 }
+    ),
+    enemyCrimson: applyFresnelRim(
+      new THREE.MeshStandardMaterial({
+        color: 0xe11d48,
+        metalness: 0.54,
+        roughness: hullPBR.roughnessMap ? 0.78 : 0.32,
+        envMapIntensity: 1.25,
+        emissive: 0x5c0920,
+        emissiveIntensity: 0.24,
+        flatShading: true,
+        ...hullReliefPBR,
+      }),
+      { color: 0xff6b8b, intensity: 0.55, power: 2.7 }
+    ),
     enemyVisor: new THREE.MeshStandardMaterial({
       color: 0xff3b5c,
       emissive: 0xff2244,
@@ -357,22 +486,33 @@ function getSharedMaterials() {
       roughness: 0.14,
     }),
     // Station palette
-    goldTruss: new THREE.MeshStandardMaterial({
-      color: 0xd4a948,
-      metalness: 0.80,
-      roughness: 0.28,
-    }),
-    solarPanel: new THREE.MeshStandardMaterial({
-      color: 0x172554,
-      metalness: 0.85,
-      roughness: 0.18,
-      emissive: 0x0e2a66,
-      emissiveIntensity: 0.28,
-    }),
+    goldTruss: applyFresnelRim(
+      new THREE.MeshStandardMaterial({
+        color: 0xd4a948,
+        metalness: 0.82,
+        roughness: hullPBR.roughnessMap ? 0.74 : 0.28,
+        envMapIntensity: 1.15,
+        ...hullReliefPBR,
+      }),
+      { color: 0xfde68a, intensity: 0.40, power: 3.0 }
+    ),
+    solarPanel: applyFresnelRim(
+      new THREE.MeshStandardMaterial({
+        color: 0x172554,
+        metalness: 0.86,
+        roughness: hullPBR.roughnessMap ? 0.52 : 0.18,
+        envMapIntensity: 1.15,
+        emissive: 0x0e2a66,
+        emissiveIntensity: 0.28,
+        ...hullReliefPBR,
+      }),
+      { color: 0x60a5fa, intensity: 0.48, power: 2.8 }
+    ),
     solarBusbar: new THREE.MeshStandardMaterial({
       color: 0x93c5fd,
       metalness: 0.75,
       roughness: 0.25,
+      envMapIntensity: 1.15,
       emissive: 0x1d4ed8,
       emissiveIntensity: 0.18,
     }),
@@ -412,14 +552,29 @@ function getAccentMaterials(accentHex) {
   const key = Number(accentHex) >>> 0;
   const cached = _accentMatCache.get(key);
   if (cached) return cached;
+  const hullPBR = getHullPBRMaps();
+  const hullReliefPBR = hullPBR.normalMap
+    ? {
+        normalMap: hullPBR.normalMap,
+        normalScale: new THREE.Vector2(0.72, 0.72),
+        roughnessMap: hullPBR.roughnessMap,
+        aoMap: hullPBR.aoMap,
+        aoMapIntensity: 0.55,
+      }
+    : {};
   const entry = {
-    paint: new THREE.MeshStandardMaterial({
-      color: key,
-      metalness: 0.44,
-      roughness: 0.30,
-      emissive: key,
-      emissiveIntensity: 0.18,
-    }),
+    paint: applyFresnelRim(
+      new THREE.MeshStandardMaterial({
+        color: key,
+        metalness: 0.48,
+        roughness: hullPBR.roughnessMap ? 0.76 : 0.30,
+        envMapIntensity: 1.25,
+        emissive: key,
+        emissiveIntensity: 0.18,
+        ...hullReliefPBR,
+      }),
+      { color: key, intensity: 0.45, power: 3.0 }
+    ),
     glow: new THREE.MeshStandardMaterial({
       color: key,
       emissive: key,

@@ -28,6 +28,7 @@ const initialHud = {
   score: 0,
   kills: 0,
   enemyCount: 0,
+  citadel: null,
   speed: 0,
   position: { x: 0, y: 0, z: 0 },
   nearestEnemyDist: null,
@@ -223,6 +224,45 @@ export const GameHUD = ({
           compact ? 'top-[146px]' : 'top-4 gap-1.5'
         }`}
       >
+        {active && hud.citadel && (
+          <div
+            className={`w-64 max-w-[88vw] rounded-lg border ${
+              hud.citadel.cityDestroyed
+                ? 'border-emerald-400/60 bg-emerald-950/85 text-emerald-100'
+                : 'border-rose-500/65 bg-slate-950/85 text-rose-100'
+            } ${compact ? 'px-2.5 py-1' : 'px-3.5 py-1.5'}`}
+          >
+            <div className={`flex items-center justify-between gap-2 font-bold ${compact ? 'text-[10px]' : 'text-xs'}`}>
+              <span>{hud.citadel.cityDestroyed ? '✓ Brimstone Citadel Cleared' : '🏰 Brimstone Citadel'}</span>
+              <span className="font-mono text-rose-300">
+                {hud.citadel.aliveCount}/{hud.citadel.totalStructures}
+              </span>
+            </div>
+            {!hud.citadel.cityDestroyed && (
+              <>
+                <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className="h-full bg-gradient-to-r from-rose-500 to-amber-400 transition-[width] duration-150"
+                    style={{
+                      width: `${Math.max(
+                        0,
+                        Math.min(100, (hud.citadel.coreHp / Math.max(1, hud.citadel.coreMaxHp)) * 100)
+                      )}%`,
+                    }}
+                  />
+                </div>
+                <div className={`mt-0.5 flex items-center justify-between font-mono text-slate-300 ${compact ? 'text-[9px]' : 'text-[10px]'}`}>
+                  <span>
+                    {hud.citadel.generatorsAlive > 0
+                      ? `⚡ ${hud.citadel.generatorsAlive} Shield Gen · Core Protected`
+                      : `Core ${Math.round(hud.citadel.coreHp)}/${hud.citadel.coreMaxHp}`}
+                  </span>
+                  <span>AA {hud.citadel.turretsAlive} · Bay {hud.citadel.hangarsAlive}</span>
+                </div>
+              </>
+            )}
+          </div>
+        )}
         {flying && hud.lockedBy > 0 && (
           <div className={`rounded-lg border border-rose-400/60 bg-rose-950/85 font-semibold text-rose-100 ${compact ? 'px-2.5 py-1 text-[11px]' : 'px-3.5 py-1.5 text-sm'}`}>
             {hud.lockedBy === 1 ? 'An enemy is locked on you' : `${hud.lockedBy} enemies are locked on you`}

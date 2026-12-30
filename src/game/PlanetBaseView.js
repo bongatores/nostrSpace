@@ -1,6 +1,7 @@
 import { THREE, FLAT } from '@enable3d/phaser-extension';
 import { BAYS, bayAngle, fireInterval } from './base.js';
 import { anyTangent, glideOnSphere, planetGround, planetLocalToWorldDir } from './planets.js';
+import { getHullPBRMaps, applyFresnelRim } from './ProceduralMaterials.js';
 
 const TURRET_RING_RADIUS = 2.35;
 const SPAWN_OFFSET = 3.4;
@@ -23,11 +24,15 @@ function buildOutpostTurret(level, accentMat, hullMat, trimMat) {
   const root = new THREE.Group();
   const base = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.34, 0.28, 8), trimMat);
   base.position.y = 0.14;
+  base.castShadow = true;
+  base.receiveShadow = true;
   root.add(base);
 
   const head = new THREE.Group();
   head.position.y = 0.4;
   const housing = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.3, 0.48), hullMat);
+  housing.castShadow = true;
+  housing.receiveShadow = true;
   head.add(housing);
 
   const barrelGeo = new THREE.CylinderGeometry(0.045, 0.045, 0.72, 6);
@@ -35,6 +40,8 @@ function buildOutpostTurret(level, accentMat, hullMat, trimMat) {
   for (let i = 0; i < level; i += 1) {
     const barrel = new THREE.Mesh(barrelGeo, accentMat);
     barrel.position.set((i - (level - 1) / 2) * 0.15, 0.02, 0.46);
+    barrel.castShadow = true;
+    barrel.receiveShadow = true;
     head.add(barrel);
   }
   root.add(head);
@@ -58,30 +65,58 @@ export class PlanetBaseView {
     const accentHex = this.isOwn ? 0x34d399 : 0xa78bfa;
     const labelColor = this.isOwn ? '#34d399' : '#a78bfa';
 
-    this._padMat = new THREE.MeshStandardMaterial({
-      color: 0x475569,
-      roughness: 0.65,
-      metalness: 0.45,
-      flatShading: true,
-    });
-    this._hullMat = new THREE.MeshStandardMaterial({
-      color: 0xcbd5e1,
-      roughness: 0.48,
-      metalness: 0.38,
-      flatShading: true,
-    });
-    this._trimMat = new THREE.MeshStandardMaterial({
-      color: 0x334155,
-      roughness: 0.6,
-      metalness: 0.5,
-      flatShading: true,
-    });
+    const hullPBR = getHullPBRMaps();
+    const hullNormalScale = new THREE.Vector2(0.72, 0.72);
+    const hullFullPBR = hullPBR.normalMap
+      ? {
+          map: hullPBR.map,
+          normalMap: hullPBR.normalMap,
+          normalScale: hullNormalScale,
+          roughnessMap: hullPBR.roughnessMap,
+          aoMap: hullPBR.aoMap,
+          aoMapIntensity: 0.72,
+        }
+      : {};
+
+    this._padMat = applyFresnelRim(
+      new THREE.MeshStandardMaterial({
+        color: 0x475569,
+        roughness: hullPBR.roughnessMap ? 0.96 : 0.65,
+        metalness: 0.48,
+        envMapIntensity: 1.15,
+        flatShading: true,
+        ...hullFullPBR,
+      }),
+      { color: accentHex, intensity: 0.32, power: 3.2 }
+    );
+    this._hullMat = applyFresnelRim(
+      new THREE.MeshStandardMaterial({
+        color: 0xcbd5e1,
+        roughness: hullPBR.roughnessMap ? 0.86 : 0.48,
+        metalness: 0.44,
+        envMapIntensity: 1.25,
+        ...hullFullPBR,
+      }),
+      { color: 0x93c5fd, intensity: 0.48, power: 3.0 }
+    );
+    this._trimMat = applyFresnelRim(
+      new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        roughness: hullPBR.roughnessMap ? 0.90 : 0.6,
+        metalness: 0.56,
+        envMapIntensity: 1.20,
+        flatShading: true,
+        ...hullFullPBR,
+      }),
+      { color: 0x93c5fd, intensity: 0.38, power: 3.0 }
+    );
     this._accentMat = new THREE.MeshStandardMaterial({
       color: accentHex,
       emissive: accentHex,
       emissiveIntensity: 0.85,
       roughness: 0.35,
       metalness: 0.3,
+      envMapIntensity: 1.15,
     });
 
     this.group = new THREE.Group();
@@ -142,6 +177,14 @@ export class PlanetBaseView {
     // Radial defense turrets at radius 2.35
     this.turretGroup = new THREE.Group();
     this.group.add(this.turretGroup);
+
+    // Enable shadows on all opaque outpost structural meshes (zero cost on mobile when shadows disabled)
+    this.group.traverse((obj) => {
+      if (obj.isMesh && !obj.material?.transparent) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
 
     // Nameplate floating above the cupola gun
     const labelText = this.isOwn ? 'Your Planet Base' : `${this.ownerName}'s Outpost`;
@@ -255,17 +298,18 @@ export class PlanetBaseView {
 
   dispose(scene) {
     if (scene) scene.remove(this.group);
+    const disposeMat = (m) => {
+      if (!m) return;
+      if (m.map && !m.map.userData?.sharedPBR) m.map.dispose();
+      m.dispose?.();
+    };
     this.group.traverse((obj) => {
       obj.geometry?.dispose?.();
       if (obj.material) {
         if (Array.isArray(obj.material)) {
-          obj.material.forEach((m) => {
-            m.map?.dispose?.();
-            m.dispose?.();
-          });
+          obj.material.forEach(disposeMat);
         } else {
-          obj.material.map?.dispose?.();
-          obj.material.dispose?.();
+          disposeMat(obj.material);
         }
       }
     });

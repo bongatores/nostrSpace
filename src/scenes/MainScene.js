@@ -6,6 +6,9 @@ import {
   ExtendedObject3D,
   THREE,
   FLAT,
+  EffectComposer,
+  RenderPass,
+  ShaderPass,
 } from '@enable3d/phaser-extension';
 import makeBlockie from 'ethereum-blockies-base64';
 import { SimplePool, nip19 } from 'nostr-tools';
@@ -68,6 +71,8 @@ import { PlanetTurret } from '../game/PlanetTurret';
 import { PlanetSystem } from '../game/PlanetView';
 import { PlanetWalk } from '../game/PlanetWalk';
 import { PlanetWildlifeManager } from '../game/PlanetWildlife';
+import { EnemyCityView } from '../game/EnemyCityView';
+import { initSpaceEnvironment } from '../game/ProceduralMaterials';
 import { getPlanetMiningProfile, hitMiningNode } from '../game/planetMining';
 import {
   ShipUpgrades,
@@ -119,6 +124,94 @@ const isTouchDevice =
   ('ontouchstart' in window ||
     (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0) ||
     Boolean(window.matchMedia?.('(pointer: coarse)')?.matches));
+
+/**
+ * Rio-inspired single-pass selective emissive bloom + ACES Filmic tone mapping + Cosmic Film color grade.
+ * Desktop only (mobile runs direct ACESFilmicToneMapping + PMREM IBL for peak frame rate).
+ */
+const COSMIC_BLOOM_ACES_GRADE_SHADER = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uResolution: { value: new THREE.Vector2(1280, 720) },
+    uBloomStrength: { value: 0.32 },
+    uBloomThreshold: { value: 0.95 },
+    uExposure: { value: 1.05 },
+    uContrast: { value: 1.06 },
+    uSaturation: { value: 1.11 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform vec2 uResolution;
+    uniform float uBloomStrength;
+    uniform float uBloomThreshold;
+    uniform float uExposure;
+    uniform float uContrast;
+    uniform float uSaturation;
+    varying vec2 vUv;
+
+    vec3 extractBright(vec3 col) {
+      float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      float soft = smoothstep(uBloomThreshold - 0.14, uBloomThreshold + 0.34, lum);
+      return min(col * soft, vec3(4.2));
+    }
+
+    vec3 acesFilm(vec3 x) {
+      const float a = 2.51;
+      const float b = 0.03;
+      const float c = 2.43;
+      const float d = 0.59;
+      const float e = 0.14;
+      return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+    }
+
+    void main() {
+      vec4 baseSample = texture2D(tDiffuse, vUv);
+      vec3 baseCol = baseSample.rgb;
+      vec2 texel = 1.0 / max(uResolution, vec2(1.0));
+
+      vec3 bloom = extractBright(baseCol) * 0.22;
+      vec2 r1 = texel * 2.2;
+      vec2 r2 = texel * 5.2;
+
+      bloom += extractBright(texture2D(tDiffuse, vUv + vec2( r1.x,  0.0)).rgb) * 0.095;
+      bloom += extractBright(texture2D(tDiffuse, vUv + vec2(-r1.x,  0.0)).rgb) * 0.095;
+      bloom += extractBright(texture2D(tDiffuse, vUv + vec2( 0.0,  r1.y)).rgb) * 0.095;
+      bloom += extractBright(texture2D(tDiffuse, vUv + vec2( 0.0, -r1.y)).rgb) * 0.095;
+
+      bloom += extractBright(texture2D(tDiffuse, vUv + vec2( r2.x,  r2.y)).rgb) * 0.065;
+      bloom += extractBright(texture2D(tDiffuse, vUv + vec2(-r2.x,  r2.y)).rgb) * 0.065;
+      bloom += extractBright(texture2D(tDiffuse, vUv + vec2( r2.x, -r2.y)).rgb) * 0.065;
+      bloom += extractBright(texture2D(tDiffuse, vUv + vec2(-r2.x, -r2.y)).rgb) * 0.065;
+
+      bloom += extractBright(texture2D(tDiffuse, vUv + vec2( r2.x * 1.5, 0.0)).rgb) * 0.035;
+      bloom += extractBright(texture2D(tDiffuse, vUv + vec2(-r2.x * 1.5, 0.0)).rgb) * 0.035;
+      bloom += extractBright(texture2D(tDiffuse, vUv + vec2( 0.0,  r2.y * 1.5)).rgb) * 0.035;
+      bloom += extractBright(texture2D(tDiffuse, vUv + vec2( 0.0, -r2.y * 1.5)).rgb) * 0.035;
+
+      // Tone map ONCE (ACES Filmic)
+      vec3 hdr = (baseCol + bloom * uBloomStrength) * uExposure;
+      vec3 mapped = acesFilm(hdr);
+
+      // Display-space sRGB + subtle Cosmic Film color grade (cool shadows, warm highlights)
+      vec3 col = pow(mapped, vec3(1.0 / 2.2));
+      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(luma), col, uSaturation);
+      col = (col - 0.5) * uContrast + 0.5;
+      // Gentle cool deep-space lift + warm sunlit highlight tilt
+      col += vec3(0.008, 0.014, 0.028) * (1.0 - smoothstep(0.0, 0.45, luma));
+      col *= mix(vec3(1.0), vec3(1.035, 1.005, 0.965), smoothstep(0.45, 0.95, luma));
+
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), baseSample.a);
+    }
+  `,
+};
 const delay = (ms) => new Promise((res) => setTimeout(res, ms));
 const pool = new SimplePool({ enablePing: true, enableReconnect: true });
 const NOSTR_ASSETS_PUBKEY = NOSTR_CONSTANTS.NOSTR_ASSETS_PUBKEY;
@@ -456,6 +549,21 @@ export class MainScene extends Scene3D {
     }
     pilots.sort((a, b) => a.dist - b.dist);
 
+    let citadelHud = null;
+    if (this.enemyCity && this.player) {
+      const refPos = this.planetWalk.active ? this.planetWalk.worldPos : this.player.position;
+      const brimstone = this.enemyCity.planetDef;
+      if (brimstone) {
+        const dSq =
+          (refPos.x - brimstone.position.x) ** 2 +
+          (refPos.y - brimstone.position.y) ** 2 +
+          (refPos.z - brimstone.position.z) ** 2;
+        if (dSq <= 260 * 260) {
+          citadelHud = this.enemyCity.getHudSummary();
+        }
+      }
+    }
+
     this.onHudUpdate({
       ready: this.ready,
       connected: this.connected,
@@ -472,6 +580,7 @@ export class MainScene extends Scene3D {
       score: this.score,
       kills: this.kills,
       enemyCount: this.enemies.size,
+      citadel: citadelHud,
       speed: Math.round(this.playerSpeedDisplay),
       position: pos,
       nearestEnemyDist:
@@ -902,16 +1011,80 @@ export class MainScene extends Scene3D {
     this.mainDirLight = lights?.directionalLight || null;
     this.hemiLight = lights?.hemisphereLight || null;
     this.ambientLight = lights?.ambientLight || null;
+    // One-shot cosmic PMREM PBR environment map (works on BOTH mobile & desktop at zero per-frame cost!)
+    if (this.third.renderer) {
+      this._spaceEnvRT = initSpaceEnvironment(this.third.renderer, this.third.scene);
+    }
+
     if (isTouchDevice) {
-      // Mobile GPU optimization: skip expensive real-time shadow maps and cap DPR to 1
+      // Mobile GPU tier: skip real-time shadow maps & post-processing passes, apply ACES Filmic directly
       if (this.third.renderer) {
         this.third.renderer.setPixelRatio(1);
         this.third.renderer.shadowMap.enabled = false;
+        this.third.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.third.renderer.toneMappingExposure = 1.04;
       }
       if (lights?.directionalLight) {
         lights.directionalLight.castShadow = false;
       }
+    } else if (this.third.renderer) {
+      // Desktop GPU tier: soft PCF shadows + HalfFloat selective emissive bloom + ACES Filmic + Cosmic Film grade
+      this.third.renderer.shadowMap.enabled = true;
+      this.third.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      if (lights?.directionalLight) {
+        lights.directionalLight.castShadow = true;
+        lights.directionalLight.shadow.mapSize.set(1024, 1024);
+        lights.directionalLight.shadow.radius = 3;
+        lights.directionalLight.shadow.bias = -0.0005;
+        lights.directionalLight.shadow.normalBias = 0.04;
+        const sc = lights.directionalLight.shadow.camera;
+        sc.near = 20;
+        sc.far = 520;
+        sc.left = -95;
+        sc.right = 95;
+        sc.top = 95;
+        sc.bottom = -95;
+        sc.updateProjectionMatrix();
+      }
+      try {
+        const size = new THREE.Vector2();
+        this.third.renderer.getDrawingBufferSize(size);
+        const w = Math.max(1, Math.floor(size.x));
+        const h = Math.max(1, Math.floor(size.y));
+        // Tone map ONCE inside the final composite shader
+        this.third.renderer.toneMapping = THREE.NoToneMapping;
+        const rt = new THREE.WebGLRenderTarget(w, h, {
+          type: THREE.HalfFloatType,
+          minFilter: THREE.LinearFilter,
+          magFilter: THREE.LinearFilter,
+        });
+        const composer = new EffectComposer(this.third.renderer, rt);
+        composer.addPass(new RenderPass(this.third.scene, this.third.camera));
+        const bloomGradePass = new ShaderPass(COSMIC_BLOOM_ACES_GRADE_SHADER);
+        bloomGradePass.uniforms.uResolution.value.set(w, h);
+        composer.addPass(bloomGradePass);
+        this.third.composer = composer;
+        this._bloomGradePass = bloomGradePass;
+        this._onPostResize = () => {
+          if (!this.third?.renderer || !this.third?.composer) return;
+          const sz = new THREE.Vector2();
+          this.third.renderer.getDrawingBufferSize(sz);
+          const rw = Math.max(1, Math.floor(sz.x));
+          const rh = Math.max(1, Math.floor(sz.y));
+          this.third.composer.setSize(rw, rh);
+          this._bloomGradePass?.uniforms?.uResolution?.value?.set(rw, rh);
+        };
+        window.addEventListener('resize', this._onPostResize);
+      } catch (err) {
+        console.warn('Falling back to direct ACES renderer without bloom composer:', err);
+        this.third.composer = null;
+        this.third.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.third.renderer.toneMappingExposure = 1.04;
+      }
     }
+    this._atmoFog = new THREE.FogExp2(0x0b1730, 0);
+    this._fogDayColor = new THREE.Color();
+    this._fogNightColor = new THREE.Color(0x070d1f);
     if (lights) {
       lights.hemisphereLight.intensity = 0.35;
       lights.ambientLight.intensity = 0.22;
@@ -955,6 +1128,11 @@ export class MainScene extends Scene3D {
     this.hazards.push(...this.galaxy.getBlackHoleHazards());
     this.warp = new SpacetimeWarp(this.third);
     this.planets = new PlanetSystem(this.third.scene);
+    const enemyHomePlanet = getEnemyHomePlanet(PLANET_DEFS);
+    this.enemyCity = enemyHomePlanet
+      ? new EnemyCityView(enemyHomePlanet, this.third.scene, { isMobile: isTouchDevice })
+      : null;
+    this.lastCitadelScrambleAt = 0;
     this.wildlife = new PlanetWildlifeManager(this.third.scene);
     this.asteroids = new Asteroids(this.third.scene);
     if (this.isDemoMode) {
@@ -3808,21 +3986,35 @@ export class MainScene extends Scene3D {
     enemy.brain.waypointUntil = now + 45000;
   }
 
-  addEnemy(event, near = null) {
+  addEnemy(event, near = null, { fromCitadel = false, maxCap = GAME_CONSTANTS.ENEMY_MAX_COUNT } = {}) {
     if (!this.player) return;
     // On a shared sector the host turns notes into enemies for everyone
     if (!this.hasEnemyAuthority()) return;
+    // While Brimstone Citadel is destroyed, suppress normal Brimstone enemy launches
+    if (!fromCitadel && !near && this.enemyCity?.state?.cityDestroyed) return;
 
     const id = event.id || `enemy_${Date.now()}_${Math.random()}`;
     if (this.seenKind1Ids.has(id)) return;
-    if (this.enemies.size >= GAME_CONSTANTS.ENEMY_MAX_COUNT) return;
+    if (this.enemies.size >= maxCap) return;
     this.seenKind1Ids.add(id);
+
+    let spawnPos;
+    if (this.enemyCity && !this.enemyCity.state.cityDestroyed) {
+      const launch = this.enemyCity.getLaunchPosition(this._tmpVecA);
+      spawnPos = {
+        x: launch.x + (Math.random() - 0.5) * 8,
+        y: launch.y + (Math.random() - 0.5) * 8,
+        z: launch.z + (Math.random() - 0.5) * 8,
+      };
+    } else {
+      spawnPos = pickSpawnPoint(this.aiWorld(), near);
+    }
 
     const enemy = this.createEnemy({
       id,
-      author: event.pubkey ? shortNpub(event.pubkey) : 'TEST-SHIP',
+      author: event.pubkey ? shortNpub(event.pubkey) : fromCitadel ? 'CITADEL-GUARD' : 'TEST-SHIP',
       note: truncateText(event.content || 'Kind 1 transmission', 68),
-      position: pickSpawnPoint(this.aiWorld(), near),
+      position: spawnPos,
       hp: GAME_CONSTANTS.ENEMY_HP,
     });
     if (near) {
@@ -3955,13 +4147,13 @@ export class MainScene extends Scene3D {
     this.pushHudState(true);
   }
 
-  spawnEnemyBolt(origin, direction) {
+  spawnEnemyBolt(origin, direction, damage = GAME_CONSTANTS.ENEMY_BULLET_DAMAGE) {
     this.spawnProjectile({
       owner: 'enemy',
       origin,
       direction,
       speed: GAME_CONSTANTS.ENEMY_BULLET_SPEED,
-      damage: GAME_CONSTANTS.ENEMY_BULLET_DAMAGE,
+      damage,
       lifetimeMs: 3200,
     });
   }
@@ -4695,6 +4887,52 @@ export class MainScene extends Scene3D {
           } else {
             const dmg = Math.round(14 * (p.damage || 1));
             this.damagePlanetBase(hitPb, dmg, 'player fire', now);
+          }
+          this.third.scene.remove(p.mesh);
+          this.projectiles.splice(i, 1);
+          continue;
+        }
+      }
+
+      // Player & friendly base bolts can bombard and destroy Brimstone's Citadel City & Garrison Troopers
+      if ((p.owner === 'player' || p.owner === 'base') && this.enemyCity && !this.enemyCity.state.cityDestroyed) {
+        const cityHit = this.enemyCity.hitTestSegment(prevPos, p.mesh.position, p.damage || 1, now);
+        if (cityHit?.hit) {
+          const hitPos = new THREE.Vector3(cityHit.worldPos.x, cityHit.worldPos.y, cityHit.worldPos.z);
+          this.spawnExplosion(
+            hitPos,
+            cityHit.destroyed ? 0xf97316 : 0xfb4d6d,
+            cityHit.destroyed ? (cityHit.kind === 'structure' ? 24 : 12) : 5
+          );
+          if (cityHit.destroyed && cityHit.kind === 'structure') {
+            this.spawnBeaconPulse(hitPos, 0xf97316);
+          }
+          if (p.owner === 'player') {
+            this.hitMarkerAt = Date.now();
+            this.planetAudio?.playHit?.(cityHit.destroyed, true);
+            if (cityHit.destroyed) {
+              if (cityHit.alloyEarned) this.home.collect(cityHit.alloyEarned);
+              if (cityHit.scoreEarned) this.score += cityHit.scoreEarned;
+              if (cityHit.kind === 'trooper') {
+                this.kills += 1;
+                this.emitToast(`Citadel Trooper eliminated! +${cityHit.alloyEarned} alloy`, 'success');
+              } else if (cityHit.cityCleared) {
+                if (cityHit.victoryAlloy) this.home.collect(cityHit.victoryAlloy);
+                if (cityHit.victoryScore) this.score += cityHit.victoryScore;
+                this.spawnBeaconPulse(hitPos, 0xfacc15);
+                this.emitToast(
+                  `BRIMSTONE CITADEL DESTROYED! +${cityHit.victoryAlloy} alloy · Enemy army shattered!`,
+                  'success'
+                );
+              } else {
+                const summary = this.enemyCity.getHudSummary();
+                this.emitToast(
+                  `${cityHit.label} destroyed! +${cityHit.alloyEarned} alloy (${summary.aliveCount}/${summary.totalStructures} left)`,
+                  'success'
+                );
+              }
+              this.pushHudState(true);
+            }
           }
           this.third.scene.remove(p.mesh);
           this.projectiles.splice(i, 1);
@@ -5532,7 +5770,17 @@ export class MainScene extends Scene3D {
 
     const jumpInput = held(keys.space) || this.touchJumpHeld;
     const willJump = jumpInput && planetWalk.altitude <= 0.02;
-    const surfaceProps = planetWalk.planet ? this.planets?.getSurfaceProps(planetWalk.planet.id) : null;
+    let surfaceProps = planetWalk.planet ? this.planets?.getSurfaceProps(planetWalk.planet.id) : null;
+    if (
+      planetWalk.planet &&
+      this.enemyCity &&
+      this.enemyCity.planetDef?.id === planetWalk.planet.id
+    ) {
+      const cityCols = this.enemyCity.getSurfaceColliders();
+      if (cityCols.length > 0) {
+        surfaceProps = surfaceProps ? [...surfaceProps, ...cityCols] : cityCols;
+      }
+    }
     planetWalk.update(
       dt,
       {
@@ -6679,6 +6927,55 @@ export class MainScene extends Scene3D {
     this.galaxy?.update(dt, now * 0.001, this.third.camera);
     this.planets?.update(dt, this.player?.position);
 
+    // Brimstone Enemy Citadel City (AA defenses, Ground Troopers & Orbital Defense Armada!)
+    if (this.enemyCity && this.player) {
+      const playerRefPos = this.planetWalk.active ? this.planetWalk.worldPos : this.player.position;
+      const playerAlive = !this.isRespawning && !this.docked && (!this.walk.active || this.planetTurret.active);
+      this.enemyCity.update(dt, now, {
+        playerPos: playerRefPos,
+        playerAlive,
+        onFireBolt: (origin, dir, dmg) => {
+          this.spawnEnemyBolt(origin, dir, dmg);
+        },
+        onPlayerHit: (dmg, label) => {
+          this.damagePlayer(dmg, label || 'Citadel Garrison');
+        },
+      });
+
+      // Scramble Brimstone's orbital fighter army whenever a pilot approaches the enemy homeworld
+      if (!this.enemyCity.state.cityDestroyed && this.hasEnemyAuthority(now)) {
+        const brim = this.enemyCity.planetDef;
+        const distToBrim = Math.hypot(
+          playerRefPos.x - brim.position.x,
+          playerRefPos.y - brim.position.y,
+          playerRefPos.z - brim.position.z
+        );
+        if (distToBrim < 280) {
+          const armadaLimit = this.enemyCity.getArmadaLimit();
+          let nearbyDefenders = 0;
+          for (const e of this.enemies.values()) {
+            const dx = e.mesh.position.x - brim.position.x;
+            const dy = e.mesh.position.y - brim.position.y;
+            const dz = e.mesh.position.z - brim.position.z;
+            if (dx * dx + dy * dy + dz * dz < 340 * 340) nearbyDefenders += 1;
+          }
+          const scrambleDelay = nearbyDefenders < 3 ? 1400 : 3800;
+          if (nearbyDefenders < armadaLimit && now - (this.lastCitadelScrambleAt || 0) >= scrambleDelay) {
+            this.lastCitadelScrambleAt = now;
+            this.addEnemy(
+              {
+                id: `citadel_armada_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                pubkey: '',
+                content: 'Brimstone Citadel Defense Squadron scrambled!',
+              },
+              playerRefPos,
+              { fromCitadel: true, maxCap: Math.max(GAME_CONSTANTS.ENEMY_MAX_COUNT, armadaLimit + 6) }
+            );
+          }
+        }
+      }
+    }
+
     // Dynamic sunlight aimed from the active/nearest planet's parent star for live day/night cycles
     if (this.mainDirLight) {
       let sunPlanet = this.planetWalk.active ? this.planetWalk.planet : null;
@@ -6745,7 +7042,17 @@ export class MainScene extends Scene3D {
               if (this.rimLight) {
                 this.rimLight.intensity = THREE.MathUtils.lerp(0.32, THREE.MathUtils.lerp(0.12, 0.28, dayAmt), insideAtmo);
               }
+              // Horizon-matched planetary atmospheric fog (sky/stars/galaxies/rings have fog: false)
+              if (this._atmoFog && insideAtmo > 0.02) {
+                this._fogDayColor.setHex(sunPlanet.palette?.horizon || 0x38bdf8);
+                this._atmoFog.color.copy(this._fogNightColor).lerp(this._fogDayColor, dayAmt * 0.72);
+                this._atmoFog.density = 0.0022 * insideAtmo;
+                this.third.scene.fog = this._atmoFog;
+              }
             }
+          }
+          if (insideAtmo <= 0.02 && this.third.scene.fog) {
+            this.third.scene.fog = null;
           }
           if (insideAtmo <= 0.001) {
             this.mainDirLight.intensity = 2.0;
@@ -6755,6 +7062,7 @@ export class MainScene extends Scene3D {
           }
         }
       } else {
+        if (this.third.scene.fog) this.third.scene.fog = null;
         this.mainDirLight.target.position.set(0, 0, 0);
         this.mainDirLight.target.updateMatrixWorld();
         this.mainDirLight.position.set(120, 200, 100);
