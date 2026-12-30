@@ -34,8 +34,11 @@ import {
 import { Asteroids } from '../game/Asteroids';
 import {
   PLANET_BASE_COST,
+  PLANET_GARRISON_COST,
+  PLANET_GARRISON_MAX,
   SPACE_BASE_COST,
   bayAngle,
+  clampGarrison,
   fireInterval,
   parseTurrets,
   serializeTurrets,
@@ -499,6 +502,11 @@ export class MainScene extends Scene3D {
         ...this.planetTurret.hudState(),
         wildlife: this.wildlife ? this.wildlife.getCounts() : { total: 0, hostile: 0, passive: 0 },
         planetBaseNextCost: nextUpg ? nextUpg.cost : null,
+        planetBaseGarrison:
+          ownTurret && !this.planetTurret.isSpaceBase && this.planetTurret.base
+            ? this.planetTurret.base.garrisonCount || 0
+            : 0,
+        planetBaseGarrisonMax: PLANET_GARRISON_MAX,
       };
     } else if (this.planetWalk.active) {
       const baseHud = this.planetWalk.hudState();
@@ -518,6 +526,8 @@ export class MainScene extends Scene3D {
         nearPlanetBase: Boolean(this.nearestPlanetBase(9.5)),
         planetBaseTurrets: ownPb ? ownPb.activeTurretCount() : 0,
         planetBaseNextCost: nextUpg ? nextUpg.cost : null,
+        planetBaseGarrison: ownPb ? ownPb.garrisonCount || 0 : 0,
+        planetBaseGarrisonMax: PLANET_GARRISON_MAX,
         planetBaseCombat: nearOwnPlanetBase && ownPb?.combat ? { ...ownPb.combat } : null,
         wildlife: this.wildlife
           ? this.wildlife.getCounts()
@@ -607,6 +617,7 @@ export class MainScene extends Scene3D {
           : null,
       spaceBaseCost: SPACE_BASE_COST,
       planetBaseCost: PLANET_BASE_COST,
+      planetGarrisonCost: PLANET_GARRISON_COST,
       beaconActive: now < (this.beaconActiveUntil || 0),
       onFoot,
       nearPlanet: this.nearPlanet,
@@ -1262,6 +1273,7 @@ export class MainScene extends Scene3D {
       b: this.input.keyboard.addKey('b'),
       v: this.input.keyboard.addKey('v'),
       h: this.input.keyboard.addKey('h'),
+      j: this.input.keyboard.addKey('j'),
       space: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE),
       shift: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SHIFT),
       up: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.UP),
@@ -1616,6 +1628,11 @@ export class MainScene extends Scene3D {
         limit: 100,
       },
       {
+        kinds: [NOSTR_CONSTANTS.KIND_CUSTOM_APP_DATA],
+        '#d': [NOSTR_CONSTANTS.NOSTR_SPACE_PLANET_BASE_D],
+        limit: 60,
+      },
+      {
         kinds: [NOSTR_CONSTANTS.KIND_SHORT_TEXT_NOTE],
         since: nowSec - 20,
         limit: 8,
@@ -1847,13 +1864,15 @@ export class MainScene extends Scene3D {
       if (planetDef && dir && dir.lengthSq() > 1e-6) {
         dir.normalize();
         this.planetBaseStamps[this.nostrPubKey] = home.planetBase.createdAt || 0;
-        this.placePlanetBase(
+        const view = this.placePlanetBase(
           this.nostrPubKey,
           this.playerProfile,
           planetDef,
           dir,
-          home.planetBase.bays
+          home.planetBase.bays,
+          home.planetBase.garrison
         );
+        this.broadcastPlanetBaseSync(view);
       }
     }
     this.subscriptions.push(
@@ -1886,26 +1905,60 @@ export class MainScene extends Scene3D {
     this.planetBaseStamps[data.pubkey] = data.created_at;
 
     const bays = parseTurrets(tag(NOSTR_CONSTANTS.NOSTR_SPACE_BASE_TAG));
+    const garrison = clampGarrison(tag(NOSTR_CONSTANTS.NOSTR_SPACE_GARRISON_TAG));
     if (data.pubkey === this.nostrPubKey) {
       const { home } = this;
       const existing = home.planetBase;
       if (existing && data.created_at < (existing.createdAt || 0)) return;
       const resolvedBays = existing?.unpublished ? existing.bays : bays;
+      const resolvedGarrison = existing?.unpublished
+        ? clampGarrison(existing.garrison)
+        : garrison;
       home.setPlanetBase(
         planetId,
         { x: dir.x, y: dir.y, z: dir.z },
         resolvedBays,
         data.created_at,
-        Boolean(existing?.unpublished)
+        Boolean(existing?.unpublished),
+        resolvedGarrison
       );
-      this.placePlanetBase(data.pubkey, profile, planetDef, dir, home.planetBase.bays);
+      this.placePlanetBase(
+        data.pubkey,
+        profile,
+        planetDef,
+        dir,
+        home.planetBase.bays,
+        home.planetBase.garrison
+      );
       return;
     }
-    this.placePlanetBase(data.pubkey, profile, planetDef, dir, bays);
+    this.placePlanetBase(data.pubkey, profile, planetDef, dir, bays, garrison);
   }
 
-  placePlanetBase(pubkey, profile, planetDef, localDir, bays) {
+  placePlanetBase(
+    pubkey,
+    profile,
+    planetDef,
+    localDir,
+    bays,
+    garrison = 0,
+    ownerNameOverride = null
+  ) {
+    const resolvedGarrison = clampGarrison(garrison);
     const prev = this.planetBases.get(pubkey);
+    if (prev && prev.planetDef?.id === planetDef.id) {
+      const len = Math.hypot(localDir.x, localDir.y, localDir.z) || 1;
+      const dot =
+        (prev.localDir.x * localDir.x +
+          prev.localDir.y * localDir.y +
+          prev.localDir.z * localDir.z) /
+        len;
+      if (dot > 0.999) {
+        prev.setBays(bays);
+        prev.setGarrisonCount(resolvedGarrison);
+        return prev;
+      }
+    }
     if (prev) {
       prev.dispose(this.third.scene);
       this.planetBases.delete(pubkey);
@@ -1919,7 +1972,8 @@ export class MainScene extends Scene3D {
         content = {};
       }
     }
-    const ownerName = content.display_name || content.name || shortNpub(pubkey);
+    const ownerName =
+      ownerNameOverride || content.display_name || content.name || shortNpub(pubkey);
 
     const isOwn = pubkey === this.nostrPubKey;
     const view = new PlanetBaseView({
@@ -1928,12 +1982,66 @@ export class MainScene extends Scene3D {
       planetDef,
       localDir,
       bays,
+      garrison: resolvedGarrison,
       isOwn,
+      isMobile: isTouchDevice,
     });
     view.combat = createBaseCombatState('planet', isOwn ? this.home.planetShieldLevel : 0);
     this.third.scene.add(view.group);
     this.planetBases.set(pubkey, view);
     return view;
+  }
+
+  serializePlanetBase(pb) {
+    if (!pb || !pb.planetDef || !pb.localDir) return null;
+    return {
+      pubkey: pb.pubkey,
+      ownerName: pb.ownerName,
+      planetId: pb.planetDef.id,
+      dir: {
+        x: round2(pb.localDir.x),
+        y: round2(pb.localDir.y),
+        z: round2(pb.localDir.z),
+      },
+      bays: [...pb.bays],
+      garrison: clampGarrison(pb.garrisonCount),
+      createdAt: this.planetBaseStamps[pb.pubkey] || Math.floor(Date.now() / 1000),
+    };
+  }
+
+  broadcastPlanetBaseSync(pb) {
+    const payload = this.serializePlanetBase(pb);
+    if (!payload) return;
+    this.broadcastPeerMessage({
+      type: 'planetBaseSync',
+      from: this.netId,
+      data: payload,
+    });
+  }
+
+  applyRemotePlanetBaseSync(info) {
+    if (!info || typeof info !== 'object' || !info.pubkey || !info.planetId) return;
+    if (info.pubkey === this.nostrPubKey) return;
+    const planetDef = PLANET_DEFS.find((p) => p.id === info.planetId);
+    const dir = readVector(info.dir);
+    if (!planetDef || !dir || dir.lengthSq() < 1e-6) return;
+    dir.normalize();
+    const stamp = Number(info.createdAt) || 0;
+    const prevStamp = this.planetBaseStamps[info.pubkey] || 0;
+    if (stamp > 0 && prevStamp > 0 && stamp < prevStamp) return;
+    if (stamp > prevStamp) {
+      this.planetBaseStamps[info.pubkey] = stamp;
+    }
+    const bays = Array.isArray(info.bays)
+      ? parseTurrets(serializeTurrets(info.bays))
+      : [1, 0, 0, 0, 0, 0];
+    const garrison = clampGarrison(info.garrison);
+    const profile = this.profileData[info.pubkey] || null;
+    const safeName =
+      typeof info.ownerName === 'string' && info.ownerName.trim()
+        ? info.ownerName.trim().slice(0, 32)
+        : null;
+    this.placePlanetBase(info.pubkey, profile, planetDef, dir, bays, garrison, safeName);
   }
 
   ownPlanetBase(planetId = null) {
@@ -1943,7 +2051,7 @@ export class MainScene extends Scene3D {
     return pb;
   }
 
-  signPlanetClaim(planetId, dir, bays) {
+  signPlanetClaim(planetId, dir, bays, garrison = 0) {
     return this.signEvent({
       kind: NOSTR_CONSTANTS.KIND_CUSTOM_APP_DATA,
       pubkey: this.nostrPubKey,
@@ -1960,6 +2068,7 @@ export class MainScene extends Scene3D {
           JSON.stringify({ x: round2(dir.x), y: round2(dir.y), z: round2(dir.z) }),
         ],
         [NOSTR_CONSTANTS.NOSTR_SPACE_BASE_TAG, serializeTurrets(bays)],
+        [NOSTR_CONSTANTS.NOSTR_SPACE_GARRISON_TAG, String(clampGarrison(garrison))],
       ],
       content: `Claimed planetary base on ${planetId}`,
     });
@@ -1989,14 +2098,16 @@ export class MainScene extends Scene3D {
 
       const moving = Boolean(this.ownPlanetBase());
       const bays = this.home.planetBase?.bays ? [...this.home.planetBase.bays] : [1, 0, 0, 0, 0, 0];
-      const signed = await this.signPlanetClaim(def.id, targetDir, bays);
+      const garrison = clampGarrison(this.home.planetBase?.garrison ?? 0);
+      const signed = await this.signPlanetClaim(def.id, targetDir, bays, garrison);
       this.home.spend(PLANET_BASE_COST);
       this.home.setPlanetBase(
         def.id,
         { x: targetDir.x, y: targetDir.y, z: targetDir.z },
         bays,
         signed.created_at,
-        true
+        true,
+        garrison
       );
       this.planetBaseStamps[this.nostrPubKey] = signed.created_at;
       const view = this.placePlanetBase(
@@ -2004,13 +2115,15 @@ export class MainScene extends Scene3D {
         this.playerProfile,
         def,
         targetDir,
-        this.home.planetBase.bays
+        this.home.planetBase.bays,
+        this.home.planetBase.garrison
       );
+      this.broadcastPlanetBaseSync(view);
       this.spawnExplosion(view.getWorldPosition(this._tmpVecA), 0x34d399, 20);
       this.emitToast(
         moving
           ? `Planetary base relocated to ${def.name}`
-          : `Planetary base built on ${def.name}! Press [U] nearby to upgrade turrets.`,
+          : `Planetary base built on ${def.name}! Press [U] for turrets or [J] to deploy guards.`,
         'success'
       );
       try {
@@ -2051,6 +2164,7 @@ export class MainScene extends Scene3D {
       return;
     }
     pb.setBays(this.home.planetBase.bays);
+    this.broadcastPlanetBaseSync(pb);
     this.emitToast(
       `Planetary turret upgraded to Lv.${res.level} (-${res.cost} alloy)`,
       'success'
@@ -2059,8 +2173,8 @@ export class MainScene extends Scene3D {
 
     if (this.connected && this.home.planetBase) {
       try {
-        const { planetId, dir, bays } = this.home.planetBase;
-        const signed = await this.signPlanetClaim(planetId, dir, bays);
+        const { planetId, dir, bays, garrison } = this.home.planetBase;
+        const signed = await this.signPlanetClaim(planetId, dir, bays, garrison);
         this.home.planetBase.createdAt = signed.created_at;
         this.planetBaseStamps[this.nostrPubKey] = signed.created_at;
         await this.publishToPool(signed);
@@ -2072,12 +2186,98 @@ export class MainScene extends Scene3D {
     }
   }
 
+  async recruitOwnPlanetGarrison() {
+    if (!this.planetWalk.active || !this.planetWalk.planet) return;
+    const pb = this.ownPlanetBase(this.planetWalk.planet.id);
+    if (!pb) {
+      this.emitToast('Build a planetary base on this planet first [O].', 'warning');
+      return;
+    }
+    const inOwnTurret =
+      this.planetTurret.active && !this.planetTurret.isSpaceBase && this.planetTurret.base?.isOwn;
+    const dist = pb.getWorldPosition(this._tmpVecA).distanceTo(this.planetWalk.worldPos);
+    if (!inOwnTurret && dist >= 12) {
+      this.emitToast('Walk closer to your planetary base to deploy garrison guards.', 'warning');
+      return;
+    }
+    const res = this.home.recruitPlanetGarrison();
+    if (!res.ok) {
+      this.emitToast(res.reason, 'warning');
+      return;
+    }
+    pb.setGarrisonCount(res.count);
+    this.spawnExplosion(pb.getWorldPosition(this._tmpVecA), 0x34d399, 10);
+    this.broadcastPlanetBaseSync(pb);
+    this.emitToast(
+      `Garrison guard deployed (${res.count}/${res.max}) · -${res.cost} alloy`,
+      'success'
+    );
+    this.pushHudState(true);
+
+    if (this.connected && this.home.planetBase) {
+      try {
+        const { planetId, dir, bays, garrison } = this.home.planetBase;
+        const signed = await this.signPlanetClaim(planetId, dir, bays, garrison);
+        this.home.planetBase.createdAt = signed.created_at;
+        this.planetBaseStamps[this.nostrPubKey] = signed.created_at;
+        await this.publishToPool(signed);
+        this.home.planetBase.unpublished = false;
+        this.home.save();
+      } catch (err) {
+        console.warn('Planetary base garrison publish failed:', err);
+      }
+    }
+  }
+
   updatePlanetBases(dt, now) {
     if (!this.planetBases || this.planetBases.size === 0) return;
+    const enemyList = this.enemies.size > 0 ? [...this.enemies.values()] : null;
+    const refPos = this.planetWalk.active
+      ? this.planetWalk.worldPos
+      : this.player?.position || this.third.camera.position;
+    const garrisonDetailRangeSq = 340 * 340;
+
     for (const pb of this.planetBases.values()) {
       pb.syncToPlanet();
       if (pb.combat) {
         regenBaseShield(pb.combat, dt, now);
+      }
+
+      // Update patrolling garrison troopers when nearby or on the active planet
+      if (pb.garrisonCount > 0) {
+        const onActivePlanet =
+          this.planetWalk.planet?.id === pb.planetDef.id ||
+          this.wildlife?.planet?.id === pb.planetDef.id;
+        const nearCamera =
+          refPos && pb.group.position.distanceToSquared(refPos) < garrisonDetailRangeSq;
+        if (onActivePlanet || nearCamera) {
+          const wildlifeHostiles =
+            this.wildlife?.planet?.id === pb.planetDef.id ? this.wildlife.getHostiles() : null;
+          const citadelTroopers =
+            this.enemyCity &&
+            !this.enemyCity.state.cityDestroyed &&
+            this.enemyCity.planetDef?.id === pb.planetDef.id
+              ? this.enemyCity.troopers
+              : null;
+          pb.updateGarrison(dt, now, {
+            enemies: enemyList,
+            wildlifeHostiles,
+            citadelTroopers,
+            onFireBolt: (origin, direction, sourceBase) => {
+              this.spawnProjectile({
+                owner: 'base',
+                sourceName: `${sourceBase.ownerName}'s Garrison`,
+                sourceBase,
+                origin,
+                direction,
+                speed: 112,
+                damage: GAME_CONSTANTS.BASE_BULLET_DAMAGE,
+                lifetimeMs: 2200,
+                noGravity: true,
+              });
+            },
+          });
+        }
       }
       const turretCount = pb.activeTurretCount();
       if (turretCount <= 0) continue;
@@ -2470,6 +2670,11 @@ export class MainScene extends Scene3D {
       if (pb.isOwn) {
         this.home.planetBase = null;
         this.home.save();
+        this.broadcastPeerMessage({
+          type: 'planetBaseDestroyed',
+          from: this.netId,
+          data: { pubkey: pb.pubkey },
+        });
       }
       this.emitToast(`${label} was destroyed by ${attackerLabel}!`, 'error');
       if (playerInGun && !this.isRespawning) {
@@ -2618,6 +2823,13 @@ export class MainScene extends Scene3D {
       this.planetWalk.active || this.planetTurret.active
         ? this.planetWalk.planet?.id || null
         : null;
+    const planetBases = [];
+    if (this.planetBases && this.planetBases.size > 0) {
+      for (const pb of this.planetBases.values()) {
+        const serialized = this.serializePlanetBase(pb);
+        if (serialized) planetBases.push(serialized);
+      }
+    }
     return {
       worldTime: getPlanetOrbitTime(),
       lobbyName: this.lobby?.name || 'Nostr Galaxy',
@@ -2626,6 +2838,7 @@ export class MainScene extends Scene3D {
       hostPos: { x: round2(refPos.x), y: round2(refPos.y), z: round2(refPos.z) },
       hostMode,
       hostPlanetId,
+      planetBases,
     };
   }
 
@@ -2652,6 +2865,11 @@ export class MainScene extends Scene3D {
     if (this.lobby) {
       if (data.lobbyName) this.lobby.name = data.lobbyName;
       if (Number.isFinite(data.maxPlayers)) this.lobby.maxPlayers = data.maxPlayers;
+    }
+    if (Array.isArray(data.planetBases)) {
+      for (let i = 0; i < data.planetBases.length; i += 1) {
+        this.applyRemotePlanetBaseSync(data.planetBases[i]);
+      }
     }
 
     if (!this.hasSyncedToHost && this.player) {
@@ -2812,7 +3030,9 @@ export class MainScene extends Scene3D {
         if (
           trusted.type === 'movement' ||
           trusted.type === 'shoot' ||
-          trusted.type === 'positionBeacon'
+          trusted.type === 'positionBeacon' ||
+          trusted.type === 'planetBaseSync' ||
+          trusted.type === 'planetBaseDestroyed'
         ) {
           this.connections.forEach((c) => {
             if (c !== conn && c.open) c.send(trusted);
@@ -2879,6 +3099,13 @@ export class MainScene extends Scene3D {
       this.hostHeardAt = performance.now();
       // The host runs the enemies here, so ours make way for the shared ones
       for (const id of [...this.enemies.keys()]) this.removeEnemy(id);
+      const ownPb = this.ownPlanetBase();
+      if (ownPb) {
+        const payload = this.serializePlanetBase(ownPb);
+        if (payload && conn.open) {
+          conn.send({ type: 'planetBaseSync', from: this.netId, data: payload });
+        }
+      }
       this.pushHudState(true);
     });
 
@@ -2957,6 +3184,19 @@ export class MainScene extends Scene3D {
       this.becomeHub();
     } else if (type === 'worldSync') {
       this.applyWorldSync(data);
+    } else if (type === 'planetBaseSync') {
+      if (from !== this.netId) {
+        this.applyRemotePlanetBaseSync(data);
+      }
+    } else if (type === 'planetBaseDestroyed') {
+      if (data?.pubkey && data.pubkey !== this.nostrPubKey) {
+        const pb = this.planetBases.get(data.pubkey);
+        if (pb) {
+          pb.dispose(this.third.scene);
+          this.planetBases.delete(data.pubkey);
+          this.pushHudState(true);
+        }
+      }
     } else if (type === 'positionBeacon') {
       if (from === this.netId) return;
       const pos = readVector(msg.position || data?.position);
@@ -5689,6 +5929,9 @@ export class MainScene extends Scene3D {
       if (pressed(keys.u) && this.planetTurret.base?.isOwn) {
         this.upgradeOwnPlanetBase();
       }
+      if (pressed(keys.j) && !this.planetTurret.isSpaceBase && this.planetTurret.base?.isOwn) {
+        this.recruitOwnPlanetGarrison();
+      }
       if (pressed(keys.x)) {
         this.broadcastPosition();
       }
@@ -5748,6 +5991,10 @@ export class MainScene extends Scene3D {
 
     if (pressed(keys.u)) {
       this.upgradeOwnPlanetBase();
+    }
+
+    if (pressed(keys.j)) {
+      this.recruitOwnPlanetGarrison();
     }
 
     if (pressed(keys.h)) {
@@ -5830,6 +6077,10 @@ export class MainScene extends Scene3D {
         this.upgradeOwnPlanetBase();
         return;
       }
+      if (action === 'recruitPlanetGarrison' && !this.planetTurret.isSpaceBase) {
+        this.recruitOwnPlanetGarrison();
+        return;
+      }
     }
     if (this.planetWalk.active) {
       if (action === 'enterPlanetBase') this.enterPlanetBase();
@@ -5837,6 +6088,7 @@ export class MainScene extends Scene3D {
       else if (action === 'leave') this.leavePlanet();
       else if (action === 'claimPlanetBase') this.occupyPlanetBase();
       else if (action === 'upgradePlanetBase') this.upgradeOwnPlanetBase();
+      else if (action === 'recruitPlanetGarrison') this.recruitOwnPlanetGarrison();
       else if (action === 'upgradePlanetShield') this.upgradePlanetShield();
       else if (action === 'repairShip') this.repairShip();
       return;

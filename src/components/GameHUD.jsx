@@ -41,6 +41,7 @@ const initialHud = {
   beaconActive: false,
   spaceBaseCost: 100,
   planetBaseCost: 300,
+  planetGarrisonCost: 50,
   onFoot: null,
   pilotCount: 1,
   lobby: null,
@@ -497,9 +498,25 @@ export const GameHUD = ({
             </div>
             <Alloy amount={hud.alloy} />
             <Meter label="Hull" value={hud.hp} pct={hpPct} color={hpColor} compact={compact} />
+            {!hud.onFoot.isSpaceBase && hud.onFoot.own && (
+              <div className={`${compact ? 'text-[9px]' : 'text-xs'} text-emerald-200`}>
+                🛡 Guards:{' '}
+                <span className="font-mono font-semibold text-emerald-300">
+                  {hud.onFoot.planetBaseGarrison ?? 0}/{hud.onFoot.planetBaseGarrisonMax ?? 6}
+                </span>
+              </div>
+            )}
             {hud.onFoot.mining && (
               <div className={`${compact ? 'text-[9px]' : 'text-[11px]'} truncate text-amber-200`}>
                 ⛏ {hud.onFoot.mining.oreName} (+{hud.onFoot.mining.alloyPerNode})
+              </div>
+            )}
+            {hud.onFoot.hasPlanetBase && (
+              <div className={`${compact ? 'text-[9px]' : 'text-xs'} text-emerald-200`}>
+                🛡 Guards:{' '}
+                <span className="font-mono font-semibold text-emerald-300">
+                  {hud.onFoot.planetBaseGarrison ?? 0}/{hud.onFoot.planetBaseGarrisonMax ?? 6}
+                </span>
               </div>
             )}
             {!compact && hud.onFoot.wildlife && (
@@ -534,6 +551,14 @@ export const GameHUD = ({
             )}
             <Alloy amount={hud.alloy} />
             <Meter label="Hull" value={hud.hp} pct={hpPct} color={hpColor} compact={compact} />
+            {!hud.onFoot.isSpaceBase && hud.onFoot.own && (
+              <div className={`${compact ? 'text-[9px]' : 'text-xs'} text-emerald-200`}>
+                🛡 Guards:{' '}
+                <span className="font-mono font-semibold text-emerald-300">
+                  {hud.onFoot.planetBaseGarrison ?? 0}/{hud.onFoot.planetBaseGarrisonMax ?? 6}
+                </span>
+              </div>
+            )}
             {!compact && !hud.onFoot.isSpaceBase && hud.onFoot.wildlife && (
               <div className="text-xs text-slate-300">
                 Wildlife:{' '}
@@ -740,17 +765,29 @@ export const GameHUD = ({
                   <Action
                     keyName="U"
                     label={`Upgrade turret (${hud.onFoot.planetBaseNextCost} alloy)`}
-                    touch={hud.touch}
+                    touch={compact}
                     disabled={hud.alloy < hud.onFoot.planetBaseNextCost}
                     onClick={() => onAction('upgradePlanetBase')}
                   />
                 )}
+                {!hud.onFoot.isSpaceBase &&
+                  hud.onFoot.own &&
+                  (hud.onFoot.planetBaseGarrison ?? 0) < (hud.onFoot.planetBaseGarrisonMax ?? 6) && (
+                    <Action
+                      keyName="J"
+                      label={`Deploy guard (${hud.planetGarrisonCost} alloy)`}
+                      touch={compact}
+                      disabled={hud.alloy < hud.planetGarrisonCost}
+                      onClick={() => onAction('recruitPlanetGarrison')}
+                    />
+                  )}
               </div>
               {!hud.touch && (
                 <div className={`flex items-center gap-3 whitespace-nowrap px-3.5 py-1.5 text-xs text-slate-300 ${PANEL}`}>
                   <span><Key>Mouse</Key> Aim</span>
                   <span>Hold <Key>F</Key> / Click Rapid Fire</span>
                   {!hud.onFoot.isSpaceBase && <span><Key>U</Key> Upgrade</span>}
+                  {!hud.onFoot.isSpaceBase && hud.onFoot.own && <span><Key>J</Key> Guard</span>}
                   <span><Key>E</Key> {hud.onFoot.isSpaceBase ? 'Exit gun' : 'Exit base'}</span>
                 </div>
               )}
@@ -798,6 +835,16 @@ export const GameHUD = ({
                     onClick={() => onAction('upgradePlanetBase')}
                   />
                 )}
+                {hud.onFoot.nearOwnPlanetBase &&
+                  (hud.onFoot.planetBaseGarrison ?? 0) < (hud.onFoot.planetBaseGarrisonMax ?? 6) && (
+                    <Action
+                      keyName="J"
+                      label={`Deploy guard (${hud.planetGarrisonCost} alloy)`}
+                      touch={compact}
+                      disabled={hud.alloy < hud.planetGarrisonCost}
+                      onClick={() => onAction('recruitPlanetGarrison')}
+                    />
+                  )}
                 {hud.onFoot.nearOwnPlanetBase && hud.planetShieldNextCost != null && (
                   <Action
                     keyName="H"
@@ -825,6 +872,7 @@ export const GameHUD = ({
                   <span><Key>F</Key> / Click Shoot</span>
                   <span><Key>O</Key> Base</span>
                   {hud.onFoot.nearPlanetBase && <span><Key>E</Key> Base gun</span>}
+                  {hud.onFoot.nearOwnPlanetBase && <span><Key>J</Key> Guard</span>}
                   <span><Key>U</Key> Upgrade</span>
                   <span><Key>X</Key> Ping position</span>
                   <span><Key>B</Key> Board (near ship)</span>

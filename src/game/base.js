@@ -9,6 +9,14 @@ export const STARTING_ALLOY = 40;
 /** Alloy required to construct a space base or a planetary base. */
 export const SPACE_BASE_COST = 100;
 export const PLANET_BASE_COST = 300;
+export const PLANET_GARRISON_MAX = 6;
+export const PLANET_GARRISON_COST = 50;
+
+export function clampGarrison(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(PLANET_GARRISON_MAX, Math.floor(n)));
+}
 /** Alloy to reach level 1, 2 and 3. */
 export const TURRET_COST = [20, 35, 60];
 

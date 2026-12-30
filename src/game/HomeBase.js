@@ -1,4 +1,14 @@
-import { MAX_LEVEL, STARTING_ALLOY, emptyBays, nextCost, parseTurrets, serializeTurrets } from './base.js';
+import {
+  MAX_LEVEL,
+  PLANET_GARRISON_COST,
+  PLANET_GARRISON_MAX,
+  STARTING_ALLOY,
+  clampGarrison,
+  emptyBays,
+  nextCost,
+  parseTurrets,
+  serializeTurrets,
+} from './base.js';
 import { BASE_SHIELD_MAX_LEVEL, getBaseShieldNextCost } from './baseCombat.js';
 
 function clampShieldLevel(level) {
@@ -24,7 +34,7 @@ export class HomeBase {
     this.place = null; // { x, y, z }
     this.createdAt = 0; // of the newest claim event this reflects
     this.unpublished = false;
-    this.planetBase = null; // { planetId, dir: { x, y, z }, bays: number[], createdAt, unpublished }
+    this.planetBase = null; // { planetId, dir: { x, y, z }, bays: number[], garrison: number, createdAt, unpublished }
     this.spaceShieldLevel = 0;
     this.planetShieldLevel = 0;
   }
@@ -71,6 +81,7 @@ export class HomeBase {
           : Array.isArray(saved.planetBase.bays)
           ? parseTurrets(serializeTurrets(saved.planetBase.bays))
           : [1, 0, 0, 0, 0, 0],
+        garrison: clampGarrison(saved.planetBase.garrison),
         createdAt: saved.planetBase.createdAt || 0,
         unpublished: Boolean(saved.planetBase.unpublished),
       };
@@ -97,6 +108,7 @@ export class HomeBase {
                 planetId: this.planetBase.planetId,
                 dir: this.planetBase.dir,
                 turrets: serializeTurrets(this.planetBase.bays),
+                garrison: clampGarrison(this.planetBase.garrison),
                 createdAt: this.planetBase.createdAt || 0,
                 unpublished: Boolean(this.planetBase.unpublished),
               }
@@ -140,20 +152,55 @@ export class HomeBase {
   }
 
   /** Creates or updates this pilot's planetary outpost independently of their space base. */
-  setPlanetBase(planetId, dir, bays = null, createdAt = 0, unpublished = true) {
+  setPlanetBase(planetId, dir, bays = null, createdAt = 0, unpublished = true, garrison = null) {
     const resolvedBays = Array.isArray(bays)
       ? parseTurrets(serializeTurrets(bays))
       : this.planetBase?.bays
       ? [...this.planetBase.bays]
       : [1, 0, 0, 0, 0, 0];
+    const resolvedGarrison =
+      garrison !== null && garrison !== undefined
+        ? clampGarrison(garrison)
+        : clampGarrison(this.planetBase?.garrison ?? 0);
     this.planetBase = {
       planetId,
       dir: { x: dir.x, y: dir.y, z: dir.z },
       bays: resolvedBays,
+      garrison: resolvedGarrison,
       createdAt,
       unpublished,
     };
     this.save();
+  }
+
+  /** Recruits an additional planetary base guard trooper (up to PLANET_GARRISON_MAX). */
+  recruitPlanetGarrison() {
+    if (!this.planetBase) {
+      return { ok: false, reason: 'Build a planetary base first' };
+    }
+    const current = clampGarrison(this.planetBase.garrison);
+    if (current >= PLANET_GARRISON_MAX) {
+      return {
+        ok: false,
+        reason: `Planetary garrison is at max capacity (${PLANET_GARRISON_MAX}/${PLANET_GARRISON_MAX})`,
+      };
+    }
+    if (this.alloy < PLANET_GARRISON_COST) {
+      return {
+        ok: false,
+        reason: `Need ${PLANET_GARRISON_COST - this.alloy} more alloy to deploy a guard (${PLANET_GARRISON_COST} alloy)`,
+      };
+    }
+    this.alloy -= PLANET_GARRISON_COST;
+    this.planetBase.garrison = current + 1;
+    this.planetBase.unpublished = true;
+    this.save();
+    return {
+      ok: true,
+      count: this.planetBase.garrison,
+      max: PLANET_GARRISON_MAX,
+      cost: PLANET_GARRISON_COST,
+    };
   }
 
   /** Returns the lowest-level planetary turret bay eligible for upgrade, or null. */

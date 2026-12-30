@@ -77,6 +77,7 @@ export const GAME_CONSTANTS = {
     NOSTR_SPACE_PLANET_BASE_D: 'NostrSpacePlanetBase',
     NOSTR_SPACE_PLANET_TAG: 'nostr-space-planet',
     NOSTR_SPACE_PLANET_DIR_TAG: 'nostr-space-planet-dir',
+    NOSTR_SPACE_GARRISON_TAG: 'garrison',
     NOSTR_SPACE_MOVEMENT_TAG: 'nostr-space-movement', // If ephemeral events are re-enabled
     NOSTR_SPACE_SHOOT_TAG: 'nostr-space-shoot', // If ephemeral events are re-enabled
     NOSTR_ASSETS_PUBKEY: '6c0fde2a3b2e481e21bdf09b377e0c3e5391bf0353db06ab37c88945a8a77402', // Keep if LNC still checks this, otherwise remove

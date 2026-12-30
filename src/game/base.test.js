@@ -53,6 +53,7 @@ test('HomeBase stores space base and planetary base independently and persists b
       planetId: 'orunia',
       dir: { x: 0, y: 1, z: 0 },
       bays: [1, 0, 0, 0, 0, 0],
+      garrison: 0,
       createdAt: 0,
       unpublished: true,
     });
@@ -85,6 +86,7 @@ test('HomeBase stores space base and planetary base independently and persists b
       planetId: 'veldor',
       dir: { x: 1, y: 0, z: 0 },
       bays: [1, 1, 0, 0, 0, 0],
+      garrison: 0,
       createdAt: 1700000000,
       unpublished: false,
     });
@@ -167,6 +169,81 @@ test('HomeBase.spend rejects insufficient alloy and deducts & persists when suff
     const afterReload = new HomeBase();
     afterReload.open('pubkey-spend');
     assert.equal(afterReload.alloy, 150);
+  } finally {
+    if (prevStorage === undefined) {
+      delete globalThis.localStorage;
+    } else {
+      globalThis.localStorage = prevStorage;
+    }
+  }
+});
+
+test('clampGarrison sanitizes values to [0, PLANET_GARRISON_MAX]', () => {
+  assert.equal(B.PLANET_GARRISON_MAX, 6);
+  assert.equal(B.PLANET_GARRISON_COST, 50);
+  assert.equal(B.clampGarrison(undefined), 0);
+  assert.equal(B.clampGarrison('bad'), 0);
+  assert.equal(B.clampGarrison(-4), 0);
+  assert.equal(B.clampGarrison('3'), 3);
+  assert.equal(B.clampGarrison(4.9), 4);
+  assert.equal(B.clampGarrison(99), B.PLANET_GARRISON_MAX);
+});
+
+test('HomeBase.recruitPlanetGarrison deducts alloy, enforces cap, and persists across reload', () => {
+  const store = new Map();
+  const prevStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+  };
+
+  try {
+    const home = new HomeBase();
+    home.open('pubkey-garrison');
+
+    // Cannot recruit before claiming a planetary base
+    const noBase = home.recruitPlanetGarrison();
+    assert.equal(noBase.ok, false);
+    assert.match(noBase.reason, /Build a planetary base first/);
+
+    home.setPlanetBase('orunia', { x: 0, y: 1, z: 0 });
+    home.alloy = 30;
+    const poor = home.recruitPlanetGarrison();
+    assert.equal(poor.ok, false);
+    assert.match(poor.reason, /Need 20 more alloy/);
+    assert.equal(home.planetBase.garrison, 0);
+
+    // Fund and recruit up to max capacity (6 * 50 = 300)
+    home.alloy = 350;
+    for (let i = 1; i <= B.PLANET_GARRISON_MAX; i += 1) {
+      const res = home.recruitPlanetGarrison();
+      assert.deepEqual(res, {
+        ok: true,
+        count: i,
+        max: B.PLANET_GARRISON_MAX,
+        cost: B.PLANET_GARRISON_COST,
+      });
+    }
+    assert.equal(home.alloy, 50);
+    assert.equal(home.planetBase.garrison, B.PLANET_GARRISON_MAX);
+    assert.equal(home.planetBase.unpublished, true);
+
+    // Further recruitment is rejected at max capacity
+    const full = home.recruitPlanetGarrison();
+    assert.equal(full.ok, false);
+    assert.match(full.reason, /max capacity/);
+    assert.equal(home.alloy, 50);
+
+    // Relocating planetary base with garrison omitted preserves the squad
+    home.setPlanetBase('brimstone', { x: 0, y: 0, z: 1 }, null, 1700000500, false);
+    assert.equal(home.planetBase.garrison, B.PLANET_GARRISON_MAX);
+
+    // Reload from storage verifies garrison persistence
+    const reloaded = new HomeBase();
+    reloaded.open('pubkey-garrison');
+    assert.equal(reloaded.planetBase.planetId, 'brimstone');
+    assert.equal(reloaded.planetBase.garrison, B.PLANET_GARRISON_MAX);
+    assert.equal(reloaded.alloy, 50);
   } finally {
     if (prevStorage === undefined) {
       delete globalThis.localStorage;
