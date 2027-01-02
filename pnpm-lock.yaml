@@ -8,9 +8,6 @@ importers:
 
   .:
     dependencies:
-      '@dgreenheck/ez-tree':
-        specifier: ^1.1.0
-        version: 1.1.0(three@0.188.0)
       '@lightninglabs/lnc-web':
         specifier: 0.3.5-alpha
         version: 0.3.5-alpha
@@ -199,11 +196,6 @@ packages:
   '@babel/types@7.29.20':
     resolution: {integrity: sha512-Ba/6lOf3owPUZdMZL2e28M8VRCJ9MTC8Kni0sIdTAneihvp+frPRIuVDBMktmpx2Wpk74ZH7OYQ+SZq+KN58Kg==}
     engines: {node: '>=6.9.0'}
-
-  '@dgreenheck/ez-tree@1.1.0':
-    resolution: {integrity: sha512-6pvS6hD6B6h00dm0SnkgYeT4ABU5Y1Z9M44p1tXiV5C0eKrQy2sKECXshoaUv0qAOqYVL68w/PwadUxDFDiHUg==}
-    peerDependencies:
-      three: '>=0.167'
 
   '@dimforge/rapier3d-compat@0.21.0':
     resolution: {integrity: sha512-tCl1HPGwOhn5aCQbgqWbOH+Nx/5fnr3IPAnzQuR7zIhC/raqi2yxC6LhvZqjdI2El5hQgY5RDAwDrAjAi2FdPA==}
@@ -2167,10 +2159,6 @@ snapshots:
     dependencies:
       '@babel/helper-string-parser': 7.29.20
       '@babel/helper-validator-identifier': 7.29.20
-
-  '@dgreenheck/ez-tree@1.1.0(three@0.188.0)':
-    dependencies:
-      three: 0.188.0
 
   '@dimforge/rapier3d-compat@0.21.0': {}
 

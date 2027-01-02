@@ -3,6 +3,7 @@ import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { TextSprite, TextTexture } from './TextSprite.js';
 import {
   createWeedMaterial,
+  getBiomeFloraProfile,
   getBiomeTreeGeometries,
   getBiomeWeedGeometries,
   getFracturedRockGeometries,
@@ -43,6 +44,36 @@ const _tiltM = new THREE.Matrix4();
 const _tiltQ = new THREE.Quaternion();
 const _tiltE = new THREE.Euler();
 const _sunTmp = new THREE.Vector3();
+const _slopeP1 = { x: 0, y: 0, z: 0 };
+const _slopeP2 = { x: 0, y: 0, z: 0 };
+
+/**
+ * Estimates local surface slope (rise / run, roughly tan(grade)) at unit sphere
+ * direction `p` using two orthogonal tangent finite differences on `planetHeight`.
+ */
+function computeSurfaceSlope(def, p, hCenter) {
+  const t1 = anyTangent(p);
+  // Orthogonal tangent t2 = p x t1 (unit length since p and t1 are orthonormal)
+  const t2x = p.y * t1.z - p.z * t1.y;
+  const t2y = p.z * t1.x - p.x * t1.z;
+  const t2z = p.x * t1.y - p.y * t1.x;
+
+  const eps = 0.036;
+  const invLen = 1 / Math.hypot(1, eps);
+
+  _slopeP1.x = (p.x + t1.x * eps) * invLen;
+  _slopeP1.y = (p.y + t1.y * eps) * invLen;
+  _slopeP1.z = (p.z + t1.z * eps) * invLen;
+
+  _slopeP2.x = (p.x + t2x * eps) * invLen;
+  _slopeP2.y = (p.y + t2y * eps) * invLen;
+  _slopeP2.z = (p.z + t2z * eps) * invLen;
+
+  const dh1 = planetHeight(def, _slopeP1) - hCenter;
+  const dh2 = planetHeight(def, _slopeP2) - hCenter;
+  const arcStep = Math.max(0.25, def.radius * eps);
+  return Math.hypot(dh1, dh2) / arcStep;
+}
 const _zenithDeep = new THREE.Color(0x0c1a40);
 const _slateCool = new THREE.Color(0x64748b);
 const _coastalIvory = new THREE.Color(0xfef9ec);
@@ -1200,35 +1231,43 @@ export function buildPlanetObject(def, sunDir) {
         }
       : {};
 
+    const floraProfile = getBiomeFloraProfile(pal.name);
+
     const treeMat = new THREE.MeshStandardMaterial({
-      color: pal.leafA,
+      color: floraProfile.tintCanopyWithPalette ? pal.leafA : 0xffffff,
       vertexColors: true,
       side: THREE.DoubleSide,
-      roughness: terrainMaps.prop.roughnessMap ? 0.92 : 0.85,
+      roughness: terrainMaps.prop.roughnessMap
+        ? Math.min(1, floraProfile.canopyRoughness + 0.06)
+        : floraProfile.canopyRoughness,
       metalness: 0.02,
-      envMapIntensity: 0.55,
-      flatShading: true,
+      emissive: floraProfile.emissiveHex,
+      emissiveIntensity: floraProfile.emissiveIntensity,
+      envMapIntensity: floraProfile.emissiveIntensity > 0 ? 0.85 : 0.55,
+      flatShading: floraProfile.flatShading,
       ...propPBR,
     });
-    applySubsurfaceScattering(treeMat, planetSunUniform, {
-      color: pal.leafB || pal.leafA,
-      intensity: 0.58,
-      power: 2.8,
-    });
+    if (floraProfile.useSubsurface) {
+      applySubsurfaceScattering(treeMat, planetSunUniform, {
+        color: pal.leafB || pal.leafA,
+        intensity: 0.58,
+        power: 2.8,
+      });
+    }
     applyPlanetDayNight(treeMat, planetSunUniform, {
-      nightFloor: 0.08,
+      nightFloor: floraProfile.nightFloor ?? 0.08,
       twilight: 0.22,
       timeUniform: planetTimeUniform,
-      cloudDapple: 0.1,
+      cloudDapple: floraProfile.emissiveIntensity > 0.8 ? 0.0 : 0.1,
     });
 
     const trunkMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       vertexColors: true,
-      roughness: 0.94,
+      roughness: floraProfile.trunkRoughness,
       metalness: 0.02,
       envMapIntensity: 0.45,
-      flatShading: true,
+      flatShading: floraProfile.flatShading,
       ...propPBR,
     });
     applyPlanetDayNight(trunkMat, planetSunUniform, {
@@ -1280,7 +1319,7 @@ export function buildPlanetObject(def, sunDir) {
       kind,
       radiusMult,
       heightMult,
-      { clusterFn = null, guardMult = 18 } = {}
+      { clusterFn = null, maxSlope = null, guardMult = 18 } = {}
     ) => {
       const mesh = new THREE.InstancedMesh(geometry, material, want);
       mesh.castShadow = kind === 'crystal';
@@ -1293,6 +1332,11 @@ export function buildPlanetObject(def, sunDir) {
         const p = unitOnSphere(r);
         const h = planetHeight(def, p);
         if (h < minH || h > maxH) continue;
+        let slope = 0;
+        if (maxSlope !== null) {
+          slope = computeSurfaceSlope(def, p, h);
+          if (slope > maxSlope) continue;
+        }
         if (clusterFn && guard < maxGuard * 0.85) {
           const clusterVal = clusterFn(p);
           const acceptProb = THREE.MathUtils.smoothstep(clusterVal, 0.0, 0.36);
@@ -1300,7 +1344,8 @@ export function buildPlanetObject(def, sunDir) {
         }
         const t = anyTangent(p);
         const s = (scaleMin + r() * (scaleMax - scaleMin)) * propScale;
-        const baseH = R + h - 0.1 * propScale;
+        const sink = (0.12 + slope * 0.45) * propScale;
+        const baseH = R + h - sink;
         mesh.setMatrixAt(count, standMatrix(p, t, baseH, s, _m4));
 
         const propEntry = {
@@ -1309,6 +1354,7 @@ export function buildPlanetObject(def, sunDir) {
           radius: radiusMult * s,
           height: heightMult * s,
           kind,
+          slope,
           baseH,
           scale: s,
           index: count,
@@ -1333,22 +1379,23 @@ export function buildPlanetObject(def, sunDir) {
       return mesh;
     };
 
-    // Procedural multi-branch trees from @dgreenheck/ez-tree clustered into natural groves & clearings
+    // Sculpted, climate-accurate procedural biome flora placed strictly on gentle slopes & climate elevation bands
     const { trunkGeo, leafGeo } = getBiomeTreeGeometries(pal.name);
     const leafMesh = scatter(
       leafGeo,
       treeMat,
-      55,
-      def.water + 0.35 * hScale,
-      2.5 * hScale,
-      0.75,
-      1.35,
+      floraProfile.count,
+      def.water + floraProfile.minAltOffset * hScale,
+      floraProfile.maxAlt * hScale,
+      floraProfile.scaleMin,
+      floraProfile.scaleMax,
       'tree',
-      0.55,
-      2.4,
-      { clusterFn: groveNoiseAt, guardMult: 36 }
+      floraProfile.collisionRadius,
+      floraProfile.collisionHeight,
+      { clusterFn: groveNoiseAt, maxSlope: floraProfile.maxSlope, guardMult: 56 }
     );
     leafMesh.name = 'planet-tree-leaves';
+    leafMesh.userData.floraArchetype = floraProfile.archetype;
     if (trunkGeo && leafMesh.count > 0) {
       const trunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, leafMesh.count);
       trunkMesh.name = 'planet-tree-trunks';
@@ -1467,7 +1514,7 @@ export function buildPlanetObject(def, sunDir) {
         cloudDapple: 0.1,
       });
       const perKind = 44;
-      const maxWeedGuard = perKind * 28;
+      const maxWeedGuard = perKind * 38;
       for (let g = 0; g < weedGeos.length; g += 1) {
         const wMesh = new THREE.InstancedMesh(weedGeos[g], weedMat, perKind);
         wMesh.name = `planet-weeds-${g}`;
@@ -1479,6 +1526,8 @@ export function buildPlanetObject(def, sunDir) {
           const p = unitOnSphere(r);
           const h = planetHeight(def, p);
           if (h < def.water + 0.22 * hScale || h > 2.35 * hScale) continue;
+          const wSlope = computeSurfaceSlope(def, p, h);
+          if (wSlope > 0.32) continue;
           if (wGuard < maxWeedGuard * 0.85) {
             const weedMask =
               groveNoiseAt(p) * 0.65 +
@@ -1487,7 +1536,7 @@ export function buildPlanetObject(def, sunDir) {
           }
           const t = anyTangent(p);
           const s = (0.75 + r() * 0.65) * propScale;
-          const baseH = R + h - 0.05 * propScale;
+          const baseH = R + h - (0.06 + wSlope * 0.22) * propScale;
           wMesh.setMatrixAt(wCount, standMatrix(p, t, baseH, s, _m4));
           wCount += 1;
         }

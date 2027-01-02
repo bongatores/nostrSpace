@@ -10,7 +10,6 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@dgreenheck/ez-tree": "^1.1.0",
     "@lightninglabs/lnc-web": "0.3.5-alpha",
     "@tailwindcss/vite": "^4.3.5",
     "animajs": "https://github.com/maxliebscher/animaJS/archive/refs/tags/v0.7.1.tar.gz",

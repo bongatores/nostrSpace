@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { buildPlanetObject, PlanetSystem } from './PlanetView.js';
 import { PLANET_DEFS, noise3D, planetHeight } from './planets.js';
-import { getFracturedRockGeometries } from './PlanetFoliage.js';
+import { getBiomeFloraProfile, getFracturedRockGeometries } from './PlanetFoliage.js';
 
 function createStandardShaderPayload() {
   return {
@@ -475,5 +475,46 @@ test('distant planets are immune to scene atmospheric fog and switch cleanly to 
     planet.update(0.016, def.radius + 1.0, surfPos);
     assert.ok(planet.waterMat.uniforms.uLocalFogDensity.value > 0.001);
     assert.equal(planet.waterMat.uniforms.uDistantBlend.value, 0);
+  }
+});
+
+test('climate-accurate planet flora respects slope limits and matches each biome climate', () => {
+  const sunDir = new THREE.Vector3(0.4, 0.8, 0.4).normalize();
+  const biomes = ['Meadow', 'Rust', 'Glacier', 'Volcanic', 'Amethyst', 'Oceanic', 'Desert'];
+
+  for (const biome of biomes) {
+    const def = PLANET_DEFS.find((d) => d.palette.name === biome);
+    assert.ok(def, `expected a ${biome} planet in PLANET_DEFS`);
+
+    const profile = getBiomeFloraProfile(biome);
+    const planet = buildPlanetObject(def, sunDir);
+    planet.ensureDetails();
+
+    const leafMesh = planet.spinGroup.getObjectByName('planet-tree-leaves');
+    assert.ok(leafMesh && leafMesh.isInstancedMesh, `${biome}: missing planet-tree-leaves`);
+    assert.equal(leafMesh.userData.floraArchetype, profile.archetype);
+
+    const floraProps = planet.surfaceProps.filter((p) => p.kind === 'tree');
+    assert.ok(floraProps.length > 0, `${biome}: expected at least some climate flora placed`);
+    for (const prop of floraProps) {
+      assert.ok(
+        prop.slope <= profile.maxSlope + 1e-6,
+        `${biome}: flora placed on too-steep slope ${prop.slope.toFixed(3)} > ${profile.maxSlope}`
+      );
+    }
+
+    if (profile.emissiveIntensity > 0) {
+      assert.ok(
+        leafMesh.material.emissiveIntensity > 0,
+        `${biome}: expected emissive glow on flora canopy`
+      );
+    }
+    if (!profile.tintCanopyWithPalette) {
+      assert.equal(
+        leafMesh.material.color.getHex(),
+        0xffffff,
+        `${biome}: non-tinted biome flora must keep white base color for climate vertex colors`
+      );
+    }
   }
 });
