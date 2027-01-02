@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { TextSprite, TextTexture } from './TextSprite.js';
 import { BAYS, bayAngle, clampGarrison, fireInterval } from './base.js';
 import { anyTangent, glideOnSphere, planetGround, planetLocalToWorldDir } from './planets.js';
+import { buildPlanetaryTrooper } from './AstronautModel.js';
 import {
   getMaterial,
   createBeveledSlab,
@@ -27,33 +28,6 @@ const _guardWorld = new THREE.Vector3();
 const _muzzleWorld = new THREE.Vector3();
 const _shotDir = new THREE.Vector3();
 const _invBaseMat = new THREE.Matrix4();
-
-let _sharedGuardGeos = null;
-
-/** Shared low-poly guard geometries cached once so deploying guards allocates zero GPU buffers. */
-function getGuardGeometries() {
-  if (_sharedGuardGeos) return _sharedGuardGeos;
-  const ring = new THREE.RingGeometry(0.3, 0.4, 12);
-  ring.rotateX(-Math.PI / 2);
-  const geos = {
-    torso: new THREE.BoxGeometry(0.32, 0.4, 0.22),
-    chestStrip: new THREE.BoxGeometry(0.24, 0.06, 0.24),
-    pauldron: new THREE.BoxGeometry(0.12, 0.12, 0.18),
-    pack: new THREE.BoxGeometry(0.22, 0.28, 0.12),
-    helmet: new THREE.SphereGeometry(0.165, 8, 6),
-    visor: new THREE.BoxGeometry(0.21, 0.085, 0.08),
-    leg: new THREE.BoxGeometry(0.11, 0.34, 0.12),
-    arm: new THREE.BoxGeometry(0.095, 0.28, 0.1),
-    rifleBody: new THREE.BoxGeometry(0.08, 0.11, 0.42),
-    rifleGlow: new THREE.BoxGeometry(0.05, 0.04, 0.26),
-    ring,
-  };
-  for (const geo of Object.values(geos)) {
-    geo.userData.sharedGeo = true;
-  }
-  _sharedGuardGeos = geos;
-  return geos;
-}
 
 function normalizeAngleDelta(delta) {
   let d = delta;
@@ -203,6 +177,7 @@ export class PlanetBaseView {
 
     const accentHex = this.isOwn ? 0x34d399 : 0xa78bfa;
     const labelColor = this.isOwn ? '#34d399' : '#a78bfa';
+    this._accentHex = accentHex;
     this._labelColor = labelColor;
 
     this._padMat = getMaterial('paintedMetal', {
@@ -256,25 +231,6 @@ export class PlanetBaseView {
       emissive: 0x38bdf8,
       emissiveIntensity: 1.45,
       isMobile: this.isMobile,
-    });
-    this._guardArmorMat = getMaterial('ceramicHull', {
-      color: this.isOwn ? 0xe2e8f0 : 0xd8d2f8,
-      roughness: 0.38,
-      metalness: 0.22,
-      isMobile: this.isMobile,
-    });
-    this._guardDarkMat = getMaterial('carbon', {
-      color: 0x1e293b,
-      roughness: 0.54,
-      metalness: 0.36,
-      isMobile: this.isMobile,
-    });
-    this._guardRingMat = new THREE.MeshBasicMaterial({
-      color: accentHex,
-      transparent: true,
-      opacity: 0.48,
-      depthWrite: false,
-      side: THREE.DoubleSide,
     });
 
     this.group = new THREE.Group();
@@ -537,93 +493,20 @@ export class PlanetBaseView {
   }
 
   _buildGuardMesh() {
-    const g = getGuardGeometries();
-    const isMob = this.isMobile;
-    const root = new THREE.Group();
-
-    const torso = new THREE.Mesh(g.torso, this._guardArmorMat);
-    torso.position.set(0, 0.56, 0);
-    root.add(torso);
-
-    if (!isMob) {
-      const chestStrip = new THREE.Mesh(g.chestStrip, this._accentMat);
-      chestStrip.position.set(0, 0.6, 0.01);
-      root.add(chestStrip);
-
-      for (const side of [-1, 1]) {
-        const pauldron = new THREE.Mesh(g.pauldron, this._trimMat);
-        pauldron.position.set(side * 0.21, 0.71, 0);
-        root.add(pauldron);
-      }
-
-      const pack = new THREE.Mesh(g.pack, this._guardDarkMat);
-      pack.position.set(0, 0.58, -0.16);
-      root.add(pack);
-    }
-
-    const helmet = new THREE.Mesh(g.helmet, this._guardArmorMat);
-    helmet.position.set(0, 0.88, 0.01);
-    root.add(helmet);
-
-    const visor = new THREE.Mesh(g.visor, this._accentMat);
-    visor.position.set(0, 0.89, 0.125);
-    root.add(visor);
-
-    const legL = new THREE.Group();
-    legL.position.set(-0.09, 0.35, 0);
-    const legLMesh = new THREE.Mesh(g.leg, this._guardDarkMat);
-    legLMesh.position.y = -0.17;
-    legL.add(legLMesh);
-    root.add(legL);
-
-    const legR = new THREE.Group();
-    legR.position.set(0.09, 0.35, 0);
-    const legRMesh = new THREE.Mesh(g.leg, this._guardDarkMat);
-    legRMesh.position.y = -0.17;
-    legR.add(legRMesh);
-    root.add(legR);
-
-    const armL = new THREE.Group();
-    armL.position.set(-0.21, 0.67, 0);
-    if (!isMob) {
-      const armLMesh = new THREE.Mesh(g.arm, this._trimMat);
-      armLMesh.position.y = -0.12;
-      armL.add(armLMesh);
-      root.add(armL);
-    }
-
-    const armR = new THREE.Group();
-    armR.position.set(0.21, 0.67, 0.05);
-    if (!isMob) {
-      const armRMesh = new THREE.Mesh(g.arm, this._trimMat);
-      armRMesh.position.y = -0.1;
-      armR.add(armRMesh);
-    }
-
-    const rifle = new THREE.Group();
-    rifle.position.set(0, -0.12, 0.18);
-    const rifleBody = new THREE.Mesh(g.rifleBody, this._guardDarkMat);
-    rifle.add(rifleBody);
-    const rifleGlow = new THREE.Mesh(g.rifleGlow, this._accentMat);
-    rifleGlow.position.set(0, 0.04, 0.16);
-    rifle.add(rifleGlow);
-    armR.add(rifle);
-    root.add(armR);
-
-    const ring = new THREE.Mesh(g.ring, this._guardRingMat);
-    ring.position.y = 0.04;
-    root.add(ring);
-
-    if (!isMob) {
-      root.traverse((obj) => {
-        if (obj.isMesh && !obj.material?.transparent) {
-          obj.castShadow = true;
-          obj.receiveShadow = true;
-        }
-      });
-    }
-
-    return { root, parts: { legL, legR, armL, armR, rifle } };
+    const isOwn = this.isOwn;
+    const trooper = buildPlanetaryTrooper({
+      suitColor: isOwn ? 0xdbe6f2 : 0xe2dcf7,
+      secondaryColor: isOwn ? 0x3b4d66 : 0x4c3f78,
+      accentColor: this._accentHex,
+      visorColor: isOwn ? 0x38bdf8 : 0xc084fc,
+      rifleRailColor: isOwn ? 0x38f9d7 : 0xc084fc,
+      rifleMuzzleColor: isOwn ? 0x67e8f9 : 0xe9d5ff,
+      ringColor: this._accentHex,
+      ringOpacity: 0.44,
+      scale: 0.58,
+      isMobile: this.isMobile,
+    });
+    return { root: trooper.root, trooper, parts: trooper.parts };
   }
 
   _placeGuardOnSurface(guard) {
@@ -656,27 +539,29 @@ export class PlanetBaseView {
     const changed = next !== this.garrisonCount || !this.label;
     this.garrisonCount = next;
 
-    // Grow or shrink guard pool without reallocating shared geometries/materials
+    // Grow or shrink guard pool cleanly
     while (this.guards.length > next) {
       const removed = this.guards.pop();
       this.garrisonGroup.remove(removed.root);
+      removed.trooper?.dispose?.();
     }
 
     while (this.guards.length < next) {
       const idx = this.guards.length;
-      const { root, parts } = this._buildGuardMesh();
+      const { root, trooper, parts } = this._buildGuardMesh();
       const angle = (idx / Math.max(1, next)) * Math.PI * 2 + 0.35;
       const patrolRadius = idx % 2 === 0 ? 4.85 : 6.05;
       const dirSign = idx % 2 === 0 ? 1 : -1;
       const guard = {
         idx,
         root,
+        trooper,
         parts,
         angle,
         patrolRadius,
         patrolSpeed: (0.21 + (idx % 3) * 0.045) * dirSign,
         yaw: angle + (dirSign > 0 ? Math.PI : 0),
-        walkPhase: idx * 1.4,
+        aimPitch: 0,
         fireCooldown: 0.45 + (idx % 4) * 0.3,
         recoil: 0,
       };
@@ -699,8 +584,8 @@ export class PlanetBaseView {
   }
 
   /**
-   * Patrols friendly guard troopers around the outpost perimeter, animates their stride,
-   * and fires defensive plasma bolts at nearby hostile wildlife, Citadel troopers, or raiders.
+   * Patrols friendly guard troopers around the outpost perimeter, animates their articulated
+   * 2-segment stride and two-handed plasma carbine aim/recoil, and fires defensive bolts.
    */
   updateGarrison(dt, _now, { enemies = null, wildlifeHostiles = null, citadelTroopers = null, onFireBolt = null } = {}) {
     if (!this.guards.length) return;
@@ -745,7 +630,7 @@ export class PlanetBaseView {
           if (dSq < trooperRangeSq && dSq < bestDistSq) {
             bestDistSq = dSq;
             _worldTarget.copy(t.worldPos);
-            if (t.worldUp) _worldTarget.addScaledVector(t.worldUp, 0.55);
+            if (t.worldUp) _worldTarget.addScaledVector(t.worldUp, 0.45);
             hasTarget = true;
           }
         }
@@ -764,12 +649,13 @@ export class PlanetBaseView {
         }
       }
 
-      // Patrol around perimeter; slow down to steady aim while engaging hostiles
+      // Patrol around perimeter; slow down to steady two-handed aim while engaging hostiles
       const moveScale = hasTarget ? 0.32 : 1.0;
       g.angle += g.patrolSpeed * moveScale * stepDt;
-      g.walkPhase += (hasTarget ? 4.2 : 7.4) * stepDt;
+      const linearSpeed = Math.abs(g.patrolSpeed) * g.patrolRadius * moveScale;
 
       let desiredYaw;
+      let targetPitch = 0;
       if (hasTarget) {
         _localTarget.copy(_worldTarget).applyMatrix4(_invBaseMat);
         const dx = _localTarget.x - g.root.position.x;
@@ -777,37 +663,42 @@ export class PlanetBaseView {
         desiredYaw = Math.atan2(dx, dz);
 
         const horizDist = Math.max(0.5, Math.hypot(dx, dz));
-        const dy = _localTarget.y - (g.root.position.y + 0.65);
-        const pitch = THREE.MathUtils.clamp(-Math.atan2(dy, horizDist), -0.95, 0.35);
-        g.parts.armR.rotation.x = THREE.MathUtils.lerp(g.parts.armR.rotation.x, pitch, Math.min(1, stepDt * 10));
+        const dy = _localTarget.y - (g.root.position.y + 0.42);
+        // Positive aimPitch tilts the articulated two-handed rifle upward toward aerial threats
+        targetPitch = THREE.MathUtils.clamp(Math.atan2(dy, horizDist), -0.45, 0.7);
       } else {
         // Tangent heading along circular patrol path: d/dtheta (cos t, sin t) = (-sin t, cos t)
         const sign = g.patrolSpeed >= 0 ? 1 : -1;
         desiredYaw = Math.atan2(-Math.sin(g.angle) * sign, Math.cos(g.angle) * sign);
-        g.parts.armR.rotation.x = THREE.MathUtils.lerp(g.parts.armR.rotation.x, 0, Math.min(1, stepDt * 8));
       }
 
+      g.aimPitch = THREE.MathUtils.lerp(g.aimPitch, targetPitch, Math.min(1, stepDt * 9));
       const yawDelta = normalizeAngleDelta(desiredYaw - g.yaw);
       g.yaw += yawDelta * Math.min(1, stepDt * (hasTarget ? 10 : 6));
       this._placeGuardOnSurface(g);
 
-      // Walk stride and rifle recoil animation
-      const stride = Math.sin(g.walkPhase) * (hasTarget ? 0.25 : 0.55);
-      g.parts.legL.rotation.x = stride;
-      g.parts.legR.rotation.x = -stride;
-      g.parts.armL.rotation.x = -stride * 0.5;
-      g.parts.rifle.position.z = 0.18 - g.recoil * 0.1;
+      // Drive articulated 2-segment stride, two-handed plasma carbine stance, aim pitch & recoil
+      g.trooper.animate(stepDt, linearSpeed * 2.1, false, {
+        armed: true,
+        recoil: g.recoil,
+        pitch: g.aimPitch,
+      });
 
       if (hasTarget && onFireBolt && g.fireCooldown <= 0 && Math.abs(yawDelta) < 0.45) {
         g.fireCooldown = 1.15 + (g.idx % 3) * 0.2 + Math.random() * 0.25;
         g.recoil = 1.0;
-        _muzzleWorld
-          .set(g.root.position.x, g.root.position.y + 0.68, g.root.position.z)
-          .applyMatrix4(this.group.matrixWorld);
+        g.root.updateMatrixWorld(true);
+        if (g.trooper.muzzle) {
+          g.trooper.muzzle.getWorldPosition(_muzzleWorld);
+        } else {
+          _muzzleWorld
+            .set(g.root.position.x, g.root.position.y + 0.44, g.root.position.z)
+            .applyMatrix4(this.group.matrixWorld);
+        }
         _shotDir.copy(_worldTarget).sub(_muzzleWorld);
         if (_shotDir.lengthSq() > 1e-6) {
           _shotDir.normalize();
-          onFireBolt(_muzzleWorld.clone().addScaledVector(_shotDir, 0.55), _shotDir.clone(), this);
+          onFireBolt(_muzzleWorld.clone().addScaledVector(_shotDir, 0.14), _shotDir.clone(), this);
         }
       }
     }
@@ -920,7 +811,7 @@ export class PlanetBaseView {
   dispose(scene) {
     if (scene) scene.remove(this.group);
     const disposeMat = (m) => {
-      if (!m || m.userData?.gfxRole) return;
+      if (!m || m.userData?.gfxRole || m.userData?.sharedMat) return;
       if (m.map && !m.map.userData?.sharedPBR) m.map.dispose();
       m.dispose?.();
     };

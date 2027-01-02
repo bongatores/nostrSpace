@@ -4,10 +4,14 @@ import * as THREE from 'three';
 import {
   DEFAULT_ASTRONAUT_HEIGHT,
   buildDetailedProceduralAstronaut,
+  buildPlasmaCarbineRifle,
+  buildPlanetaryTrooper,
   createAstronautAnimationController,
 } from './AstronautModel.js';
 import { buildAstronaut, createAstronautMesh } from './BaseView.js';
 import { PlanetWalk } from './PlanetWalk.js';
+import { PlanetBaseView } from './PlanetBaseView.js';
+import { EnemyCityView } from './EnemyCityView.js';
 import { PLANET_DEFS } from './planets.js';
 
 test('buildDetailedProceduralAstronaut builds articulated 2-segment EVA suit grounded at y=0 facing +Z', () => {
@@ -233,4 +237,120 @@ test('BaseView buildAstronaut & PlanetWalk mount rifle in gunMount and drive arm
   assert.ok(Math.abs(direction.length() - 1) < 1e-4, 'shoot direction should be normalized');
 
   walk.leave(scene);
+});
+
+test('buildPlasmaCarbineRifle and buildPlanetaryTrooper build batched PBR articulated troops holding rifles in both hands', () => {
+  const rifle = buildPlasmaCarbineRifle({ railColor: 0x38f9d7, batchStatic: true });
+  assert.equal(rifle.group.name, 'plasma-carbine-rifle');
+  assert.equal(rifle.muzzle.name, 'rifle-muzzle');
+  assert.strictEqual(rifle.muzzle.parent, rifle.group);
+  let rifleMeshes = 0;
+  rifle.group.traverse((o) => {
+    if (o.isMesh) rifleMeshes += 1;
+  });
+  assert.ok(rifleMeshes <= 7, `batched plasma carbine should stay <= 7 meshes, got ${rifleMeshes}`);
+
+  const trooper = buildPlanetaryTrooper({
+    suitColor: 0xdbe6f2,
+    secondaryColor: 0x3b4d66,
+    accentColor: 0x34d399,
+    visorColor: 0x38bdf8,
+    scale: 0.58,
+  });
+
+  assert.equal(trooper.root.userData.isPlanetaryTrooper, true);
+  assert.strictEqual(trooper.blaster.parent, trooper.parts.gunMount);
+  assert.strictEqual(trooper.parts.gunMount.parent, trooper.parts.rightHand);
+  assert.ok(trooper.parts.visor.material instanceof THREE.MeshPhysicalMaterial);
+  assert.ok(trooper.armorMeshes.length >= 2, 'armorMeshes must be populated for hit flash');
+
+  // Grounded at y=0 and human-scaled matching the player (~0.60-0.75u tall at scale 0.58)
+  trooper.root.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(trooper.root);
+  assert.ok(Math.abs(box.min.y) < 0.03, `trooper boots must sit near y=0, got ${box.min.y}`);
+  assert.ok(
+    box.max.y >= 0.55 && box.max.y <= 0.85,
+    `trooper height must match player scale (~0.63u), got ${box.max.y}`
+  );
+
+  // Per-bone batching keeps articulated trooper mesh count lean
+  let meshCount = 0;
+  trooper.root.traverse((o) => {
+    if (o.isMesh) meshCount += 1;
+  });
+  assert.ok(meshCount <= 36, `expected bone-batched trooper <= 36 meshes, got ${meshCount}`);
+
+  // Frame-1 pre-settled two-handed stance holds plasma carbine aimed forward +Z
+  const gunQuat = new THREE.Quaternion();
+  trooper.parts.gunMount.getWorldQuaternion(gunQuat);
+  const gunFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(gunQuat).normalize();
+  assert.ok(gunFwd.z > 0.9, `expected trooper rifle aimed forward +Z, got ${gunFwd.toArray()}`);
+
+  // Patrol stride animates articulated knees & hips while firing kicks recoil
+  const prevKnee = trooper.parts.leftKnee.rotation.x;
+  for (let i = 0; i < 12; i += 1) {
+    trooper.animate(0.05, 3.2, false, { armed: true, recoil: i === 6 ? 1 : 0, pitch: 0.25 });
+  }
+  assert.notEqual(trooper.parts.leftKnee.rotation.x, prevKnee, 'trooper knees must animate while patrolling');
+  trooper.dispose();
+});
+
+test('PlanetBaseView guards and EnemyCityView Citadel troopers hold plasma rifles and fire from rifle muzzle', () => {
+  const planet = PLANET_DEFS[0];
+  const baseView = new PlanetBaseView({
+    pubkey: 'pilot-guard-test',
+    ownerName: 'Nova',
+    planetDef: planet,
+    localDir: { x: 0, y: 1, z: 0 },
+    bays: [1, 0, 0, 0, 0, 0],
+    garrison: 2,
+    isOwn: true,
+    isMobile: false,
+  });
+
+  assert.equal(baseView.guards.length, 2);
+  const guard = baseView.guards[0];
+  assert.ok(guard.trooper && guard.trooper.blaster && guard.trooper.muzzle);
+  assert.strictEqual(guard.trooper.blaster.parent, guard.parts.gunMount);
+
+  // Fire at a nearby hostile target and verify shot originates at rifle muzzle
+  baseView.syncToPlanet();
+  baseView.group.updateMatrixWorld(true);
+  const guardWorld = guard.root.position.clone().applyMatrix4(baseView.group.matrixWorld);
+  const targetPos = guardWorld.clone().add(new THREE.Vector3(6, 1.5, 0));
+  guard.fireCooldown = 0;
+  let fired = null;
+  for (let i = 0; i < 20 && !fired; i += 1) {
+    baseView.updateGarrison(0.05, 1000 + i * 50, {
+      wildlifeHostiles: [{ worldPos: targetPos, worldUp: new THREE.Vector3(0, 1, 0) }],
+      onFireBolt: (origin, dir) => {
+        fired = { origin, dir };
+      },
+    });
+  }
+  assert.ok(fired, 'friendly guard should acquire and fire at nearby hostile');
+  const muzzlePos = guard.trooper.muzzle.getWorldPosition(new THREE.Vector3());
+  assert.ok(
+    fired.origin.distanceTo(muzzlePos) < 0.25,
+    `guard bolt must originate at rifle muzzle, dist=${fired.origin.distanceTo(muzzlePos)}`
+  );
+  baseView.dispose();
+
+  // Enemy Citadel troopers on Brimstone
+  const brimstone = PLANET_DEFS.find((p) => p.id === 'brimstone') || PLANET_DEFS[0];
+  const scene = new THREE.Scene();
+  const city = new EnemyCityView(brimstone, scene, { isMobile: false, seed: 77 });
+  assert.ok(city.troopers.length >= 4, 'Citadel should spawn articulated troopers');
+  const ct = city.troopers[0];
+  assert.ok(ct.trooper && ct.trooper.blaster && ct.trooper.muzzle);
+  assert.strictEqual(ct.trooper.blaster.parent, ct.parts.gunMount);
+
+  // Hit-flash toggles cleanly and restores original PBR materials
+  const origMats = ct.parts.bodyMeshes.map((m) => m.material);
+  city._applyTrooperFlash(ct, true);
+  assert.equal(ct.parts.bodyMeshes[0].material, city._hitFlashMat);
+  city._applyTrooperFlash(ct, false);
+  ct.parts.bodyMeshes.forEach((m, i) => assert.strictEqual(m.material, origMats[i]));
+
+  city.dispose();
 });

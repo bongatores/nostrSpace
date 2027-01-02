@@ -18,6 +18,7 @@ import {
   stepCitadelRegen,
 } from './enemyCityLogic.js';
 import { getCitadelFacadeMaps } from './ProceduralMaterials.js';
+import { buildPlanetaryTrooper } from './AstronautModel.js';
 import {
   getMaterial,
   createBeveledSlab,
@@ -175,31 +176,6 @@ function segmentToSegmentDistSq(p1x, p1y, p1z, q1x, q1y, q1z, p2x, p2y, p2z, q2x
   return { distSq: dx * dx + dy * dy + dz * dz, s };
 }
 
-/** Shared low-poly unit geometries for troopers so spawning allocates zero GPU buffers. */
-let _sharedTrooperGeo = null;
-function getTrooperGeometries() {
-  if (_sharedTrooperGeo) return _sharedTrooperGeo;
-  const barrel = new THREE.CylinderGeometry(0.036, 0.044, 0.52, 6);
-  barrel.rotateX(Math.PI / 2);
-  const ring = new THREE.RingGeometry(0.36, 0.45, 16);
-  ring.rotateX(-Math.PI / 2);
-  _sharedTrooperGeo = {
-    torso: new THREE.BoxGeometry(0.34, 0.4, 0.24),
-    chestStrip: new THREE.BoxGeometry(0.18, 0.09, 0.26),
-    pauldron: new THREE.BoxGeometry(0.14, 0.14, 0.24),
-    pack: new THREE.BoxGeometry(0.24, 0.3, 0.14),
-    helmet: new THREE.BoxGeometry(0.24, 0.24, 0.26),
-    visor: new THREE.BoxGeometry(0.22, 0.075, 0.06),
-    leg: new THREE.BoxGeometry(0.11, 0.36, 0.13),
-    arm: new THREE.BoxGeometry(0.095, 0.28, 0.11),
-    rifleBody: new THREE.BoxGeometry(0.08, 0.1, 0.36),
-    rifleBarrel: barrel,
-    rifleGlow: new THREE.BoxGeometry(0.04, 0.045, 0.44),
-    ring,
-  };
-  return _sharedTrooperGeo;
-}
-
 /**
  * 3D view & live combat controller for Brimstone's fortified Crimson Enemy Citadel City
  * and Ground Garrison Army, anchored to Brimstone's rotating local frame.
@@ -333,34 +309,8 @@ export class EnemyCityView {
       emissiveIntensity: 2.2,
       isMobile: this.isMobile,
     });
-    this._trooperArmorMat = getMaterial('paintedMetal', {
-      color: 0x2b121c,
-      roughness: 0.42,
-      metalness: 0.62,
-      rimColor: 0xff3b5c,
-      rimIntensity: 0.42,
-      hullMaps: false,
-      isMobile: this.isMobile,
-    });
-    this._trooperTrimMat = getMaterial('paintedMetal', {
-      color: 0x6b172c,
-      roughness: 0.4,
-      metalness: 0.54,
-      hullMaps: false,
-      isMobile: this.isMobile,
-    });
 
     // Instance-owned transparent & custom shader materials
-    this._trooperRingMat = this._trackMat(
-      new THREE.MeshBasicMaterial({
-        color: 0xff2a4b,
-        transparent: true,
-        opacity: 0.58,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      })
-    );
     this._beamMat = this._trackMat(
       new THREE.MeshBasicMaterial({
         color: 0xff2a4b,
@@ -817,95 +767,32 @@ export class EnemyCityView {
   }
 
   _buildTrooperMesh() {
-    const g = getTrooperGeometries();
-    const isMob = this.isMobile;
-    const root = new THREE.Group();
-    const bodyMeshes = [];
-
-    const torso = new THREE.Mesh(g.torso, this._trooperArmorMat);
-    torso.position.set(0, 0.56, 0);
-    root.add(torso);
-    bodyMeshes.push(torso);
-
-    if (!isMob) {
-      const chestStrip = new THREE.Mesh(g.chestStrip, this._crimsonGlowMat);
-      chestStrip.position.set(0, 0.6, 0.01);
-      root.add(chestStrip);
-
-      for (const side of [-1, 1]) {
-        const pauldron = new THREE.Mesh(g.pauldron, this._trooperTrimMat);
-        pauldron.position.set(side * 0.22, 0.72, 0);
-        root.add(pauldron);
-      }
-
-      const pack = new THREE.Mesh(g.pack, this._obsidianMat);
-      pack.position.set(0, 0.58, -0.17);
-      root.add(pack);
-    }
-
-    const helmet = new THREE.Mesh(g.helmet, this._trooperArmorMat);
-    helmet.position.set(0, 0.89, 0.01);
-    root.add(helmet);
-    bodyMeshes.push(helmet);
-
-    const visor = new THREE.Mesh(g.visor, this._crimsonGlowMat);
-    visor.position.set(0, 0.9, 0.13);
-    root.add(visor);
-
-    const legL = new THREE.Group();
-    legL.position.set(-0.095, 0.36, 0);
-    const legLMesh = new THREE.Mesh(g.leg, this._obsidianMat);
-    legLMesh.position.y = -0.18;
-    legL.add(legLMesh);
-    root.add(legL);
-
-    const legR = new THREE.Group();
-    legR.position.set(0.095, 0.36, 0);
-    const legRMesh = new THREE.Mesh(g.leg, this._obsidianMat);
-    legRMesh.position.y = -0.18;
-    legR.add(legRMesh);
-    root.add(legR);
-
-    const armL = new THREE.Group();
-    armL.position.set(-0.22, 0.68, 0);
-    if (!isMob) {
-      const armLMesh = new THREE.Mesh(g.arm, this._trooperTrimMat);
-      armLMesh.position.y = -0.12;
-      armL.add(armLMesh);
-      root.add(armL);
-    }
-
-    const armR = new THREE.Group();
-    armR.position.set(0.22, 0.68, 0.06);
-    if (!isMob) {
-      const armRMesh = new THREE.Mesh(g.arm, this._trooperTrimMat);
-      armRMesh.position.y = -0.1;
-      armR.add(armRMesh);
-    }
-
-    // Glowing red plasma rifle
-    const rifle = new THREE.Group();
-    rifle.position.set(0, -0.14, 0.2);
-    const rifleBody = new THREE.Mesh(g.rifleBody, this._obsidianMat);
-    rifle.add(rifleBody);
-    if (!isMob) {
-      const rifleBarrel = new THREE.Mesh(g.rifleBarrel, this._steelMat);
-      rifleBarrel.position.set(0, 0.01, 0.28);
-      rifle.add(rifleBarrel);
-    }
-    const rifleGlow = new THREE.Mesh(g.rifleGlow, this._crimsonGlowMat);
-    rifleGlow.position.set(0, 0.04, 0.18);
-    rifle.add(rifleGlow);
-    armR.add(rifle);
-    root.add(armR);
-
-    const threatRing = new THREE.Mesh(g.ring, this._trooperRingMat);
-    threatRing.position.y = 0.04;
-    root.add(threatRing);
+    const trooper = buildPlanetaryTrooper({
+      suitColor: 0x2d1e28,
+      secondaryColor: 0x6e182e,
+      accentColor: 0xff2a4b,
+      visorColor: 0xff1e42,
+      rifleBodyColor: 0x161118,
+      rifleTrimColor: 0x4b2434,
+      rifleRailColor: 0xff2a4b,
+      rifleMuzzleColor: 0xff7a90,
+      ringColor: 0xff2a4b,
+      ringOpacity: 0.54,
+      ringAdditive: true,
+      rimColor: 0xff3b5c,
+      rimIntensity: 0.42,
+      scale: 0.62,
+      isMobile: this.isMobile,
+    });
 
     return {
-      root,
-      parts: { legL, legR, armL, armR, rifle, bodyMeshes, threatRing },
+      root: trooper.root,
+      trooper,
+      parts: {
+        ...trooper.parts,
+        bodyMeshes: trooper.armorMeshes,
+        threatRing: trooper.ring,
+      },
     };
   }
 
@@ -939,7 +826,7 @@ export class EnemyCityView {
     resolveSurfacePropCollisions(up, 0, def, this._surfaceColliders, 0.55, now);
     tangentOnSphere(up, forward);
 
-    const { root, parts } = this._buildTrooperMesh();
+    const { root, trooper: rig, parts } = this._buildTrooperMesh();
     this.group.add(root);
 
     const trooper = {
@@ -953,7 +840,7 @@ export class EnemyCityView {
       forward,
       speed: 4.4,
       patrolSpeed: 2.3,
-      phase: (idx * 1.7) % (Math.PI * 2),
+      aimPitch: 0,
       wanderTimer: 1.5 + (idx % 4) * 0.7,
       turnRate: (idx % 2 === 0 ? 1 : -1) * 0.45,
       strafeSign: idx % 2 === 0 ? 1 : -1,
@@ -965,6 +852,7 @@ export class EnemyCityView {
       worldPos: new THREE.Vector3(),
       worldUp: new THREE.Vector3(0, 1, 0),
       mesh: root,
+      trooper: rig,
       parts,
     };
 
@@ -1058,7 +946,8 @@ export class EnemyCityView {
     trooper.flashing = active;
     const meshes = trooper.parts?.bodyMeshes || [];
     for (let i = 0; i < meshes.length; i += 1) {
-      meshes[i].material = active ? this._hitFlashMat : this._trooperArmorMat;
+      const m = meshes[i];
+      m.material = active ? this._hitFlashMat : m.userData._origMat || m.material;
     }
   }
 
@@ -1225,14 +1114,26 @@ export class EnemyCityView {
           onPlayerHit(TROOPER_MELEE_DAMAGE, 'Citadel Trooper');
         }
 
-        // Ranged crimson plasma rifle fire
+        // Ranged crimson plasma rifle fire straight from the rifle barrel muzzle
+        let targetAimPitch = 0;
+        if (playerPos) {
+          const toTarget = _vecA.subVectors(playerPos, t.worldPos);
+          const upDot = toTarget.dot(t.worldUp);
+          const horizLen = Math.max(0.5, Math.sqrt(Math.max(0, toTarget.lengthSq() - upDot * upDot)));
+          targetAimPitch = clamp(Math.atan2(upDot - 0.46, horizLen), -0.45, 0.7);
+        }
+        t.aimPitch += (targetAimPitch - t.aimPitch) * Math.min(1, dt * 8);
+
         t.fireCooldown -= dt;
         if (
           t.fireCooldown <= 0 &&
           distToPlayer <= TROOPER_FIRE_RANGE &&
           typeof onFireBolt === 'function'
         ) {
-          const origin = t.worldPos.clone().addScaledVector(t.worldUp, 0.72);
+          t.mesh.updateMatrixWorld(true);
+          const origin = t.trooper?.muzzle
+            ? t.trooper.muzzle.getWorldPosition(new THREE.Vector3())
+            : t.worldPos.clone().addScaledVector(t.worldUp, 0.46);
           const aimDir = new THREE.Vector3().subVectors(playerPos, origin);
           const aimLen = aimDir.length();
           if (aimLen > 0.01) {
@@ -1250,6 +1151,7 @@ export class EnemyCityView {
           }
         }
       } else {
+        t.aimPitch += (0 - t.aimPitch) * Math.min(1, dt * 6);
         // Patrol citadel streets, curving back toward centerDir if drifting past perimeter
         const dotCenter = clamp(
           t.up.x * center.x + t.up.y * center.y + t.up.z * center.z,
@@ -1306,16 +1208,13 @@ export class EnemyCityView {
         tangentOnSphere(t.up, t.forward);
       }
 
-      // Animate legs, arms, and rifle recoil
-      t.phase += dt * (2.4 + moveSpeed * 2.1);
-      const stride = Math.sin(t.phase) * Math.min(1, moveSpeed / 3.5) * 0.68;
-      t.recoil = Math.max(0, t.recoil - dt * 7);
-      const { legL, legR, armL, armR, rifle } = t.parts;
-      legL.rotation.x = stride;
-      legR.rotation.x = -stride;
-      armL.rotation.x = -stride * 0.65;
-      armR.rotation.x = (engaging ? -0.32 : -0.1) - t.recoil * 0.25;
-      rifle.position.z = 0.2 - t.recoil * 0.1;
+      // Drive articulated 2-segment stride, two-handed crimson plasma carbine grip, aim pitch & recoil
+      t.recoil = Math.max(0, t.recoil - dt * 6.5);
+      t.trooper?.animate(dt, moveSpeed, false, {
+        armed: true,
+        recoil: t.recoil,
+        pitch: t.aimPitch,
+      });
     }
 
     // Separate troopers gently so squads fan out instead of stacking
@@ -1554,6 +1453,7 @@ export class EnemyCityView {
       if (trooper.hp <= 0) {
         trooper.alive = false;
         this.group.remove(trooper.mesh);
+        trooper.trooper?.dispose?.();
         const idx = this.troopers.indexOf(trooper);
         if (idx !== -1) this.troopers.splice(idx, 1);
 
@@ -1702,6 +1602,9 @@ export class EnemyCityView {
     this._structureViews = [];
     this._structureViewById.clear();
     this._generatorBeams = [];
+    for (let i = 0; i < this.troopers.length; i += 1) {
+      this.troopers[i].trooper?.dispose?.();
+    }
     this.troopers.length = 0;
   }
 }

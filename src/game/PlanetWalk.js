@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { buildAstronaut } from './BaseView.js';
+import { buildPlasmaCarbineRifle } from './AstronautModel.js';
 import {
   PLANET_JUMP_SPEED,
   PLANET_RUN_SPEED,
@@ -75,86 +76,13 @@ export class PlanetWalk {
     this.body.root.scale.setScalar(0.55);
     this.body.setArmed(true);
 
-    // Build a sleek sci-fi plasma carbine rifle mounted directly inside the right gloved hand (gunMount)
-    const blaster = new THREE.Group();
-    blaster.name = 'plasma-carbine-rifle';
-
-    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.36, metalness: 0.68 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.32, metalness: 0.78 });
-    const gripMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.75, metalness: 0.2 });
-    const railGlowMat = new THREE.MeshStandardMaterial({
-      color: 0x38f9d7,
-      emissive: 0x22d3ee,
-      emissiveIntensity: 1.4,
-      roughness: 0.2,
+    // Mount the shared sleek sci-fi plasma carbine rifle directly inside the right gloved hand (gunMount)
+    const { group: blaster, muzzle } = buildPlasmaCarbineRifle({
+      railColor: 0x38f9d7,
+      railEmissive: 0x22d3ee,
+      muzzleColor: 0x67e8f9,
+      batchStatic: false,
     });
-    const muzzleGlowMat = new THREE.MeshBasicMaterial({ color: 0x67e8f9 });
-    const opticLensMat = new THREE.MeshBasicMaterial({
-      color: 0x38f9d7,
-      transparent: true,
-      opacity: 0.55,
-    });
-
-    const addRiflePart = (geo, mat, x, y, z, name) => {
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(x, y, z);
-      m.castShadow = true;
-      m.receiveShadow = true;
-      if (name) m.name = name;
-      blaster.add(m);
-      return m;
-    };
-
-    // Pistol grip seated directly inside right gloved palm at (0, 0, 0)
-    const grip = addRiflePart(new THREE.BoxGeometry(0.044, 0.115, 0.056), gripMat, 0, -0.02, 0.004, 'rifle-grip');
-    grip.rotation.x = 0.24;
-    addRiflePart(new THREE.BoxGeometry(0.026, 0.016, 0.068), trimMat, 0, -0.01, 0.052, 'rifle-trigger-guard');
-
-    // Contoured stock extending back toward right shoulder
-    addRiflePart(new THREE.BoxGeometry(0.056, 0.072, 0.19), bodyMat, 0, 0.048, -0.14, 'rifle-stock');
-    addRiflePart(new THREE.BoxGeometry(0.06, 0.105, 0.026), gripMat, 0, 0.036, -0.242, 'rifle-buttpad');
-
-    // Main receiver + upper picatinny shroud
-    addRiflePart(new THREE.BoxGeometry(0.072, 0.094, 0.31), bodyMat, 0, 0.056, 0.085, 'rifle-receiver');
-    addRiflePart(new THREE.BoxGeometry(0.054, 0.024, 0.27), trimMat, 0, 0.108, 0.095, 'rifle-top-rail');
-
-    // Angled foregrip / handguard where the left gloved hand cradles the rifle
-    addRiflePart(new THREE.BoxGeometry(0.056, 0.052, 0.18), gripMat, 0, 0.006, 0.2, 'rifle-foregrip');
-
-    // Barrel shroud + inner plasma barrel
-    addRiflePart(new THREE.BoxGeometry(0.06, 0.072, 0.22), trimMat, 0, 0.06, 0.33, 'rifle-barrel-shroud');
-    const barrel = addRiflePart(
-      new THREE.CylinderGeometry(0.02, 0.024, 0.24, 8).rotateX(Math.PI / 2),
-      bodyMat,
-      0,
-      0.062,
-      0.38,
-      'rifle-barrel'
-    );
-    barrel.castShadow = true;
-
-    // Twin glowing cyan plasma energy rails along receiver & shroud
-    addRiflePart(new THREE.BoxGeometry(0.012, 0.016, 0.34), railGlowMat, 0.038, 0.064, 0.22, 'rifle-rail-l');
-    addRiflePart(new THREE.BoxGeometry(0.012, 0.016, 0.34), railGlowMat, -0.038, 0.064, 0.22, 'rifle-rail-r');
-    addRiflePart(new THREE.BoxGeometry(0.044, 0.022, 0.09), railGlowMat, 0, 0.022, 0.11, 'rifle-cell');
-
-    // Reflex optic sight on top rail
-    addRiflePart(new THREE.BoxGeometry(0.046, 0.016, 0.085), trimMat, 0, 0.126, 0.055, 'rifle-sight-base');
-    addRiflePart(new THREE.BoxGeometry(0.008, 0.044, 0.065), bodyMat, 0.024, 0.148, 0.055, 'rifle-sight-frame-l');
-    addRiflePart(new THREE.BoxGeometry(0.008, 0.044, 0.065), bodyMat, -0.024, 0.148, 0.055, 'rifle-sight-frame-r');
-    addRiflePart(new THREE.BoxGeometry(0.056, 0.008, 0.065), bodyMat, 0, 0.17, 0.055, 'rifle-sight-hood');
-    addRiflePart(new THREE.BoxGeometry(0.038, 0.032, 0.006), opticLensMat, 0, 0.148, 0.062, 'rifle-sight-lens');
-
-    // Glowing muzzle tip
-    const muzzle = addRiflePart(
-      new THREE.SphereGeometry(0.034, 8, 8),
-      muzzleGlowMat,
-      0,
-      0.062,
-      0.51,
-      'rifle-muzzle'
-    );
-    muzzle.castShadow = false;
 
     this.body.gunMount.add(blaster);
     this.blaster = blaster;
