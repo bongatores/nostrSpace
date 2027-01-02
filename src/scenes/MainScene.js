@@ -1,19 +1,18 @@
 import LNC from '@lightninglabs/lnc-web';
 import { Buffer } from 'buffer';
-import Phaser from 'phaser';
-import {
-  Scene3D,
-  ExtendedObject3D,
-  THREE,
-  FLAT,
-  EffectComposer,
-  RenderPass,
-  ShaderPass,
-} from '@enable3d/phaser-extension';
+import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import makeBlockie from 'ethereum-blockies-base64';
 import { SimplePool, nip19 } from 'nostr-tools';
 import { finalizeEvent } from 'nostr-tools/pure';
 import { stringToBytes } from 'convert-string';
+
+import { KeyboardState } from '../game/Keyboard';
+import { TextSprite, TextTexture } from '../game/TextSprite';
+import { CombatVFX } from '../game/CombatVFX';
+import { PlanetSnowWeather } from '../game/PlanetSnow';
 
 import {
   connectNostrWallet as connectWallet,
@@ -124,9 +123,10 @@ import {
 const relays = NOSTR_CONSTANTS.RELAYS;
 const isTouchDevice =
   typeof window !== 'undefined' &&
-  ('ontouchstart' in window ||
-    (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0) ||
-    Boolean(window.matchMedia?.('(pointer: coarse)')?.matches));
+  Boolean(
+    window.matchMedia?.('(pointer: coarse)')?.matches &&
+      !window.matchMedia?.('(pointer: fine)')?.matches
+  );
 
 /**
  * Rio-inspired single-pass selective emissive bloom + ACES Filmic tone mapping + Cosmic Film color grade.
@@ -268,9 +268,8 @@ const ENEMY_COLORS = {
   me: 0xff3b5c, // locked on you
 };
 
-export class MainScene extends Scene3D {
+export class MainScene {
   constructor(data = {}) {
-    super({ key: 'MainScene' });
     this.peerInstance = data.peerJsInstance || null;
     this.peerId = data.peerId || null;
     this.serverId = data.serverId || data.peerId || null;
@@ -283,6 +282,142 @@ export class MainScene extends Scene3D {
       typeof window !== 'undefined' &&
       (new URLSearchParams(window.location.search).get('demo') === '1' ||
         window.location.hash.includes('demo=1'));
+    this.third = null;
+    this.canvas = null;
+    this.game = null;
+    this.keyboard = null;
+    this._rafId = 0;
+    this._disposed = false;
+    this._lastFrameTime = 0;
+    this._bloomComposer = null;
+  }
+
+  async mount(container) {
+    if (!container || this._disposed) return;
+
+    const width = Math.max(1, container.clientWidth || window.innerWidth);
+    const height = Math.max(1, container.clientHeight || window.innerHeight);
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: !isTouchDevice,
+      alpha: true,
+      powerPreference: 'high-performance',
+    });
+    const dpr = window.devicePixelRatio || 1;
+    const pixelRatio = this.isDemoMode
+      ? 1
+      : isTouchDevice
+      ? Math.min(dpr, 1.0)
+      : Math.min(dpr, 1.5);
+    renderer.setPixelRatio(pixelRatio);
+    renderer.setSize(width, height, false);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.domElement.style.position = 'absolute';
+    renderer.domElement.style.inset = '0';
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    container.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(
+      55,
+      width / height,
+      0.1,
+      isTouchDevice ? 5200 : 9600
+    );
+
+    const hemisphereLight = new THREE.HemisphereLight(0xffffff, 0x334155, 0.35);
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.22);
+    const directionalLight = new THREE.DirectionalLight(0xffffff, 2.0);
+    directionalLight.position.set(120, 200, 100);
+    scene.add(hemisphereLight, ambientLight, directionalLight);
+
+    this.canvas = renderer.domElement;
+    this.game = { canvas: renderer.domElement };
+    this.third = { scene, camera, renderer, composer: null };
+    this._container = container;
+
+    this._onWindowResize = () => {
+      if (this._disposed || !this.third?.renderer || !this.third?.camera) return;
+      const rw = Math.max(1, container.clientWidth || window.innerWidth);
+      const rh = Math.max(1, container.clientHeight || window.innerHeight);
+      this.third.camera.aspect = rw / rh;
+      this.third.camera.updateProjectionMatrix();
+      this.third.renderer.setSize(rw, rh, false);
+      if (this._bloomComposer) {
+        const sz = new THREE.Vector2();
+        this.third.renderer.getDrawingBufferSize(sz);
+        const bw = Math.max(1, Math.floor(sz.x));
+        const bh = Math.max(1, Math.floor(sz.y));
+        this._bloomComposer.setSize(bw, bh);
+        this._bloomGradePass?.uniforms?.uResolution?.value?.set(bw, bh);
+      }
+    };
+    window.addEventListener('resize', this._onWindowResize);
+
+    this.init();
+    await this.create({ hemisphereLight, ambientLight, directionalLight });
+    if (this._disposed) return;
+
+    this._lastFrameTime = performance.now();
+    const tick = (now) => {
+      if (this._disposed) return;
+      this._rafId = window.requestAnimationFrame(tick);
+      const delta = Math.min(Math.max(now - this._lastFrameTime, 0), 100);
+      this._lastFrameTime = now;
+      this.update(now, delta);
+      if (
+        this.player &&
+        this.controls &&
+        !this.walk?.active &&
+        !this.planetWalk?.active &&
+        !this.planetTurret?.active &&
+        !this.docked &&
+        !this.demoDirector?.active &&
+        !this.isRespawning
+      ) {
+        this.controls.syncCamera(this.player.position);
+      }
+      this.renderFrame();
+    };
+    this._rafId = window.requestAnimationFrame(tick);
+  }
+
+  renderFrame() {
+    if (!this.third?.renderer || !this.third?.scene || !this.third?.camera) return;
+    if (this.warp) {
+      this.warp.render(this._bloomComposer);
+    } else if (this._bloomComposer) {
+      this._bloomComposer.render();
+    } else {
+      this.third.renderer.render(this.third.scene, this.third.camera);
+    }
+  }
+
+  dispose() {
+    if (this._disposed) return;
+    this._disposed = true;
+    if (this._rafId) {
+      window.cancelAnimationFrame(this._rafId);
+      this._rafId = 0;
+    }
+    this.cleanup();
+    if (this._onWindowResize) {
+      window.removeEventListener('resize', this._onWindowResize);
+      this._onWindowResize = null;
+    }
+    this._bloomComposer?.dispose?.();
+    this._bloomComposer = null;
+    this._spaceEnvRT?.dispose?.();
+    this._spaceEnvRT = null;
+    if (this.third?.renderer) {
+      this.third.renderer.dispose();
+      this.third.renderer.domElement?.remove?.();
+    }
+    this.third = null;
+    this.canvas = null;
+    this.game = null;
   }
 
   /** Called by the UI when a menu opens or closes: menus take the controls, the match goes on. */
@@ -295,8 +430,7 @@ export class MainScene extends Scene3D {
   }
 
   init() {
-    this.accessThirdDimension({ maxSubSteps: 10, fixedTimeStep: 1 / 120 });
-    if (this.third.renderer) {
+    if (this.third?.renderer) {
       this.third.renderer.outputColorSpace = THREE.SRGBColorSpace;
     }
 
@@ -805,11 +939,12 @@ export class MainScene extends Scene3D {
 
   /** Gives the mouse to the ship. Browsers may refuse, so every later click tries again. */
   lockPointer() {
-    const canvas = this.game?.canvas;
-    if (isTouchDevice || !canvas?.requestPointerLock || document.pointerLockElement === canvas) return;
+    const canvas = this.canvas || this.game?.canvas;
+    if (!canvas?.requestPointerLock || document.pointerLockElement === canvas) return;
     try {
       // Older browsers return nothing here, newer ones a promise
-      canvas.requestPointerLock()?.catch?.(() => {});
+      const req = canvas.requestPointerLock();
+      if (req && typeof req.catch === 'function') req.catch(() => {});
     } catch {
       // Same as a refusal
     }
@@ -1017,8 +1152,7 @@ export class MainScene extends Scene3D {
     }
   }
 
-  async create() {
-    const { lights } = await this.third.warpSpeed('-ground', '-orbitControls', '-sky');
+  async create(lights) {
     this.mainDirLight = lights?.directionalLight || null;
     this.hemiLight = lights?.hemisphereLight || null;
     this.ambientLight = lights?.ambientLight || null;
@@ -1041,7 +1175,7 @@ export class MainScene extends Scene3D {
     } else if (this.third.renderer) {
       // Desktop GPU tier: soft PCF shadows + HalfFloat selective emissive bloom + ACES Filmic + Cosmic Film grade
       this.third.renderer.shadowMap.enabled = true;
-      this.third.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      this.third.renderer.shadowMap.type = THREE.PCFShadowMap;
       if (lights?.directionalLight) {
         lights.directionalLight.castShadow = true;
         lights.directionalLight.shadow.mapSize.set(1024, 1024);
@@ -1074,20 +1208,12 @@ export class MainScene extends Scene3D {
         const bloomGradePass = new ShaderPass(COSMIC_BLOOM_ACES_GRADE_SHADER);
         bloomGradePass.uniforms.uResolution.value.set(w, h);
         composer.addPass(bloomGradePass);
+        this._bloomComposer = composer;
         this.third.composer = composer;
         this._bloomGradePass = bloomGradePass;
-        this._onPostResize = () => {
-          if (!this.third?.renderer || !this.third?.composer) return;
-          const sz = new THREE.Vector2();
-          this.third.renderer.getDrawingBufferSize(sz);
-          const rw = Math.max(1, Math.floor(sz.x));
-          const rh = Math.max(1, Math.floor(sz.y));
-          this.third.composer.setSize(rw, rh);
-          this._bloomGradePass?.uniforms?.uResolution?.value?.set(rw, rh);
-        };
-        window.addEventListener('resize', this._onPostResize);
       } catch (err) {
         console.warn('Falling back to direct ACES renderer without bloom composer:', err);
+        this._bloomComposer = null;
         this.third.composer = null;
         this.third.renderer.toneMapping = THREE.ACESFilmicToneMapping;
         this.third.renderer.toneMappingExposure = 1.04;
@@ -1109,27 +1235,8 @@ export class MainScene extends Scene3D {
     this.third.scene.add(rimLight);
     this.rimLight = rimLight;
 
-    this.third.physics.setGravity(0, 0, 0);
-
     this.third.camera.far = Math.max(this.third.camera.far || 1000, isTouchDevice ? 5200 : 9600);
     this.third.camera.updateProjectionMatrix();
-
-    // Lock the flight camera to the player's post-physics position every frame right before render
-    // (enable3d steps Ammo.js inside its own postupdate listener registered before create()).
-    this.events.on('postupdate', () => {
-      if (
-        this.player &&
-        this.controls &&
-        !this.walk?.active &&
-        !this.planetWalk?.active &&
-        !this.planetTurret?.active &&
-        !this.docked &&
-        !this.demoDirector?.active &&
-        !this.isRespawning
-      ) {
-        this.controls.syncCamera(this.player.position);
-      }
-    });
 
     this.docked = true;
     this.uiBlocked = true;
@@ -1146,6 +1253,8 @@ export class MainScene extends Scene3D {
     this.lastCitadelScrambleAt = 0;
     this.wildlife = new PlanetWildlifeManager(this.third.scene);
     this.asteroids = new Asteroids(this.third.scene);
+    this.combatVfx = new CombatVFX(this.third.scene, { isMobile: isTouchDevice });
+    this.snowWeather = new PlanetSnowWeather(this.third.scene, { isMobile: isTouchDevice });
     if (this.isDemoMode) {
       this.demoDirector = new DemoDirector(this);
       this.demoDirector.start();
@@ -1162,14 +1271,12 @@ export class MainScene extends Scene3D {
 
     this.ready = true;
     this.pushHudState(true);
-
-    // Cleanup listeners & subscriptions on shutdown
-    this.events.once('shutdown', () => this.cleanup());
-    this.events.once('destroy', () => this.cleanup());
   }
 
   cleanup() {
     this.planetAudio?.dispose();
+    this.keyboard?.dispose();
+    this.keyboard = null;
     for (const sub of this.subscriptions) {
       try {
         sub?.close?.();
@@ -1188,6 +1295,10 @@ export class MainScene extends Scene3D {
     }
     this.galaxy?.dispose();
     this.galaxy = null;
+    this.combatVfx?.dispose();
+    this.combatVfx = null;
+    this.snowWeather?.dispose(this.third?.scene);
+    this.snowWeather = null;
     this.warp?.dispose();
     this.warp = null;
     if (this._onPointerLockChange) {
@@ -1195,6 +1306,12 @@ export class MainScene extends Scene3D {
     }
     if (this._onMouseDown) {
       this.game?.canvas?.removeEventListener('mousedown', this._onMouseDown);
+    }
+    if (this._onCanvasClick) {
+      this.game?.canvas?.removeEventListener('click', this._onCanvasClick);
+    }
+    if (this._onPointerDownAudio) {
+      window.removeEventListener('pointerdown', this._onPointerDownAudio);
     }
     if (this._onMouseUp) {
       window.removeEventListener('mouseup', this._onMouseUp);
@@ -1205,11 +1322,14 @@ export class MainScene extends Scene3D {
   }
 
   setControls() {
-    if (!isTouchDevice && this.game?.canvas) {
+    const canvas = this.canvas || this.game?.canvas;
+    if (canvas) {
       this._onPointerLockChange = () => {
-        this.pointerLocked = document.pointerLockElement === this.game.canvas;
+        const locked = document.pointerLockElement === canvas;
+        this.pointerLocked = locked;
         this.isDragging = false;
-        if (!this.pointerLocked) this.mouseFireHeld = false;
+        if (!locked) this.mouseFireHeld = false;
+        canvas.style.cursor = locked ? 'none' : 'crosshair';
         // Browsers report the jump to the locked position as one huge movement
         this.ignoreMouseUntil = performance.now() + 120;
         this.pushHudState(true);
@@ -1219,8 +1339,8 @@ export class MainScene extends Scene3D {
       // Drag fallback when pointer isn't locked & left-click shoot when locked
       this._onMouseDown = (e) => {
         this.planetAudio?.unlock();
-        if (e.button !== 0) return;
-        if (document.pointerLockElement === this.game.canvas) {
+        if (this.uiBlocked || e.button !== 0) return;
+        if (document.pointerLockElement === canvas) {
           this.mouseFireHeld = true;
           this.shoot();
         } else {
@@ -1229,9 +1349,16 @@ export class MainScene extends Scene3D {
           this.lastPointer = { x: e.clientX, y: e.clientY };
         }
       };
+      // Backup click lock for browsers that prefer click gestures or after Esc cooldown
+      this._onCanvasClick = (e) => {
+        if (this.uiBlocked || e.button !== 0) return;
+        if (document.pointerLockElement !== canvas) {
+          this.lockPointer();
+        }
+      };
       this._onMouseMove = (e) => {
         if (this.uiBlocked) return;
-        if (document.pointerLockElement === this.game.canvas) {
+        if (document.pointerLockElement === canvas) {
           if (performance.now() < this.ignoreMouseUntil) return;
           // Several movements can arrive in one frame, and all of them count
           this.moveRight += e.movementX;
@@ -1250,41 +1377,45 @@ export class MainScene extends Scene3D {
         this.mouseFireHeld = false;
       };
 
-      this.game.canvas.addEventListener('mousedown', this._onMouseDown);
+      canvas.style.cursor = 'crosshair';
+      canvas.addEventListener('mousedown', this._onMouseDown);
+      canvas.addEventListener('click', this._onCanvasClick);
       window.addEventListener('mousemove', this._onMouseMove);
       window.addEventListener('mouseup', this._onMouseUp);
     }
 
+    this.keyboard = new KeyboardState();
     this.keys = {
-      a: this.input.keyboard.addKey('a'),
-      w: this.input.keyboard.addKey('w'),
-      d: this.input.keyboard.addKey('d'),
-      s: this.input.keyboard.addKey('s'),
-      f: this.input.keyboard.addKey('f'),
-      e: this.input.keyboard.addKey('e'),
-      c: this.input.keyboard.addKey('c'),
-      t: this.input.keyboard.addKey('t'),
-      k: this.input.keyboard.addKey('k'),
-      o: this.input.keyboard.addKey('o'),
-      u: this.input.keyboard.addKey('u'),
-      x: this.input.keyboard.addKey('x'),
-      q: this.input.keyboard.addKey('q'),
-      r: this.input.keyboard.addKey('r'),
-      b: this.input.keyboard.addKey('b'),
-      v: this.input.keyboard.addKey('v'),
-      h: this.input.keyboard.addKey('h'),
-      j: this.input.keyboard.addKey('j'),
-      space: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE),
-      shift: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SHIFT),
-      up: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.UP),
-      down: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.DOWN),
-      left: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.LEFT),
-      right: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.RIGHT),
+      a: this.keyboard.addKey('a'),
+      w: this.keyboard.addKey('w'),
+      d: this.keyboard.addKey('d'),
+      s: this.keyboard.addKey('s'),
+      f: this.keyboard.addKey('f'),
+      e: this.keyboard.addKey('e'),
+      c: this.keyboard.addKey('c'),
+      t: this.keyboard.addKey('t'),
+      k: this.keyboard.addKey('k'),
+      o: this.keyboard.addKey('o'),
+      u: this.keyboard.addKey('u'),
+      x: this.keyboard.addKey('x'),
+      q: this.keyboard.addKey('q'),
+      r: this.keyboard.addKey('r'),
+      b: this.keyboard.addKey('b'),
+      v: this.keyboard.addKey('v'),
+      h: this.keyboard.addKey('h'),
+      j: this.keyboard.addKey('j'),
+      space: this.keyboard.addKey('space'),
+      shift: this.keyboard.addKey('shift'),
+      up: this.keyboard.addKey('up'),
+      down: this.keyboard.addKey('down'),
+      left: this.keyboard.addKey('left'),
+      right: this.keyboard.addKey('right'),
     };
 
     // Unlock Web Audio on first pointer or keyboard gesture
-    this.input.on('pointerdown', () => this.planetAudio?.unlock());
-    this.input.keyboard.on('keydown', () => this.planetAudio?.unlock());
+    this._onPointerDownAudio = () => this.planetAudio?.unlock();
+    window.addEventListener('pointerdown', this._onPointerDownAudio);
+    this.keyboard.onAnyKeyDown(() => this.planetAudio?.unlock());
   }
 
   setTouchStick(x, y) {
@@ -1321,65 +1452,28 @@ export class MainScene extends Scene3D {
     }
   }
 
-  /** Moves the ship at once, physics body included, so it does not snap back. */
+  /** Moves the ship immediately and zeroes its velocity. */
   teleportPlayer({ x, y, z }) {
     this.player.position.set(x, y, z);
-    const { body } = this.player;
-    if (!body) return;
-    body.setVelocity(0, 0, 0);
-    body.setAngularVelocity(0, 0, 0);
-    body.setCollisionFlags(2); // Temporarily kinematic so Ammo accepts the teleport
-    body.needUpdate = true;
-    const tm = body.ammo.getWorldTransform();
-    tm.getOrigin().setValue(x, y, z);
-    body.ammo.setWorldTransform(tm);
-    body.ammo.getMotionState()?.setWorldTransform(tm);
-    body.ammo.clearForces();
-    body.ammo.activate(true);
-    body.setCollisionFlags(0);
+    this.playerVelocity.set(0, 0, 0);
   }
 
-  /** Moves the ship and its Ammo.js body while preserving the given velocity. */
+  /** Moves the ship while preserving the given velocity. */
   syncPlayerBody(pos, vel) {
     this.player.position.set(pos.x, pos.y, pos.z);
-    const { body } = this.player;
-    if (!body) return;
-    body.setCollisionFlags(2); // Temporarily kinematic so Ammo accepts the corrected origin
-    body.needUpdate = true;
-    const tm = body.ammo.getWorldTransform();
-    tm.getOrigin().setValue(pos.x, pos.y, pos.z);
-    body.ammo.setWorldTransform(tm);
-    body.ammo.getMotionState()?.setWorldTransform(tm);
-    body.ammo.activate(true);
-    body.setCollisionFlags(0);
-    body.setVelocity(vel.x, vel.y, vel.z);
+    this.playerVelocity.set(vel.x, vel.y, vel.z);
   }
 
-  /** Anchors the parked ship upright and flush on the planet surface (Three.js + Ammo body). */
+  /** Anchors the parked ship upright and flush on the planet surface or docking clamp. */
   syncParkedShipTransform(pos, quat) {
     if (!this.player) return;
     this.player.position.copy(pos);
     this.player.quaternion.copy(quat);
+    this.playerVelocity.set(0, 0, 0);
     if (this.shipPivot) {
       this.shipPivot.rotation.set(0, 0, 0);
       this.shipPivot.scale.set(1, 1, 1);
     }
-    const { body } = this.player;
-    if (!body) return;
-    body.setVelocity(0, 0, 0);
-    body.setAngularVelocity(0, 0, 0);
-    body.setCollisionFlags(2);
-    body.needUpdate = true;
-    const tm = body.ammo.getWorldTransform();
-    tm.getOrigin().setValue(pos.x, pos.y, pos.z);
-    const bq = tm.getRotation();
-    bq.setValue(quat.x, quat.y, quat.z, quat.w);
-    tm.setRotation(bq);
-    body.ammo.setWorldTransform(tm);
-    body.ammo.getMotionState()?.setWorldTransform(tm);
-    body.ammo.clearForces();
-    body.ammo.activate(true);
-    body.setCollisionFlags(0);
   }
 
   pilotHue() {
@@ -1478,10 +1572,14 @@ export class MainScene extends Scene3D {
   }
 
   spawnShipDestructionEffect(position, isBlackHole = false) {
-    // Multi-layered fiery/plasma burst
-    this.spawnExplosion(position, isBlackHole ? 0xc084fc : 0xff5e78, 24);
-    this.spawnExplosion(position, isBlackHole ? 0x7c3aed : 0xffb703, 18);
-    this.spawnExplosion(position, 0xffffff, 10);
+    if (this.combatVfx) {
+      this.combatVfx.spawnShipDestruction(position, isBlackHole);
+    } else {
+      // Multi-layered fiery/plasma burst fallback
+      this.spawnExplosion(position, isBlackHole ? 0xc084fc : 0xff5e78, 24);
+      this.spawnExplosion(position, isBlackHole ? 0x7c3aed : 0xffb703, 18);
+      this.spawnExplosion(position, 0xffffff, 10);
+    }
 
     // Expanding shockwave ring
     const ringGeo = new THREE.TorusGeometry(0.9, 0.16, 10, 48);
@@ -1559,10 +1657,7 @@ export class MainScene extends Scene3D {
     if (this.playerNameSprite) this.playerNameSprite.visible = false;
     if (this.playerAvatarCircle) this.playerAvatarCircle.visible = false;
 
-    if (this.player.body) {
-      this.player.body.setVelocity(0, 0, 0);
-      this.player.body.setAngularVelocity(0, 0, 0);
-    }
+    this.playerVelocity.set(0, 0, 0);
     this.third.camera?.up?.set(0, 1, 0);
 
     this.pushHudState(true);
@@ -3346,7 +3441,7 @@ export class MainScene extends Scene3D {
   setRemotePilotName(pilot, name) {
     pilot.name = truncateText(name, 28);
     if (pilot.label) pilot.mesh.remove(pilot.label);
-    pilot.label = new FLAT.TextSprite(new FLAT.TextTexture(pilot.name, { color: '#7df9ff' }));
+    pilot.label = new TextSprite(new TextTexture(pilot.name, { color: '#7df9ff' }));
     pilot.label.setScale(0.0011);
     pilot.label.position.y = 0.42;
     pilot.mesh.add(pilot.label);
@@ -3467,6 +3562,15 @@ export class MainScene extends Scene3D {
   }
 
   spawnExplosion(position, color = 0xff9f1c, count = 14) {
+    if (this.combatVfx) {
+      if (count <= 6) {
+        this.combatVfx.spawnImpactSparks(position, color, count);
+      } else {
+        this.combatVfx.spawnExplosion(position, color, count);
+      }
+      return;
+    }
+
     const mat = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
@@ -3668,7 +3772,7 @@ export class MainScene extends Scene3D {
       playerImg = null;
     }
 
-    const player = new ExtendedObject3D();
+    const player = new THREE.Group();
     player.name = 'local_player';
 
     // Pivot group for responsive 3D pitch & bank/roll independent of physics box
@@ -3706,8 +3810,8 @@ export class MainScene extends Scene3D {
     this.headingLine = null;
 
     // Nameplate positioned cleanly above ship so it never obscures the view ahead
-    const nameTexture = new FLAT.TextTexture(this.playerName, { color: '#7df9ff' });
-    const sprite3d = new FLAT.TextSprite(nameTexture);
+    const nameTexture = new TextTexture(this.playerName, { color: '#7df9ff' });
+    const sprite3d = new TextSprite(nameTexture);
     sprite3d.setScale(0.0022);
     sprite3d.position.y = 0.85;
     shipPivot.add(sprite3d);
@@ -3746,16 +3850,8 @@ export class MainScene extends Scene3D {
     player.scale.set(0.18, 0.18, 0.18);
     this.player = player;
 
-    this.third.add.existing(this.player);
+    this.third.scene.add(this.player);
     this.respawn(true);
-    this.third.physics.add.existing(this.player, {
-      shape: 'box',
-      width: 0.42,
-      height: 0.34,
-      depth: 0.56,
-    });
-    this.player.body.setFriction(0.6);
-    this.player.body.setAngularFactor(0, 0, 0);
 
     // Slightly elevated trailing camera gives a clear silhouette & forward view
     this.controls = new FlightRig(this.third.camera);
@@ -3798,8 +3894,8 @@ export class MainScene extends Scene3D {
     if (this.playerNameSprite) {
       this.shipPivot.remove(this.playerNameSprite);
     }
-    const nameTexture = new FLAT.TextTexture(this.playerName, { color: '#7df9ff' });
-    const newSprite = new FLAT.TextSprite(nameTexture);
+    const nameTexture = new TextTexture(this.playerName, { color: '#7df9ff' });
+    const newSprite = new TextSprite(nameTexture);
     newSprite.setScale(0.0022);
     newSprite.position.y = 0.85;
     this.shipPivot.add(newSprite);
@@ -3843,12 +3939,12 @@ export class MainScene extends Scene3D {
     }
 
     const displayName = content.display_name || content.name || shortNpub(pubkey);
-    const texture = new FLAT.TextTexture(`${displayName}'s base`, { color: '#a78bfa' });
-    const sprite3d = new FLAT.TextSprite(texture);
+    const texture = new TextTexture(`${displayName}'s base`, { color: '#a78bfa' });
+    const sprite3d = new TextSprite(texture);
     sprite3d.position.y = 4.2;
     sprite3d.setScale(0.0024);
 
-    const body = new ExtendedObject3D();
+    const body = new THREE.Group();
     body.userData = {
       pubkey,
       name: displayName,
@@ -4279,7 +4375,7 @@ export class MainScene extends Scene3D {
     const beaconRing = new THREE.Mesh(this._enemyRingGeo, ringMat);
     ship.add(beaconRing);
 
-    const labelSprite = new FLAT.TextSprite(new FLAT.TextTexture(author, { color: '#ff8fa3' }));
+    const labelSprite = new TextSprite(new TextTexture(author, { color: '#ff8fa3' }));
     labelSprite.setScale(0.002);
     labelSprite.position.y = 1.6;
     ship.add(labelSprite);
@@ -5489,7 +5585,6 @@ export class MainScene extends Scene3D {
     this.walk.enter(view, near.pubkey, name, near.pubkey === this.nostrPubKey, hueOf(this.netId));
     // The ship waits exactly where it is, out of the way of the view
     this.player.visible = false;
-    this.player.body.setVelocity(0, 0, 0);
     this.playerVelocity.set(0, 0, 0);
     this.isBoosting = false;
     this.playerSpeedDisplay = 0;
@@ -5541,7 +5636,6 @@ export class MainScene extends Scene3D {
       hueOf(this.netId)
     );
     this.player.visible = false;
-    this.player.body?.setVelocity(0, 0, 0);
     this.playerVelocity.set(0, 0, 0);
     this.isBoosting = false;
     this.playerSpeedDisplay = 0;
@@ -5751,8 +5845,7 @@ export class MainScene extends Scene3D {
         this.shoot();
       }
       this.planetTurret.update(dt, this.third.camera);
-      this.player.body.setVelocity(0, 0, 0);
-      this.player.body.setAngularVelocity(0, 0, 0);
+      this.playerVelocity.set(0, 0, 0);
       this.boostEnergy = Math.min(100, this.boostEnergy + dt * 22);
       this.updateWorld(dt, now);
       return;
@@ -5798,8 +5891,7 @@ export class MainScene extends Scene3D {
     });
     walk.updateCamera(this.third.camera);
 
-    this.player.body.setVelocity(0, 0, 0);
-    this.player.body.setAngularVelocity(0, 0, 0);
+    this.playerVelocity.set(0, 0, 0);
     const cam = this.third.camera;
     if (Math.abs(cam.fov - 65) > 0.05) {
       cam.fov = THREE.MathUtils.lerp(cam.fov, 65, Math.min(1, dt * 6));
@@ -5939,8 +6031,7 @@ export class MainScene extends Scene3D {
         this.shoot();
       }
 
-      this.player.body.setVelocity(0, 0, 0);
-      this.player.body.setAngularVelocity(0, 0, 0);
+      this.playerVelocity.set(0, 0, 0);
       const cam = this.third.camera;
       if (Math.abs(cam.fov - 62) > 0.05) {
         cam.fov = THREE.MathUtils.lerp(cam.fov, 62, Math.min(1, dt * 6));
@@ -6042,8 +6133,7 @@ export class MainScene extends Scene3D {
       this.planetAudio?.playJump();
     }
 
-    this.player.body.setVelocity(0, 0, 0);
-    this.player.body.setAngularVelocity(0, 0, 0);
+    this.playerVelocity.set(0, 0, 0);
     const cam = this.third.camera;
     if (Math.abs(cam.fov - 62) > 0.05) {
       cam.fov = THREE.MathUtils.lerp(cam.fov, 62, Math.min(1, dt * 6));
@@ -6248,12 +6338,10 @@ export class MainScene extends Scene3D {
     const dt = Math.min((delta || 16) / 1000, 0.05);
     const now = performance.now();
 
-    if (this.player && this.player.body && this.controls && this.keys) {
+    if (this.player && this.controls && this.keys) {
       // Menu-first staging: cycle live scenic views across the galaxy (black holes, planet orbits, surfaces, stars)
       if (!this.inLobby) {
         this.menuCamera.update(dt, this.third.camera);
-        this.player.body.setVelocity(0, 0, 0);
-        this.player.body.setAngularVelocity(0, 0, 0);
         this.playerVelocity.set(0, 0, 0);
         this.updateWorld(dt, now);
         return;
@@ -6271,8 +6359,6 @@ export class MainScene extends Scene3D {
           Math.min(1, dt * 2.5)
         );
         this.controls.update(this.player.position, dt * 90, 0, 0, dt);
-        this.player.body.setVelocity(0, 0, 0);
-        this.player.body.setAngularVelocity(0, 0, 0);
         if (this.respawnTimer <= 0) {
           this.respawn(true);
         }
@@ -6287,7 +6373,7 @@ export class MainScene extends Scene3D {
       }
       const held = (...keys) => !this.uiBlocked && keys.some((k) => k.isDown);
       // Always read the key, so a press made inside a menu is not acted on afterwards
-      const pressed = (key) => Phaser.Input.Keyboard.JustDown(key) && !this.uiBlocked;
+      const pressed = (key) => Boolean(this.keyboard?.justDown(key)) && !this.uiBlocked;
 
       // Smooth retractable landing gear animation
       const gearTarget =
@@ -6581,8 +6667,6 @@ export class MainScene extends Scene3D {
 
       // Camera forward direction in full 3D
       const camDir = this._tmpForward.copy(this.controls.forward);
-      // Keep physics box upright and non-spinning; shipPivot handles exact 3D orientation
-      this.player.body.setAngularVelocity(0, 0, 0);
 
       // Spacecraft flight: forward main engine, vertical/lateral RCS thrusters, no reverse thrust
       const right = this._tmpRight.copy(this.controls.right);
@@ -6621,8 +6705,7 @@ export class MainScene extends Scene3D {
         ? baseSpeed * GAME_CONSTANTS.PLAYER_BOOST_MULTIPLIER
         : baseSpeed;
 
-      const ammoVel = this.player.body.ammo.getLinearVelocity();
-      this._tmpVel.set(ammoVel.x(), ammoVel.y(), ammoVel.z());
+      this._tmpVel.copy(this.playerVelocity);
 
       const activeBlackHoles = this.hazards.filter((h) => h.type === 'blackhole');
       const preWell = evaluateDominantGravityWell(this.player.position, {
@@ -6969,12 +7052,10 @@ export class MainScene extends Scene3D {
       }
 
       this.edge = limitOutwardVelocity(this._tmpVel, this.player.position, targetSpeed);
-      if (hitAnyBase || hitAnyPlanet || orbitLocked) {
-        this.syncPlayerBody(this.player.position, this._tmpVel);
-      } else {
-        this.player.body.setVelocity(this._tmpVel.x, this._tmpVel.y, this._tmpVel.z);
-      }
       this.playerVelocity.copy(this._tmpVel);
+      if (!this.landedPlanet && !this.dockedAtBase) {
+        this.player.position.addScaledVector(this.playerVelocity, dt);
+      }
       this.playerSpeedDisplay = this._tmpVel.length();
 
       // Exact 3D quaternion orientation: ship nose (+Z) points directly along camDir (up/down/left/right)
@@ -7343,7 +7424,39 @@ export class MainScene extends Scene3D {
     );
     this.updateProjectiles(dt, now);
     this.updateParticles(dt);
+    this.combatVfx?.update(dt);
     this.updateHazards(dt, now);
+    // Glacier snowfall & windblown spindrift when inside a Glacier atmosphere or walking on it
+    if (this.snowWeather) {
+      const snowPlanetDef =
+        this.planetWalk.active && this.planetWalk.planet?.palette?.name === 'Glacier'
+          ? this.planetWalk.planet
+          : this.nearPlanet?.inAtmosphere
+          ? PLANET_DEFS.find(
+              (p) => p.id === this.nearPlanet.id && p.palette?.name === 'Glacier'
+            ) || null
+          : null;
+      if (snowPlanetDef) {
+        const focusPos = this.planetWalk.active ? this.planetWalk.worldPos : this.player.position;
+        const upVec = this._tmpVecA
+          .set(
+            focusPos.x - snowPlanetDef.position.x,
+            focusPos.y - snowPlanetDef.position.y,
+            focusPos.z - snowPlanetDef.position.z
+          )
+          .normalize();
+        this.snowWeather.update(dt, {
+          active: true,
+          center: focusPos,
+          planetPos: snowPlanetDef.position,
+          planetRadius: snowPlanetDef.radius,
+          up: upVec,
+          intensity: this.planetWalk.active ? 1.0 : 0.72,
+        });
+      } else {
+        this.snowWeather.update(dt, { active: false });
+      }
+    }
     // From inside a base the stretch is only a view through the windows
     this.edge = edgeAmount(this.player.position) * (this.walk.active ? 0.2 : 1);
     this.warp?.update(dt, this.edge, this.player.position, this.third.camera);

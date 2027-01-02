@@ -1,4 +1,4 @@
-import { THREE } from '@enable3d/phaser-extension';
+import * as THREE from 'three';
 import { GAME_CONSTANTS as G } from './constants';
 import { WORLD_CENTER, distanceFromCenter } from './world';
 import { GALAXY_LAYOUT } from './galaxy';
@@ -9,6 +9,7 @@ import {
   starGravityAt,
 } from './celestialGravity';
 import { gravityAt } from './planets';
+import { getFracturedRockGeometries } from './PlanetFoliage.js';
 
 /*
  * Rock fields to mine for alloy. Their places come from a fixed seed, so every
@@ -36,25 +37,6 @@ function seeded(seed) {
     s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
     return s / 4294967296;
   };
-}
-
-function rockGeometry(random) {
-  const geo = new THREE.IcosahedronGeometry(1, 1);
-  const p = geo.attributes.position;
-  const bumps = Array.from({ length: 9 }, () => [
-    new THREE.Vector3(random() - 0.5, random() - 0.5, random() - 0.5).normalize(),
-    random() * 0.95 - 0.5,
-  ]);
-  const v = new THREE.Vector3();
-  for (let i = 0; i < p.count; i += 1) {
-    v.fromBufferAttribute(p, i).normalize();
-    // Chips shared corners alike, so the facets stay joined
-    let r = 0.92 + Math.sin(v.x * 37 + v.y * 61 + v.z * 23) * 0.09;
-    for (const [dir, h] of bumps) r += h * Math.max(0, v.dot(dir)) ** 3;
-    p.setXYZ(i, v.x * r, v.y * r, v.z * r);
-  }
-  geo.computeVertexNormals();
-  return geo;
 }
 
 export class Asteroids {
@@ -169,24 +151,36 @@ export class Asteroids {
       }
     }
 
-    this.mesh = new THREE.InstancedMesh(
-      rockGeometry(random),
-      new THREE.MeshStandardMaterial({
-        color: 0x9a8573,
-        emissive: 0x17120f,
-        roughness: 0.95,
-        metalness: 0.1,
-        flatShading: true,
-      }),
-      this.rocks.length
-    );
-    this.mesh.frustumCulled = false;
+    const rockGeos = getFracturedRockGeometries();
+    const rockMat = new THREE.MeshStandardMaterial({
+      color: 0x9a8573,
+      emissive: 0x17120f,
+      roughness: 0.95,
+      metalness: 0.1,
+      flatShading: true,
+    });
+
+    const variantBuckets = rockGeos.map(() => []);
     this.rocks.forEach((r, i) => {
       r.index = i;
-      this.draw(r, false);
+      const bucketIdx = i % variantBuckets.length;
+      r.variant = bucketIdx;
+      r.meshIndex = variantBuckets[bucketIdx].length;
+      variantBuckets[bucketIdx].push(r);
     });
-    this.mesh.instanceMatrix.needsUpdate = true;
-    scene.add(this.mesh);
+
+    this.meshes = rockGeos.map((geo, bucketIdx) => {
+      const mesh = new THREE.InstancedMesh(geo, rockMat, variantBuckets[bucketIdx].length);
+      mesh.frustumCulled = false;
+      for (const r of variantBuckets[bucketIdx]) {
+        r.mesh = mesh;
+        this.draw(r, false);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      scene.add(mesh);
+      return mesh;
+    });
+    this.mesh = this.meshes[0];
   }
 
   _resetRockOrbit(rock) {
@@ -217,8 +211,10 @@ export class Asteroids {
     const size = rock.hp <= 0 ? 0 : rock.radius * (0.7 + 0.3 * (rock.hp / rock.maxHp));
     _scale.set(size, size, size);
     _mat4.compose(rock.position, rock.quaternion, _scale);
-    this.mesh.setMatrixAt(rock.index, _mat4);
-    if (markDirty) this.mesh.instanceMatrix.needsUpdate = true;
+    const targetMesh = rock.mesh || this.mesh;
+    const targetIdx = rock.meshIndex ?? rock.index;
+    targetMesh.setMatrixAt(targetIdx, _mat4);
+    if (markDirty) targetMesh.instanceMatrix.needsUpdate = true;
   }
 
   /** The rock a point is inside of, if any. */
@@ -439,7 +435,9 @@ export class Asteroids {
     }
 
     if (dirty) {
-      this.mesh.instanceMatrix.needsUpdate = true;
+      for (let m = 0; m < this.meshes.length; m += 1) {
+        this.meshes[m].instanceMatrix.needsUpdate = true;
+      }
     }
   }
 }

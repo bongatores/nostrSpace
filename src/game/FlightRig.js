@@ -1,4 +1,4 @@
-import { THREE } from '@enable3d/phaser-extension';
+import * as THREE from 'three';
 
 /*
  * Free flight with no world "up": yaw, pitch and roll always turn around the ship's own

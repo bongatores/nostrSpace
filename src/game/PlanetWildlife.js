@@ -1,4 +1,5 @@
-import { THREE } from '@enable3d/phaser-extension';
+import * as THREE from 'three';
+import { createAnimaCreatureVisual, preloadBiomeWildlifePack } from './AnimaWildlife.js';
 import {
   anyTangent,
   glideOnSphere,
@@ -8,7 +9,7 @@ import {
   rng,
   tangentOnSphere,
   unitOnSphere,
-} from './planets';
+} from './planets.js';
 
 const HOSTILE_RING_COLOR = 0xfb4d6d;
 const GOLDEN_RING_COLOR = 0xfacc15;
@@ -341,6 +342,10 @@ function rotateAroundAxis(v, axis, angle, out) {
 }
 
 function disposeCreatureMaterials(creature) {
+  if (creature?.animaVisual) {
+    creature.animaVisual.dispose();
+    creature.animaVisual = null;
+  }
   if (!creature?.materials) return;
   for (let i = 0; i < creature.materials.length; i += 1) {
     creature.materials[i].dispose();
@@ -808,6 +813,15 @@ export class PlanetWildlifeManager {
     this.clear();
     this.planet = planetDef;
     const now = performance.now();
+    const biomeName = planetDef.palette?.name || 'Meadow';
+    const targetPlanetId = planetDef.id;
+
+    // Lazily preload the biome's AnimaJS GLB pack(s) and hot-swap any spawned creatures
+    preloadBiomeWildlifePack(biomeName).then(() => {
+      if (this.planet && this.planet.id === targetPlanetId) {
+        this._upgradeCreaturesToAnima();
+      }
+    });
 
     // Seed up to 4 creatures from buffered dedicated wildlife Nostr events (newest first)
     let seeded = 0;
@@ -893,14 +907,46 @@ export class PlanetWildlifeManager {
       mesh: built.mesh,
       materials: built.materials,
       parts: built.parts,
+      animaVisual: null,
+      _moveSpeed: stats.speed * 0.42,
+      _chasing: false,
     };
 
     if (eventId) this._seenIds.add(eventId);
     if (!force) this._nextSpawnAt = now + this.spawnCooldownMs;
     this._syncCreatureTransform(creature, 0);
+    this._attachAnimaVisual(creature);
     this.scene?.add(creature.mesh);
     this.creatures.push(creature);
     return creature;
+  }
+
+  _attachAnimaVisual(creature) {
+    if (!creature || creature.animaVisual) return false;
+    const visual = createAnimaCreatureVisual(
+      creature.biome,
+      creature.hostile ? 'hostile' : 'passive',
+      { rare: creature.rare, scale: 1, phase: creature.phase }
+    );
+    if (!visual) return false;
+    creature.animaVisual = visual;
+    if (creature.parts?.bodyGroup) {
+      creature.parts.bodyGroup.visible = false;
+    }
+    creature.mesh.add(visual.mesh);
+    this._syncCreatureTransform(creature, 0);
+    visual.update(0, {
+      speed: creature._moveSpeed || creature.speed * 0.42,
+      chasing: Boolean(creature._chasing),
+      hitFlash: Boolean(creature.flashing),
+    });
+    return true;
+  }
+
+  _upgradeCreaturesToAnima() {
+    for (let i = 0; i < this.creatures.length; i += 1) {
+      this._attachAnimaVisual(this.creatures[i]);
+    }
   }
 
   _pickSpawnNormal(r, playerLocalUp, isOceanic) {
@@ -986,7 +1032,8 @@ export class PlanetWildlifeManager {
     _wUpVec.set(wUp.x, wUp.y, wUp.z).normalize();
     _wFwdVec.set(wFwd.x, wFwd.y, wFwd.z).normalize();
 
-    const rad = def.radius + planetGround(def, c.up) + c.baseAlt + hopOffset;
+    const effectiveAlt = c.animaVisual ? 0 : c.baseAlt;
+    const rad = def.radius + planetGround(def, c.up) + effectiveAlt + hopOffset;
     c.worldUp.copy(_wUpVec);
     c.worldPos.set(
       def.position.x + _wUpVec.x * rad,
@@ -1214,12 +1261,29 @@ export class PlanetWildlifeManager {
         tangentOnSphere(c.up, c.forward);
       }
 
+      c._moveSpeed = moveSpeed;
+      c._chasing = steeringActive;
+
       // Advance walk / hop / glide animation phase
       c.phase += stepDt * (2.6 + moveSpeed * 1.45);
       const gaitScale = clamp(moveSpeed / Math.max(0.5, c.speed), 0.25, 1.3);
       let hopOffset = 0;
 
       const { bodyGroup, legs, wings, pincers, head, tail, stinger, threatRing } = c.parts;
+      if (c.animaVisual) {
+        if (threatRing) {
+          const pulse = 0.92 + Math.sin(now * (c.hostile ? 0.007 : 0.004) + i) * 0.1;
+          threatRing.scale.set(pulse, 1, pulse);
+          threatRing.position.y = 0.035;
+          threatRing.material.opacity = c.hostile
+            ? 0.56 + Math.sin(now * 0.008 + i) * 0.22
+            : 0.34 + Math.sin(now * 0.0045 + i) * 0.14;
+        }
+        c.flashing = now < c.hitFlashUntil;
+        c._hopOffset = 0;
+        continue;
+      }
+
       if (c.archetype === 'glider') {
         hopOffset = Math.sin(c.phase * 0.72) * c.hopAmp;
         const flap = Math.sin(c.phase * 1.15) * 0.34;
@@ -1323,6 +1387,13 @@ export class PlanetWildlifeManager {
     for (let i = 0; i < this.creatures.length; i += 1) {
       const c = this.creatures[i];
       this._syncCreatureTransform(c, c._hopOffset || 0);
+      if (c.animaVisual) {
+        c.animaVisual.update(stepDt, {
+          speed: c._moveSpeed || c.speed * 0.42,
+          chasing: Boolean(c._chasing),
+          hitFlash: now < c.hitFlashUntil,
+        });
+      }
     }
   }
 
@@ -1377,7 +1448,16 @@ export class PlanetWildlifeManager {
     creature.hp -= amount;
     creature.hitFlashUntil = now + 140;
     creature.lastHitAt = now;
-    this._applyFlashState(creature, true);
+    if (creature.animaVisual) {
+      creature.flashing = true;
+      creature.animaVisual.update(0, {
+        speed: creature._moveSpeed || creature.speed * 0.42,
+        chasing: Boolean(creature._chasing),
+        hitFlash: true,
+      });
+    } else {
+      this._applyFlashState(creature, true);
+    }
 
     if (creature.hp <= 0) {
       const position = creature.worldPos.clone();

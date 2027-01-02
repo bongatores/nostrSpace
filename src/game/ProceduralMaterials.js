@@ -9,8 +9,7 @@
 let _THREE = null;
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   try {
-    const mod = await import('@enable3d/phaser-extension');
-    _THREE = mod?.THREE || null;
+    _THREE = await import('three');
   } catch {
     _THREE = null;
   }

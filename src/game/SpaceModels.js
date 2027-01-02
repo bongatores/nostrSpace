@@ -1,4 +1,4 @@
-import { THREE } from '@enable3d/phaser-extension';
+import * as THREE from 'three';
 import { getHullPBRMaps, applyFresnelRim } from './ProceduralMaterials.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -356,6 +356,26 @@ function getSharedMaterials() {
       roughness: 0.85,
       envMapIntensity: 0.6,
     }),
+    carbonFiber: applyFresnelRim(
+      new THREE.MeshStandardMaterial({
+        color: 0x181e2a,
+        metalness: 0.30,
+        roughness: hullPBR.roughnessMap ? 0.92 : 0.56,
+        envMapIntensity: 1.05,
+        ...hullReliefPBR,
+      }),
+      { color: 0x64748b, intensity: 0.32, power: 3.2 }
+    ),
+    brushedSteel: applyFresnelRim(
+      new THREE.MeshStandardMaterial({
+        color: 0xbcc7d6,
+        metalness: 0.88,
+        roughness: hullPBR.roughnessMap ? 0.56 : 0.24,
+        envMapIntensity: 1.35,
+        ...hullReliefPBR,
+      }),
+      { color: 0xe0f2fe, intensity: 0.42, power: 2.8 }
+    ),
     chrome: applyFresnelRim(
       new THREE.MeshStandardMaterial({
         color: 0xdbe4ef,
@@ -373,18 +393,35 @@ function getSharedMaterials() {
       envMapIntensity: 0.5,
     }),
     canopyGlass: applyFresnelRim(
-      new THREE.MeshStandardMaterial({
-        color: 0x0b1f33,
-        metalness: 0.92,
-        roughness: 0.10,
-        envMapIntensity: 1.5,
+      new THREE.MeshPhysicalMaterial({
+        color: 0x103248,
+        metalness: 0.20,
+        roughness: 0.08,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.06,
+        iridescence: 0.88,
+        iridescenceIOR: 1.38,
+        iridescenceThicknessMinimum: 240,
+        iridescenceThicknessMaximum: 480,
+        reflectivity: 0.95,
+        envMapIntensity: 1.65,
         transparent: true,
-        opacity: 0.74,
-        emissive: 0x0a4a6e,
-        emissiveIntensity: 0.28,
+        opacity: 0.72,
+        emissive: 0x0c3d59,
+        emissiveIntensity: 0.22,
       }),
-      { color: 0xbae6fd, intensity: 0.62, power: 2.6 }
+      { color: 0xfde68a, intensity: 0.48, power: 2.6 }
     ),
+    holoGlass: new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 1.65,
+      metalness: 0.1,
+      roughness: 0.15,
+      transparent: true,
+      opacity: 0.52,
+      side: THREE.DoubleSide,
+    }),
     hudGlow: new THREE.MeshStandardMaterial({
       color: 0xbae6fd,
       emissive: 0x38bdf8,
@@ -428,23 +465,34 @@ function getSharedMaterials() {
       metalness: 0.1,
       roughness: 0.2,
     }),
-    // Enemy stealth palette
+    // Enemy stealth palette (Wraith-class obsidian-titanium & matte carbon-fiber)
     obsidian: applyFresnelRim(
       new THREE.MeshStandardMaterial({
-        color: 0x1b2130,
-        metalness: 0.80,
-        roughness: hullPBR.roughnessMap ? 0.78 : 0.30,
-        envMapIntensity: 1.25,
+        color: 0x1a2030,
+        metalness: 0.82,
+        roughness: hullPBR.roughnessMap ? 0.76 : 0.28,
+        envMapIntensity: 1.30,
         flatShading: true,
         ...hullFullPBR,
       }),
-      { color: 0xf43f5e, intensity: 0.52, power: 2.8 }
+      { color: 0xf43f5e, intensity: 0.54, power: 2.8 }
+    ),
+    enemyCarbon: applyFresnelRim(
+      new THREE.MeshStandardMaterial({
+        color: 0x131720,
+        metalness: 0.26,
+        roughness: hullPBR.roughnessMap ? 0.96 : 0.66,
+        envMapIntensity: 0.95,
+        flatShading: true,
+        ...hullReliefPBR,
+      }),
+      { color: 0xfb7185, intensity: 0.36, power: 3.0 }
     ),
     enemySlate: applyFresnelRim(
       new THREE.MeshStandardMaterial({
-        color: 0x333f54,
-        metalness: 0.74,
-        roughness: hullPBR.roughnessMap ? 0.82 : 0.32,
+        color: 0x313d52,
+        metalness: 0.76,
+        roughness: hullPBR.roughnessMap ? 0.80 : 0.32,
         envMapIntensity: 1.25,
         flatShading: true,
         ...hullFullPBR,
@@ -597,153 +645,211 @@ function getSharedGeometries() {
   const unitThinStrut = new THREE.CylinderGeometry(0.015, 0.015, 1, 5);
   const unitThickStrut = new THREE.CylinderGeometry(0.032, 0.032, 1, 6);
 
-  // ---- PLAYER STARSHIP GEOMETRIES (+Z nose, +Y top) ----
+  // ---- PLAYER STARSHIP GEOMETRIES: Valkyrie-class Deep-Space Interceptor (+Z nose, +Y top) ----
   const playerFuselage = createLoftedHull([
     { z: -0.96, points: hullRing(0.32, 0.16, -0.32, 0.72, 0.65, -0.06) },
     { z: -0.58, points: hullRing(0.42, 0.21, -0.35, 0.76, 0.64, -0.07) },
     { z: -0.08, points: hullRing(0.44, 0.22, -0.35, 0.78, 0.62, -0.07) },
     { z: 0.38,  points: hullRing(0.38, 0.20, -0.34, 0.76, 0.60, -0.07) },
-    { z: 0.74,  points: hullRing(0.29, 0.14, -0.29, 0.74, 0.56, -0.08) },
-    { z: 1.04,  points: hullRing(0.18, 0.04, -0.22, 0.72, 0.54, -0.09) },
+    { z: 0.74,  points: hullRing(0.28, 0.14, -0.29, 0.74, 0.56, -0.08) },
+    { z: 0.98,  points: hullRing(0.19, 0.055, -0.225, 0.72, 0.56, -0.088) },
   ]);
 
-  const playerNoseCone = createLoftedHull([
-    { z: 1.02, points: hullRing(0.175, 0.038, -0.215, 0.72, 0.54, -0.09) },
-    { z: 1.22, points: hullRing(0.095, -0.025, -0.17, 0.70, 0.58, -0.10) },
-    { z: 1.36, points: hullRing(0.024, -0.082, -0.125, 0.70, 0.70, -0.105) },
-  ]);
+  // Sculpted LatheGeometry tapered nose cone radome (extends z = 0.96 .. 1.38)
+  const noseProfile = [];
+  for (let i = 0; i <= 10; i += 1) {
+    const t = i / 10; // 0 = base (z=0), 1 = tip (z=0.42)
+    const r = Math.max(0.010, 0.192 * Math.pow(1 - t, 0.76));
+    noseProfile.push(new THREE.Vector2(r, t * 0.42));
+  }
+  const playerNoseCone = new THREE.LatheGeometry(noseProfile, 20);
+  playerNoseCone.rotateX(Math.PI / 2); // +Y lathe axis -> +Z forward
+  playerNoseCone.scale(1.0, 0.74, 1.0); // Sleek aerodynamic elliptical cross-section
+  playerNoseCone.computeVertexNormals();
 
-  const playerPitot = new THREE.CylinderGeometry(0.004, 0.011, 0.08, 6).rotateX(Math.PI / 2);
+  const playerNoseCollar = new THREE.TorusGeometry(0.184, 0.012, 8, 22);
+  playerNoseCollar.scale(1.0, 0.74, 1.0);
+  playerNoseCollar.computeVertexNormals();
 
-  // Dorsal ceramic spine plate
+  const playerPitotBase = new THREE.CylinderGeometry(0.010, 0.018, 0.045, 8).rotateX(Math.PI / 2);
+  const playerPitot = new THREE.CylinderGeometry(0.003, 0.009, 0.10, 8).rotateX(Math.PI / 2);
+
+  // Recessed RCS micro-thruster quad-block & nozzle bore
+  const playerRcsBlock = new THREE.BoxGeometry(0.042, 0.048, 0.088);
+  const playerRcsPort = new THREE.CylinderGeometry(0.009, 0.011, 0.016, 8).rotateZ(Math.PI / 2);
+
+  // Multi-layered ceramic dorsal spine fairing + raised avionics ridge + louver slats
   const playerDorsalPlate = createHorizontalPlate([
-    [-0.14, -0.92],
-    [0.14, -0.92],
-    [0.18, -0.50],
-    [0.17, -0.02],
-    [0.10, 0.12],
-    [-0.10, 0.12],
-    [-0.17, -0.02],
-    [-0.18, -0.50],
-  ], 0.045, 0.012, 0.018, 2);
+    [-0.14, -0.94],
+    [0.14, -0.94],
+    [0.19, -0.52],
+    [0.18, -0.02],
+    [0.11, 0.14],
+    [-0.11, 0.14],
+    [-0.18, -0.02],
+    [-0.19, -0.52],
+  ], 0.048, 0.014, 0.020, 2);
 
-  const playerDorsalVent = new THREE.BoxGeometry(0.18, 0.025, 0.28);
+  const playerDorsalRidge = createHorizontalPlate([
+    [-0.085, -0.88],
+    [0.085, -0.88],
+    [0.105, -0.10],
+    [0.068, 0.06],
+    [-0.068, 0.06],
+    [-0.105, -0.10],
+  ], 0.026, 0.008, 0.010, 2);
+
+  const playerDorsalVent = new THREE.BoxGeometry(0.17, 0.024, 0.30);
+  const playerDorsalLouver = new THREE.BoxGeometry(0.155, 0.012, 0.024);
+
   const playerBellyKeel = createHorizontalPlate([
-    [-0.15, -0.82],
-    [0.15, -0.82],
+    [-0.15, -0.84],
+    [0.15, -0.84],
     [0.24, -0.35],
     [0.22, 0.35],
     [0.14, 0.78],
-    [0.08, 1.02],
-    [-0.08, 1.02],
+    [0.08, 0.98],
+    [-0.08, 0.98],
     [-0.14, 0.78],
     [-0.22, 0.35],
     [-0.24, -0.35],
   ], 0.042, 0.010, 0.014, 1);
 
   const playerAccentSpineStripe = createHorizontalPlate([
-    [-0.055, -0.84],
-    [0.055, -0.84],
-    [0.068, -0.05],
-    [-0.068, -0.05],
-  ], 0.018, 0.004, 0.005, 1);
+    [-0.048, -0.84],
+    [0.048, -0.84],
+    [0.062, -0.04],
+    [-0.062, -0.04],
+  ], 0.016, 0.004, 0.005, 1);
 
   const playerNoseStripe = createHorizontalPlate([
-    [-0.058, -0.22],
-    [0.058, -0.22],
-    [0.026, 0.22],
-    [-0.026, 0.22],
-  ], 0.014, 0.004, 0.004, 1);
+    [-0.054, -0.22],
+    [0.054, -0.22],
+    [0.024, 0.20],
+    [-0.024, 0.20],
+  ], 0.012, 0.004, 0.004, 1);
 
-  // Sculpted teardrop canopy glass + interior tub
+  // Sculpted teardrop iridescent canopy glass + recessed cockpit interior (seat, headrest, holo dash)
   const playerCanopy = createLoftedHull([
-    { z: 0.02, yOffset: 0.145, points: hullRing(0.155, 0.145, 0.0, 0.76, 0.72, 0.04) },
-    { z: 0.22, yOffset: 0.145, points: hullRing(0.168, 0.155, -0.01, 0.78, 0.74, 0.04) },
-    { z: 0.44, yOffset: 0.125, points: hullRing(0.145, 0.128, -0.02, 0.76, 0.72, 0.03) },
+    { z: 0.00, yOffset: 0.145, points: hullRing(0.156, 0.146, 0.0, 0.76, 0.72, 0.04) },
+    { z: 0.22, yOffset: 0.145, points: hullRing(0.170, 0.160, -0.01, 0.78, 0.74, 0.04) },
+    { z: 0.44, yOffset: 0.125, points: hullRing(0.146, 0.130, -0.02, 0.76, 0.72, 0.03) },
     { z: 0.64, yOffset: 0.085, points: hullRing(0.106, 0.078, -0.03, 0.74, 0.70, 0.01) },
-    { z: 0.78, yOffset: 0.045, points: hullRing(0.046, 0.020, -0.02, 0.74, 0.70, 0.0) },
+    { z: 0.79, yOffset: 0.042, points: hullRing(0.044, 0.020, -0.02, 0.74, 0.70, 0.0) },
   ]);
-  const playerCockpitTub = new THREE.BoxGeometry(0.22, 0.09, 0.56);
-  const playerSeat = new THREE.BoxGeometry(0.12, 0.13, 0.08);
-  const playerHudStrip = new THREE.BoxGeometry(0.13, 0.026, 0.035);
-  const playerSideConsole = new THREE.BoxGeometry(0.035, 0.02, 0.26);
-  const playerCanopyBow = new THREE.TorusGeometry(0.162, 0.012, 6, 16, Math.PI);
-  const playerCanopyFrameFront = new THREE.TorusGeometry(0.130, 0.011, 6, 14, Math.PI);
+  const playerCockpitTub = new THREE.BoxGeometry(0.23, 0.095, 0.58);
+  const playerSeatBack = new THREE.BoxGeometry(0.115, 0.125, 0.045);
+  const playerSeatHeadrest = new THREE.BoxGeometry(0.076, 0.055, 0.048);
+  const playerSeatBolster = new THREE.BoxGeometry(0.024, 0.10, 0.068);
+  const playerDashCowling = new THREE.BoxGeometry(0.16, 0.048, 0.10);
+  const playerHudStrip = new THREE.BoxGeometry(0.136, 0.028, 0.026);
+  const playerHoloPane = new THREE.PlaneGeometry(0.115, 0.052);
+  const playerSideConsole = new THREE.BoxGeometry(0.034, 0.022, 0.28);
+  const playerCanopyBowAft = new THREE.TorusGeometry(0.158, 0.012, 6, 16, Math.PI);
+  const playerCanopyBow = new THREE.TorusGeometry(0.164, 0.013, 6, 18, Math.PI);
+  const playerCanopyFrameFront = new THREE.TorusGeometry(0.132, 0.011, 6, 14, Math.PI);
 
-  // Swept delta wings (port +X, mirrored -X)
+  // Swept-back dihedral delta wing panels (origin at x=0 root, mounted at x=±0.24 with dihedral cant)
   const playerWingR = createHorizontalPlate([
-    [0.24, 0.58],
-    [0.52, 0.26],
-    [1.10, -0.38],
-    [1.12, -0.66],
-    [0.56, -0.78],
-    [0.24, -0.76],
-  ], 0.048, 0.016, 0.024, 2);
+    [0.00, 0.54],
+    [0.30, 0.24],
+    [0.88, -0.40],
+    [0.90, -0.66],
+    [0.34, -0.78],
+    [0.00, -0.76],
+  ], 0.046, 0.016, 0.024, 2);
   const playerWingL = mirrorGeometryX(playerWingR);
 
-  // Leading-edge dark gunmetal armor strakes (thicker than wing to avoid z-fighting)
+  // Beveled dark carbon-fiber leading-edge thermal strakes
   const playerStrakeR = createHorizontalPlate([
-    [0.28, 0.59],
-    [0.54, 0.29],
-    [1.12, -0.36],
-    [1.06, -0.44],
-    [0.48, 0.20],
-    [0.24, 0.48],
-  ], 0.068, 0.010, 0.012, 1);
+    [0.04, 0.56],
+    [0.32, 0.26],
+    [0.90, -0.38],
+    [0.84, -0.46],
+    [0.26, 0.18],
+    [0.00, 0.45],
+  ], 0.064, 0.012, 0.014, 2);
   const playerStrakeL = mirrorGeometryX(playerStrakeR);
 
-  // Wing dorsal accent stripe
+  // Wing dorsal accent chevron stripe
   const playerWingStripeR = createHorizontalPlate([
-    [0.44, -0.02],
-    [0.98, -0.50],
-    [0.98, -0.60],
-    [0.44, -0.18],
+    [0.22, -0.02],
+    [0.74, -0.48],
+    [0.74, -0.58],
+    [0.22, -0.16],
   ], 0.014, 0.003, 0.004, 1);
   const playerWingStripeL = mirrorGeometryX(playerWingStripeR);
 
-  // Wing rear elevon panel trim
+  // Wing rear articulated elevon trim
   const playerElevonR = createHorizontalPlate([
-    [0.50, -0.67],
-    [1.02, -0.58],
-    [1.02, -0.69],
-    [0.50, -0.79],
-  ], 0.028, 0.005, 0.006, 1);
+    [0.26, -0.66],
+    [0.78, -0.56],
+    [0.78, -0.68],
+    [0.26, -0.78],
+  ], 0.028, 0.006, 0.007, 1);
   const playerElevonL = mirrorGeometryX(playerElevonR);
 
-  // Wingtip nav pods (+X port red, -X starboard green)
-  const playerNavPod = new THREE.CylinderGeometry(0.036, 0.036, 0.44, 10).rotateX(Math.PI / 2);
-  const playerNavLens = new THREE.SphereGeometry(0.034, 10, 8);
+  // Wingtip twin laser cannon housings with perforated heat-sink shrouds + nav lights
+  const playerWingtipPod = createHorizontalPlate([
+    [-0.042, -0.26],
+    [0.042, -0.26],
+    [0.048, 0.16],
+    [0.024, 0.28],
+    [-0.024, 0.28],
+    [-0.048, 0.16],
+  ], 0.066, 0.012, 0.012, 2);
+  const playerLaserBarrel = new THREE.CylinderGeometry(0.011, 0.015, 0.44, 10).rotateX(Math.PI / 2);
+  const playerHeatSinkRing = new THREE.TorusGeometry(0.023, 0.0055, 6, 12);
+  const playerHeatSinkRail = new THREE.BoxGeometry(0.008, 0.048, 0.26);
+  const playerCannonMuzzle = new THREE.TorusGeometry(0.015, 0.005, 6, 10);
+  const playerNavLens = new THREE.SphereGeometry(0.028, 10, 8);
   const playerStrobeLens = new THREE.SphereGeometry(0.018, 8, 6);
 
-  // Canted vertical tail stabilizers
+  // Sleek underwing auxiliary hardpoint micro-pylon
+  const playerAuxPylon = new THREE.BoxGeometry(0.040, 0.068, 0.26);
+  const playerAuxSensor = new THREE.CylinderGeometry(0.018, 0.024, 0.30, 8).rotateX(Math.PI / 2);
+
+  // Canted twin vertical stabilizers with beveled leading edges
   const playerTailFin = createVerticalFin([
-    [-0.94, 0.0],
-    [-0.40, 0.0],
-    [-0.78, 0.34],
-    [-0.98, 0.32],
-  ], 0.028, 0.008, 0.01, 1);
-  const playerTailCap = new THREE.BoxGeometry(0.036, 0.035, 0.22);
+    [-0.95, 0.0],
+    [-0.38, 0.0],
+    [-0.76, 0.36],
+    [-0.99, 0.33],
+  ], 0.028, 0.009, 0.011, 2);
+  const playerTailEdge = createVerticalFin([
+    [-0.44, 0.0],
+    [-0.37, 0.0],
+    [-0.75, 0.36],
+    [-0.82, 0.35],
+  ], 0.034, 0.004, 0.005, 1);
+  const playerTailCap = new THREE.BoxGeometry(0.036, 0.034, 0.23);
 
-  // Twin ventral laser cannons (x = ±0.48)
-  const playerCannonPylon = new THREE.BoxGeometry(0.055, 0.095, 0.28);
-  const playerCannonBreech = new THREE.CylinderGeometry(0.034, 0.042, 0.38, 8).rotateX(Math.PI / 2);
-  const playerCannonBarrel = new THREE.CylinderGeometry(0.014, 0.020, 0.48, 8).rotateX(Math.PI / 2);
-  const playerCannonCollar = new THREE.CylinderGeometry(0.028, 0.028, 0.055, 8).rotateX(Math.PI / 2);
-  const playerCannonMuzzle = new THREE.TorusGeometry(0.018, 0.006, 6, 10);
+  // Twin gimbaled vectoring ion engine nacelles (centered at x=±0.28, y=-0.26, z=-0.95)
+  const nacelleProfile = [
+    new THREE.Vector2(0.132, -0.44), // rear nozzle lip
+    new THREE.Vector2(0.156, -0.36), // vector ring seat
+    new THREE.Vector2(0.168, -0.18), // aft cowl swell
+    new THREE.Vector2(0.164, 0.24),  // main cowl barrel
+    new THREE.Vector2(0.148, 0.44),  // forward intake taper
+    new THREE.Vector2(0.122, 0.44),  // intake lip thickness
+  ];
+  const playerNacelleCowl = new THREE.LatheGeometry(nacelleProfile, 18);
+  playerNacelleCowl.rotateX(Math.PI / 2);
+  playerNacelleCowl.computeVertexNormals();
 
-  // Twin rear vector-thrust engine nacelles (centered at x=±0.28, y=-0.26, z=-0.95)
-  const playerNacelleCowl = new THREE.CylinderGeometry(0.155, 0.168, 0.86, 14).rotateX(Math.PI / 2);
   const playerIntakeLip = new THREE.BoxGeometry(0.24, 0.16, 0.22);
-  const playerIntakeDark = new THREE.BoxGeometry(0.18, 0.11, 0.08);
-  const playerNozzleRing = new THREE.CylinderGeometry(0.132, 0.158, 0.14, 14, 1, true).rotateX(Math.PI / 2);
-  const playerNozzlePetal = new THREE.BoxGeometry(0.068, 0.016, 0.22);
-  const playerExhaustLiner = new THREE.CylinderGeometry(0.098, 0.116, 0.18, 14, 1, true).rotateX(Math.PI / 2);
+  const playerIntakeDark = new THREE.BoxGeometry(0.18, 0.11, 0.09);
+  const playerIntakeSplitter = new THREE.BoxGeometry(0.018, 0.11, 0.14);
+  const playerGimbalRing = new THREE.TorusGeometry(0.156, 0.015, 8, 20);
+  const playerNozzleRing = new THREE.CylinderGeometry(0.128, 0.156, 0.14, 16, 1, true).rotateX(Math.PI / 2);
+  const playerNozzlePetal = new THREE.BoxGeometry(0.056, 0.016, 0.22);
+  const playerExhaustLiner = new THREE.CylinderGeometry(0.098, 0.116, 0.18, 16, 1, true).rotateX(Math.PI / 2);
   playerExhaustLiner.computeVertexNormals();
   const playerExhaustBellDisk = new THREE.CircleGeometry(0.104, 16);
   const playerExhaustCoreRing = new THREE.TorusGeometry(0.078, 0.014, 6, 16);
-  const playerShoulderFairing = new THREE.CylinderGeometry(0.07, 0.11, 0.56, 8).rotateX(Math.PI / 2);
+  const playerShoulderFairing = new THREE.CylinderGeometry(0.072, 0.112, 0.58, 10).rotateX(Math.PI / 2);
 
-  // Landing gear components
+  // Landing gear components (brushed steel pistons, scissor links, hydraulic pads)
   const gearDoorHalf = new THREE.BoxGeometry(0.075, 0.014, 0.26);
   const gearNoseUpper = new THREE.CylinderGeometry(0.028, 0.024, 0.22, 8);
   const gearNosePiston = new THREE.CylinderGeometry(0.016, 0.016, 0.22, 8);
@@ -753,115 +859,147 @@ function getSharedGeometries() {
   const gearMainPiston = new THREE.CylinderGeometry(0.020, 0.020, 0.29, 8);
   const gearMainPad = new THREE.BoxGeometry(0.17, 0.036, 0.23);
   const gearMainSole = new THREE.BoxGeometry(0.178, 0.014, 0.238);
-  const gearAnkleJoint = new THREE.BoxGeometry(0.07, 0.045, 0.07);
+  const gearAnkleJoint = new THREE.BoxGeometry(0.072, 0.045, 0.072);
   const gearBayDarkNose = new THREE.BoxGeometry(0.14, 0.018, 0.26);
   const gearBayDarkMain = new THREE.BoxGeometry(0.16, 0.018, 0.26);
 
-  // ---- ENEMY INTERCEPTOR GEOMETRIES (+Z nose, +Y top, ~2.6 long, ~2.5 span) ----
+  // ---- ENEMY INTERCEPTOR GEOMETRIES: Wraith-class Twin-Boom Obsidian Raider (+Z nose, +Y top) ----
+  // Sleek faceted central command pod
   const enemyFuselage = createLoftedHull([
-    { z: -1.16, points: stealthRing(0.42, 0.16, -0.18, -0.01, 0.28) },
-    { z: -0.68, points: stealthRing(0.56, 0.24, -0.22, -0.02, 0.22) },
-    { z: -0.10, points: stealthRing(0.60, 0.26, -0.21, -0.02, 0.18) },
-    { z: 0.44,  points: stealthRing(0.42, 0.22, -0.16, 0.00, 0.18) },
-    { z: 0.92,  points: stealthRing(0.22, 0.11, -0.10, 0.01, 0.22) },
-    { z: 1.35,  points: stealthRing(0.026, -0.01, -0.04, -0.01, 0.35) },
+    { z: -0.96, points: stealthRing(0.24, 0.15, -0.15, -0.01, 0.26) },
+    { z: -0.45, points: stealthRing(0.32, 0.22, -0.18, -0.01, 0.20) },
+    { z: 0.18,  points: stealthRing(0.30, 0.21, -0.16, 0.00, 0.18) },
+    { z: 0.72,  points: stealthRing(0.22, 0.14, -0.11, 0.01, 0.22) },
+    { z: 1.12,  points: stealthRing(0.11, 0.055, -0.065, 0.00, 0.26) },
+    { z: 1.40,  points: stealthRing(0.022, -0.008, -0.032, -0.01, 0.35) },
   ], { flat: true });
 
+  // Twin angular stealth outrigger booms (mounted at x = ±0.48, spanning z = -1.16 .. +0.98)
+  const enemyBoomHull = createLoftedHull([
+    { z: -1.16, points: stealthRing(0.165, 0.125, -0.125, 0.00, 0.36) },
+    { z: -0.64, points: stealthRing(0.190, 0.145, -0.140, 0.00, 0.32) },
+    { z: 0.04,  points: stealthRing(0.180, 0.135, -0.130, 0.00, 0.30) },
+    { z: 0.56,  points: stealthRing(0.128, 0.092, -0.090, 0.00, 0.28) },
+    { z: 0.98,  points: stealthRing(0.024, 0.016, -0.022, 0.00, 0.34) },
+  ], { flat: true });
+
+  // Armored wing-root bridge joining central pod to each twin boom
+  const enemyBoomBridgeR = createHorizontalPlate([
+    [0.18, -0.80],
+    [0.48, -0.84],
+    [0.48, 0.32],
+    [0.20, 0.42],
+  ], 0.095, 0.014, 0.016, 1);
+  const enemyBoomBridgeL = mirrorGeometryX(enemyBoomBridgeR);
+
+  // Hooded armored brow cowl overhanging the glowing red cyclops nose visor
   const enemyBrowCowl = createHorizontalPlate([
-    [-0.19, -0.32],
-    [0.19, -0.32],
-    [0.29, -0.04],
-    [0.13, 0.28],
-    [0.0, 0.34],
-    [-0.13, 0.28],
-    [-0.29, -0.04],
+    [-0.17, -0.26],
+    [0.17, -0.26],
+    [0.24, -0.02],
+    [0.13, 0.26],
+    [0.0, 0.33],
+    [-0.13, 0.26],
+    [-0.24, -0.02],
   ], 0.042, 0.010, 0.014, 1);
 
-  const enemyShoulderArmorR = createHorizontalPlate([
-    [0.16, -0.82],
-    [0.50, -0.44],
-    [0.44, 0.16],
-    [0.20, 0.32],
-    [0.14, -0.12],
-  ], 0.048, 0.012, 0.014, 1);
-  const enemyShoulderArmorL = mirrorGeometryX(enemyShoulderArmorR);
+  // Matte carbon-fiber dorsal spine shroud + recessed spine vent
+  const enemyDorsalCap = createHorizontalPlate([
+    [-0.12, -0.86],
+    [0.12, -0.86],
+    [0.16, -0.20],
+    [0.11, 0.32],
+    [-0.11, 0.32],
+    [-0.16, -0.20],
+  ], 0.036, 0.010, 0.012, 1);
 
-  const enemySpineVent = new THREE.BoxGeometry(0.16, 0.03, 0.44);
+  const enemySpineVent = new THREE.BoxGeometry(0.11, 0.026, 0.42);
 
-  // Predatory V-shaped crimson visor slit (local coords centered at z = 0.64)
-  const enemyVisorR = createHorizontalPlate([
-    [0.0, 0.27],
-    [0.20, 0.05],
-    [0.31, -0.16],
-    [0.31, -0.25],
-    [0.23, -0.26],
-    [0.22, -0.16],
-    [0.14, 0.02],
-    [0.0, 0.17],
-  ], 0.052, 0.008, 0.008, 1);
-  const enemyVisorL = mirrorGeometryX(enemyVisorR);
-  const enemyVisorCore = new THREE.BoxGeometry(0.12, 0.038, 0.06);
+  // Glowing red cyclops optical sensor visor at the nose
+  const enemyVisorHousing = new THREE.BoxGeometry(0.32, 0.058, 0.14);
+  const enemyVisorBand = createHorizontalPlate([
+    [-0.17, -0.07],
+    [0.17, -0.07],
+    [0.13, 0.06],
+    [0.0, 0.11],
+    [-0.13, 0.06],
+  ], 0.036, 0.006, 0.006, 1);
+  const enemyCyclopsEye = new THREE.SphereGeometry(0.042, 12, 10);
 
-  // Forward-swept split-blade attack wings (~2.5 wingspan!)
+  // Recessed crimson plasma reactor vents along boom flanks + angled louver ribs
+  const enemyFlankVentBox = new THREE.BoxGeometry(0.055, 0.078, 0.72);
+  const enemyFlankVentCore = new THREE.BoxGeometry(0.042, 0.052, 0.64);
+  const enemyFlankVentLouver = new THREE.BoxGeometry(0.062, 0.076, 0.026);
+
+  // Beveled forward-swept razor attack wings (~2.64 wingspan!) mounted outboard of twin booms
   const enemyUpperBladeR = createHorizontalPlate([
-    [0.34, -0.78],
-    [0.56, -0.72],
-    [1.24, 0.34],
-    [1.08, 0.16],
-    [0.84, -0.12],
-    [0.46, -0.26],
-  ], 0.048, 0.014, 0.018, 1);
+    [0.44, -0.84],
+    [0.64, -0.80],
+    [1.30, 0.44],
+    [1.14, 0.24],
+    [0.86, -0.08],
+    [0.46, -0.20],
+  ], 0.048, 0.015, 0.020, 2);
   const enemyUpperBladeL = mirrorGeometryX(enemyUpperBladeR);
 
   const enemyBladeTrimR = createHorizontalPlate([
-    [0.56, -0.68],
-    [1.25, 0.35],
-    [1.14, 0.28],
-    [0.50, -0.58],
+    [0.62, -0.74],
+    [1.31, 0.45],
+    [1.20, 0.36],
+    [0.56, -0.62],
   ], 0.024, 0.004, 0.005, 1);
   const enemyBladeTrimL = mirrorGeometryX(enemyBladeTrimR);
 
   const enemyLowerBladeR = createHorizontalPlate([
-    [0.32, -0.70],
-    [0.48, -0.62],
-    [0.94, 0.18],
-    [0.78, -0.02],
-    [0.40, -0.34],
+    [0.44, -0.76],
+    [0.58, -0.68],
+    [1.04, 0.22],
+    [0.88, 0.02],
+    [0.46, -0.30],
   ], 0.036, 0.010, 0.012, 1);
   const enemyLowerBladeL = mirrorGeometryX(enemyLowerBladeR);
 
-  // Dorsal swept fin
+  // Twin canted boom tail fins + central dorsal stealth crest
+  const enemyBoomFin = createVerticalFin([
+    [-1.12, 0.0],
+    [-0.50, 0.0],
+    [-0.84, 0.36],
+    [-1.14, 0.30],
+  ], 0.032, 0.008, 0.010, 1);
+  const enemyBoomFinEdge = createVerticalFin([
+    [-0.56, 0.0],
+    [-0.49, 0.0],
+    [-0.83, 0.36],
+    [-0.90, 0.35],
+  ], 0.038, 0.004, 0.005, 1);
+
   const enemyDorsalFin = createVerticalFin([
-    [-1.08, 0.0],
-    [-0.14, 0.0],
-    [-0.44, 0.36],
-    [-0.96, 0.56],
-    [-1.12, 0.44],
-  ], 0.038, 0.010, 0.012, 1);
-  const enemyDorsalEdge = createVerticalFin([
-    [-1.02, 0.48],
-    [-0.96, 0.57],
-    [-0.44, 0.37],
-    [-0.54, 0.31],
-  ], 0.044, 0.004, 0.005, 1);
+    [-0.94, 0.0],
+    [-0.24, 0.0],
+    [-0.58, 0.24],
+    [-0.98, 0.20],
+  ], 0.030, 0.008, 0.008, 1);
 
-  const enemyMiniStrake = createVerticalFin([
-    [-1.06, 0.0],
-    [-0.64, 0.0],
-    [-0.98, 0.22],
-  ], 0.024, 0.006, 0.006, 1);
-
-  // Twin underwing plasma cannon pods
-  const enemyCannonPod = new THREE.BoxGeometry(0.14, 0.12, 0.72);
-  const enemyCannonRail = new THREE.BoxGeometry(0.032, 0.028, 0.58);
-  const enemyCannonCore = new THREE.CylinderGeometry(0.022, 0.022, 0.52, 8).rotateX(Math.PI / 2);
+  // Twin under-slung plasma autocannon pods
+  const enemyCannonPod = new THREE.BoxGeometry(0.13, 0.11, 0.66);
+  const enemyCannonRail = new THREE.BoxGeometry(0.028, 0.024, 0.56);
+  const enemyCannonCore = new THREE.CylinderGeometry(0.020, 0.020, 0.52, 8).rotateX(Math.PI / 2);
+  const enemyCannonCollar = new THREE.TorusGeometry(0.028, 0.006, 6, 10);
   const enemyCannonRing = new THREE.TorusGeometry(0.032, 0.008, 6, 10);
 
-  // Twin rear rectangular-slit stealth exhausts
-  const enemyExhaustHood = new THREE.BoxGeometry(0.32, 0.15, 0.28);
-  const enemyExhaustSlitOuter = new THREE.BoxGeometry(0.25, 0.072, 0.08);
-  const enemyExhaustSlitCore = new THREE.BoxGeometry(0.18, 0.036, 0.09);
-  const enemyDeckVent = new THREE.BoxGeometry(0.06, 0.022, 0.34);
+  // Twin rear crimson-orange ion thrusters (angular stealth shroud + lathe nozzle)
+  const enemyThrusterProfile = [
+    new THREE.Vector2(0.115, -0.14),
+    new THREE.Vector2(0.148, -0.06),
+    new THREE.Vector2(0.158, 0.10),
+    new THREE.Vector2(0.138, 0.14),
+  ];
+  const enemyThrusterShroud = new THREE.LatheGeometry(enemyThrusterProfile, 6); // Hexagonal stealth shroud
+  enemyThrusterShroud.rotateX(Math.PI / 2);
+  enemyThrusterShroud.computeVertexNormals();
+  const enemyThrusterOuter = new THREE.TorusGeometry(0.102, 0.018, 6, 14);
+  const enemyThrusterCore = new THREE.CircleGeometry(0.095, 14);
+  const enemyDeckVent = new THREE.BoxGeometry(0.056, 0.022, 0.36);
 
   // ---- ORBITAL SPACE STATION GEOMETRIES (local radius ~5.2, height ~6.0) ----
   const stCoreDrum = new THREE.CylinderGeometry(0.88, 0.88, 1.00, 16);
@@ -945,17 +1083,28 @@ function getSharedGeometries() {
     // Player
     playerFuselage,
     playerNoseCone,
+    playerNoseCollar,
+    playerPitotBase,
     playerPitot,
+    playerRcsBlock,
+    playerRcsPort,
     playerDorsalPlate,
+    playerDorsalRidge,
     playerDorsalVent,
+    playerDorsalLouver,
     playerBellyKeel,
     playerAccentSpineStripe,
     playerNoseStripe,
     playerCanopy,
     playerCockpitTub,
-    playerSeat,
+    playerSeatBack,
+    playerSeatHeadrest,
+    playerSeatBolster,
+    playerDashCowling,
     playerHudStrip,
+    playerHoloPane,
     playerSideConsole,
+    playerCanopyBowAft,
     playerCanopyBow,
     playerCanopyFrameFront,
     playerWingR,
@@ -966,19 +1115,23 @@ function getSharedGeometries() {
     playerWingStripeL,
     playerElevonR,
     playerElevonL,
-    playerNavPod,
+    playerWingtipPod,
+    playerLaserBarrel,
+    playerHeatSinkRing,
+    playerHeatSinkRail,
+    playerCannonMuzzle,
     playerNavLens,
     playerStrobeLens,
+    playerAuxPylon,
+    playerAuxSensor,
     playerTailFin,
+    playerTailEdge,
     playerTailCap,
-    playerCannonPylon,
-    playerCannonBreech,
-    playerCannonBarrel,
-    playerCannonCollar,
-    playerCannonMuzzle,
     playerNacelleCowl,
     playerIntakeLip,
     playerIntakeDark,
+    playerIntakeSplitter,
+    playerGimbalRing,
     playerNozzleRing,
     playerNozzlePetal,
     playerExhaustLiner,
@@ -999,29 +1152,35 @@ function getSharedGeometries() {
     gearBayDarkMain,
     // Enemy
     enemyFuselage,
+    enemyBoomHull,
+    enemyBoomBridgeR,
+    enemyBoomBridgeL,
     enemyBrowCowl,
-    enemyShoulderArmorR,
-    enemyShoulderArmorL,
+    enemyDorsalCap,
     enemySpineVent,
-    enemyVisorR,
-    enemyVisorL,
-    enemyVisorCore,
+    enemyVisorHousing,
+    enemyVisorBand,
+    enemyCyclopsEye,
+    enemyFlankVentBox,
+    enemyFlankVentCore,
+    enemyFlankVentLouver,
     enemyUpperBladeR,
     enemyUpperBladeL,
     enemyBladeTrimR,
     enemyBladeTrimL,
     enemyLowerBladeR,
     enemyLowerBladeL,
+    enemyBoomFin,
+    enemyBoomFinEdge,
     enemyDorsalFin,
-    enemyDorsalEdge,
-    enemyMiniStrake,
     enemyCannonPod,
     enemyCannonRail,
     enemyCannonCore,
+    enemyCannonCollar,
     enemyCannonRing,
-    enemyExhaustHood,
-    enemyExhaustSlitOuter,
-    enemyExhaustSlitCore,
+    enemyThrusterShroud,
+    enemyThrusterOuter,
+    enemyThrusterCore,
     enemyDeckVent,
     // Station
     stCoreDrum,
@@ -1070,7 +1229,7 @@ function getSharedGeometries() {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Player Starship (+Z nose, +Y top, ~2.6 long, ~2.3 span)
+// 1. Player Starship: Valkyrie-class Deep-Space Interceptor (+Z nose, +Y top)
 // ---------------------------------------------------------------------------
 
 export function buildPlayerShipModel({ accentHex = 0x38bdf8, withLandingGear = true } = {}) {
@@ -1081,92 +1240,168 @@ export function buildPlayerShipModel({ accentHex = 0x38bdf8, withLandingGear = t
   const group = new THREE.Group();
   group.name = 'player_starship';
 
-  // Core sculpted fuselage + dielectric nose radome + pitot probe (tip at z = +1.40)
+  const weaponMuzzles = [];
+  const thrusterNozzles = [];
+  const strobes = [];
+
+  // Core sculpted fuselage + LatheGeometry tapered nose cone radome + pitot probe (tip at z ≈ +1.45)
   group.add(makeMesh(g.playerFuselage, mat.ceramic));
-  group.add(makeMesh(g.playerNoseCone, mat.gunmetal));
-  group.add(makeMesh(g.playerPitot, mat.titanium, 0, -0.102, 1.36));
+  group.add(makeMesh(g.playerNoseCone, mat.carbonFiber, 0, -0.088, 0.96));
+  group.add(makeMesh(g.playerNoseCollar, mat.titanium, 0, -0.088, 0.97));
+  group.add(makeMesh(g.playerPitotBase, mat.gunmetal, 0, -0.088, 1.37));
+  group.add(makeMesh(g.playerPitot, mat.brushedSteel, 0, -0.088, 1.41));
 
-  // Ceramic dorsal spine armor + recessed rear heat vent + accent racing stripes
-  group.add(makeMesh(g.playerDorsalPlate, mat.ceramic, 0, 0.215, 0));
-  group.add(makeMesh(g.playerDorsalVent, mat.darkInterior, 0, 0.238, -0.68));
-  group.add(makeMesh(g.playerAccentSpineStripe, accent.paint, 0, 0.242, 0.04));
-  group.add(makeMesh(g.playerNoseStripe, accent.paint, 0, 0.072, 0.96, 0.32, 0, 0));
-
-  // Dark gunmetal belly armor keel (bottom near y = -0.35)
-  group.add(makeMesh(g.playerBellyKeel, mat.gunmetal, 0, -0.335, 0));
-
-  // Cockpit interior + recessed dark-glass canopy + titanium arch frames
-  const cockpit = new THREE.Group();
-  cockpit.add(makeMesh(g.playerCockpitTub, mat.darkInterior, 0, 0.145, 0.36));
-  cockpit.add(makeMesh(g.playerSeat, mat.gunmetal, 0, 0.195, 0.20, -0.22, 0, 0));
-  cockpit.add(makeMesh(g.playerHudStrip, mat.hudGlow, 0, 0.172, 0.48, -0.45, 0, 0));
-  cockpit.add(makeMesh(g.playerSideConsole, mat.hudGlow, 0.085, 0.178, 0.38));
-  cockpit.add(makeMesh(g.playerSideConsole, mat.hudGlow, -0.085, 0.178, 0.38));
-  cockpit.add(makeMesh(g.playerCanopy, mat.canopyGlass));
-  cockpit.add(makeMesh(g.playerCanopyBow, mat.titanium, 0, 0.160, 0.24));
-  cockpit.add(makeMesh(g.playerCanopyFrameFront, mat.titanium, 0, 0.138, 0.52));
-  group.add(cockpit);
-
-  // Swept delta wings, dark leading-edge armor strakes, elevons, accent stripes
-  group.add(makeMesh(g.playerWingR, mat.ceramic, 0, -0.14, 0));
-  group.add(makeMesh(g.playerWingL, mat.ceramic, 0, -0.14, 0));
-  group.add(makeMesh(g.playerStrakeR, mat.gunmetal, 0, -0.14, 0));
-  group.add(makeMesh(g.playerStrakeL, mat.gunmetal, 0, -0.14, 0));
-  group.add(makeMesh(g.playerWingStripeR, accent.paint, 0, -0.104, 0));
-  group.add(makeMesh(g.playerWingStripeL, accent.paint, 0, -0.104, 0));
-  group.add(makeMesh(g.playerElevonR, mat.ceramicShade, 0, -0.145, 0));
-  group.add(makeMesh(g.playerElevonL, mat.ceramicShade, 0, -0.145, 0));
-
-  // Wingtip nav pods: port red (0xff3b30) at +X, starboard green (0x34d399) at -X
+  // Forward nose-cheek & aft flank RCS thruster port quad-blocks
   for (const side of [1, -1]) {
-    const podGroup = new THREE.Group();
-    podGroup.position.set(side * 1.13, -0.14, -0.52);
-    podGroup.add(makeMesh(g.playerNavPod, mat.gunmetal));
-    podGroup.add(makeMesh(g.playerNavLens, side === 1 ? mat.navRed : mat.navGreen, side * 0.02, 0, 0.22));
-    podGroup.add(makeMesh(g.playerStrobeLens, mat.navWhite, 0, 0, -0.22));
-    group.add(podGroup);
+    const rcsFore = new THREE.Group();
+    rcsFore.position.set(side * 0.215, -0.055, 0.82);
+    rcsFore.rotation.y = side * 0.28;
+    rcsFore.add(makeMesh(g.playerRcsBlock, mat.gunmetal));
+    rcsFore.add(makeMesh(g.playerRcsPort, mat.darkInterior, side * 0.020, 0.010, 0.018));
+    rcsFore.add(makeMesh(g.playerRcsPort, mat.darkInterior, side * 0.020, -0.010, -0.018));
+    group.add(rcsFore);
+
+    const rcsAft = new THREE.Group();
+    rcsAft.position.set(side * 0.395, 0.02, -0.66);
+    rcsAft.add(makeMesh(g.playerRcsBlock, mat.gunmetal));
+    rcsAft.add(makeMesh(g.playerRcsPort, mat.darkInterior, side * 0.020, 0.010, 0.016));
+    rcsAft.add(makeMesh(g.playerRcsPort, mat.darkInterior, side * 0.020, -0.010, -0.016));
+    group.add(rcsAft);
   }
 
-  // Dual canted vertical tail stabilizers
+  // Multi-layered ceramic dorsal spine fairing + avionics ridge + recessed thermal louver slats
+  group.add(makeMesh(g.playerDorsalPlate, mat.ceramic, 0, 0.212, 0));
+  group.add(makeMesh(g.playerDorsalRidge, mat.ceramicShade, 0, 0.242, 0));
+  group.add(makeMesh(g.playerDorsalVent, mat.darkInterior, 0, 0.250, -0.68));
+  for (let i = 0; i < 5; i += 1) {
+    group.add(makeMesh(g.playerDorsalLouver, mat.brushedSteel, 0, 0.258, -0.56 - i * 0.058, 0.26, 0, 0));
+  }
+  group.add(makeMesh(g.playerAccentSpineStripe, accent.paint, 0, 0.262, 0.06));
+  group.add(makeMesh(g.playerNoseStripe, accent.paint, 0, 0.072, 0.90, 0.32, 0, 0));
+  const dorsalStrobe = makeMesh(g.playerStrobeLens, mat.navWhite, 0, 0.268, -0.90);
+  group.add(dorsalStrobe);
+  strobes.push(dorsalStrobe);
+
+  // Dark gunmetal-titanium belly armor keel (bottom near y = -0.35)
+  group.add(makeMesh(g.playerBellyKeel, mat.gunmetal, 0, -0.335, 0));
+
+  // Recessed cockpit interior (pilot seat + headrest + glowing cyan holographic dash) + iridescent canopy
+  const cockpit = new THREE.Group();
+  cockpit.name = 'cockpit';
+  cockpit.add(makeMesh(g.playerCockpitTub, mat.darkInterior, 0, 0.145, 0.36));
+  cockpit.add(makeMesh(g.playerSeatBack, mat.carbonFiber, 0, 0.190, 0.19, -0.24, 0, 0));
+  cockpit.add(makeMesh(g.playerSeatHeadrest, mat.titanium, 0, 0.262, 0.165, -0.18, 0, 0));
+  cockpit.add(makeMesh(g.playerSeatBolster, mat.gunmetal, 0.064, 0.192, 0.20, -0.24, 0, 0));
+  cockpit.add(makeMesh(g.playerSeatBolster, mat.gunmetal, -0.064, 0.192, 0.20, -0.24, 0, 0));
+  cockpit.add(makeMesh(g.playerDashCowling, mat.carbonFiber, 0, 0.162, 0.50, -0.25, 0, 0));
+  cockpit.add(makeMesh(g.playerHudStrip, mat.hudGlow, 0, 0.178, 0.47, -0.48, 0, 0));
+  cockpit.add(makeMesh(g.playerHoloPane, mat.holoGlass, 0, 0.218, 0.51, -0.24, 0, 0));
+  cockpit.add(makeMesh(g.playerSideConsole, mat.hudGlow, 0.086, 0.176, 0.36));
+  cockpit.add(makeMesh(g.playerSideConsole, mat.hudGlow, -0.086, 0.176, 0.36));
+
+  const canopyMesh = makeMesh(g.playerCanopy, mat.canopyGlass);
+  canopyMesh.name = 'canopy_glass';
+  cockpit.add(canopyMesh);
+  cockpit.add(makeMesh(g.playerCanopyBowAft, mat.titanium, 0, 0.155, 0.04));
+  cockpit.add(makeMesh(g.playerCanopyBow, mat.titanium, 0, 0.162, 0.26));
+  cockpit.add(makeMesh(g.playerCanopyFrameFront, mat.titanium, 0, 0.138, 0.54));
+  group.add(cockpit);
+
+  // Swept-back dihedral delta wings + beveled carbon-fiber leading edges + wingtip twin laser cannons
+  let navPortLight = null;
+  let navStarboardLight = null;
+
+  for (const side of [1, -1]) {
+    const wingGroup = new THREE.Group();
+    wingGroup.name = side === 1 ? 'wing_port' : 'wing_starboard';
+    wingGroup.position.set(side * 0.24, -0.14, 0);
+    wingGroup.rotation.z = side * 0.065; // Sleek upward dihedral cant
+
+    wingGroup.add(makeMesh(side === 1 ? g.playerWingR : g.playerWingL, mat.ceramic));
+    wingGroup.add(makeMesh(side === 1 ? g.playerStrakeR : g.playerStrakeL, mat.carbonFiber));
+    wingGroup.add(makeMesh(side === 1 ? g.playerWingStripeR : g.playerWingStripeL, accent.paint, 0, 0.036, 0));
+    wingGroup.add(makeMesh(side === 1 ? g.playerElevonR : g.playerElevonL, mat.ceramicShade, 0, -0.005, 0));
+
+    // Underwing low-profile auxiliary sensor/hardpoint pylon
+    const auxPod = new THREE.Group();
+    auxPod.position.set(side * 0.26, -0.068, 0.02);
+    auxPod.add(makeMesh(g.playerAuxPylon, mat.gunmetal, 0, 0.025, 0));
+    auxPod.add(makeMesh(g.playerAuxSensor, mat.titanium, 0, -0.015, 0.06));
+    wingGroup.add(auxPod);
+
+    // Wingtip twin laser cannon assembly with perforated heat-sink shrouds + navigation lights
+    const tipAssembly = new THREE.Group();
+    tipAssembly.position.set(side * 0.90, 0.0, -0.46);
+    tipAssembly.rotation.z = -side * 0.065; // Keep cannon barrels level with fuselage horizon
+    tipAssembly.add(makeMesh(g.playerWingtipPod, mat.gunmetal));
+
+    // Twin stacked laser cannon barrels with radial heat-sink cooling shroud rings
+    for (const yOff of [0.024, -0.024]) {
+      tipAssembly.add(makeMesh(g.playerLaserBarrel, mat.brushedSteel, side * 0.018, yOff, 0.36));
+      for (const rz of [0.22, 0.29, 0.36, 0.43]) {
+        tipAssembly.add(makeMesh(g.playerHeatSinkRing, mat.titanium, side * 0.018, yOff, rz));
+      }
+      const muzzle = makeMesh(g.playerCannonMuzzle, accent.glow, side * 0.018, yOff, 0.58);
+      tipAssembly.add(muzzle);
+      weaponMuzzles.push(muzzle);
+    }
+    tipAssembly.add(makeMesh(g.playerHeatSinkRail, mat.carbonFiber, side * 0.044, 0, 0.33));
+
+    // Subtle wingtip navigation lights: port red (+X), starboard green (-X), aft white strobe
+    const navLight = makeMesh(
+      g.playerNavLens,
+      side === 1 ? mat.navRed : mat.navGreen,
+      side * 0.056,
+      0,
+      0.06
+    );
+    tipAssembly.add(navLight);
+    if (side === 1) navPortLight = navLight;
+    else navStarboardLight = navLight;
+
+    const tipStrobe = makeMesh(g.playerStrobeLens, mat.navWhite, 0, 0, -0.27);
+    tipAssembly.add(tipStrobe);
+    strobes.push(tipStrobe);
+
+    wingGroup.add(tipAssembly);
+    group.add(wingGroup);
+  }
+
+  // Dual canted vertical tail stabilizers with carbon-fiber leading edges
   for (const side of [1, -1]) {
     const finGroup = new THREE.Group();
     finGroup.position.set(side * 0.36, 0.08, 0);
     finGroup.rotation.z = -side * 0.44;
     finGroup.add(makeMesh(g.playerTailFin, mat.ceramicShade));
-    finGroup.add(makeMesh(g.playerTailCap, accent.paint, 0, 0.335, -0.88, 0.06, 0, 0));
-    finGroup.add(makeMesh(g.playerStrobeLens, mat.navWhite, 0, 0.34, -0.99));
+    finGroup.add(makeMesh(g.playerTailEdge, mat.carbonFiber));
+    finGroup.add(makeMesh(g.playerTailCap, accent.paint, 0, 0.345, -0.88, 0.06, 0, 0));
+    const tailStrobe = makeMesh(g.playerStrobeLens, mat.navWhite, 0, 0.35, -1.00);
+    finGroup.add(tailStrobe);
+    strobes.push(tailStrobe);
     group.add(finGroup);
   }
 
-  // Twin ventral laser cannons at x = ±0.48
-  for (const side of [1, -1]) {
-    const gun = new THREE.Group();
-    gun.position.set(side * 0.48, -0.22, 0.06);
-    gun.add(makeMesh(g.playerCannonPylon, mat.gunmetal, 0, 0.055, -0.06));
-    gun.add(makeMesh(g.playerCannonBreech, mat.titanium, 0, 0, -0.04));
-    gun.add(makeMesh(g.playerCannonBarrel, mat.gunmetal, 0, 0, 0.29));
-    gun.add(makeMesh(g.playerCannonCollar, mat.titanium, 0, 0, 0.16));
-    gun.add(makeMesh(g.playerCannonCollar, mat.titanium, 0, 0, 0.36));
-    gun.add(makeMesh(g.playerCannonMuzzle, accent.glow, 0, 0, 0.53));
-    group.add(gun);
-  }
-
-  // Twin rear vector-thrust engine nacelles centered at x = ±0.28, y = -0.26, z = -0.95
+  // Twin gimbaled vectoring ion engine nacelles centered at x = ±0.28, y = -0.26, z = -0.95
   for (const side of [1, -1]) {
     const nacelle = new THREE.Group();
+    nacelle.name = side === 1 ? 'engine_nacelle_port' : 'engine_nacelle_starboard';
     nacelle.position.set(side * 0.28, -0.26, -0.52);
 
     nacelle.add(makeMesh(g.playerNacelleCowl, mat.gunmetal, 0, 0, 0));
     nacelle.add(makeMesh(g.playerShoulderFairing, mat.ceramic, side * 0.03, 0.13, 0.04));
-    nacelle.add(makeMesh(g.playerIntakeLip, mat.ceramicShade, 0, 0.02, 0.50));
-    nacelle.add(makeMesh(g.playerIntakeDark, mat.darkInterior, 0, 0.02, 0.58));
 
-    // Vector-thrust collar centered so inner exhaust bell faces out cleanly at z = -0.95
+    // Carbon-fiber forward intake cowl + splitter vane
+    nacelle.add(makeMesh(g.playerIntakeLip, mat.carbonFiber, 0, 0.02, 0.50));
+    nacelle.add(makeMesh(g.playerIntakeDark, mat.darkInterior, 0, 0.02, 0.58));
+    nacelle.add(makeMesh(g.playerIntakeSplitter, mat.titanium, 0, 0.02, 0.56));
+
+    // Multi-ring gimbaled vectoring nozzle centered at z = -0.95 in ship space
     const nozzleZ = -0.43; // world local z = -0.52 - 0.43 = -0.95
+    nacelle.add(makeMesh(g.playerGimbalRing, mat.brushedSteel, 0, 0, nozzleZ + 0.06));
     nacelle.add(makeMesh(g.playerNozzleRing, mat.titanium, 0, 0, nozzleZ - 0.03));
 
-    for (let i = 0; i < 8; i += 1) {
-      const a = (i / 8) * Math.PI * 2;
+    for (let i = 0; i < 10; i += 1) {
+      const a = (i / 10) * Math.PI * 2;
       const petal = makeMesh(
         g.playerNozzlePetal,
         i % 2 === 0 ? mat.gunmetal : mat.titanium,
@@ -1175,25 +1410,28 @@ export function buildPlayerShipModel({ accentHex = 0x38bdf8, withLandingGear = t
         nozzleZ - 0.10
       );
       petal.rotation.z = a + Math.PI / 2;
-      petal.rotation.x = 0.08 * Math.sin(a);
+      petal.rotation.x = 0.09 * Math.sin(a);
       nacelle.add(petal);
     }
 
-    // Glowing cyan-blue inner exhaust bell liner + recessed throat core right at z = -0.95
+    // Glowing cyan inner plasma core + magnetic containment ring right at z = -0.95
     const liner = makeMesh(g.playerExhaustLiner, mat.exhaustCyan, 0, 0, nozzleZ - 0.05);
     nacelle.add(liner);
-    nacelle.add(makeMesh(g.playerExhaustBellDisk, mat.exhaustCore, 0, 0, nozzleZ + 0.02, 0, Math.PI, 0));
+    const coreDisk = makeMesh(g.playerExhaustBellDisk, mat.exhaustCore, 0, 0, nozzleZ + 0.02, 0, Math.PI, 0);
+    nacelle.add(coreDisk);
     nacelle.add(makeMesh(g.playerExhaustCoreRing, mat.exhaustCyan, 0, 0, nozzleZ - 0.02));
+    thrusterNozzles.push(coreDisk);
 
     group.add(nacelle);
   }
 
   // ---- Articulated 3-Point Retractable Landing Gear ----
   let setLandingGear = () => {};
+  let gearGroup = null;
   const result = { group, setLandingGear, gearValue: 0 };
 
   if (withLandingGear) {
-    const gearGroup = new THREE.Group();
+    gearGroup = new THREE.Group();
     gearGroup.name = 'landing_gear';
     group.add(gearGroup);
 
@@ -1217,11 +1455,11 @@ export function buildPlayerShipModel({ accentHex = 0x38bdf8, withLandingGear = t
     const nosePivot = new THREE.Group();
     nosePivot.position.set(0, -0.31, 0.72);
     nosePivot.add(makeMesh(g.gearNoseUpper, mat.titanium, 0, -0.11, 0));
-    const noseBrace = createStrutMesh([0, -0.16, 0], [0, 0.0, -0.14], g.unitThinStrut, mat.gunmetal);
+    const noseBrace = createStrutMesh([0, -0.16, 0], [0, 0.0, -0.14], g.unitThinStrut, mat.brushedSteel);
     nosePivot.add(noseBrace);
 
     const nosePistonGroup = new THREE.Group();
-    nosePistonGroup.add(makeMesh(g.gearNosePiston, mat.chrome, 0, -0.11, 0));
+    nosePistonGroup.add(makeMesh(g.gearNosePiston, mat.brushedSteel, 0, -0.11, 0));
     nosePistonGroup.add(makeMesh(g.gearAnkleJoint, mat.gunmetal, 0, -0.22, 0));
     const nosePadGroup = new THREE.Group();
     nosePadGroup.position.set(0, -0.234, 0);
@@ -1242,11 +1480,11 @@ export function buildPlayerShipModel({ accentHex = 0x38bdf8, withLandingGear = t
       const pivot = new THREE.Group();
       pivot.position.set(side * 0.58, -0.17, -0.42);
       pivot.add(makeMesh(g.gearMainUpper, mat.titanium, 0, -0.15, 0));
-      const sideBrace = createStrutMesh([0, -0.20, 0], [-side * 0.14, 0.0, 0.0], g.unitThinStrut, mat.gunmetal);
+      const sideBrace = createStrutMesh([0, -0.20, 0], [-side * 0.14, 0.0, 0.0], g.unitThinStrut, mat.brushedSteel);
       pivot.add(sideBrace);
 
       const pistonGroup = new THREE.Group();
-      pistonGroup.add(makeMesh(g.gearMainPiston, mat.chrome, 0, -0.145, 0));
+      pistonGroup.add(makeMesh(g.gearMainPiston, mat.brushedSteel, 0, -0.145, 0));
       pistonGroup.add(makeMesh(g.gearAnkleJoint, mat.gunmetal, 0, -0.29, 0));
       const padGroup = new THREE.Group();
       padGroup.position.set(0, -0.304, 0);
@@ -1280,7 +1518,7 @@ export function buildPlayerShipModel({ accentHex = 0x38bdf8, withLandingGear = t
       // Nose gear: swings down from tucked forward/horizontal (-1.48 rad) to vertical (0)
       const noseAngle = (1 - deploy) * -1.48;
       nosePivot.rotation.x = noseAngle;
-      // Piston slides from retracted (-0.01) to extended (-0.116) -> pad sole bottom = -0.31 - 0.116 - 0.234 - 0.014 - 0.006 = -0.680
+      // Piston slides from retracted (-0.01) to extended (-0.116) -> pad sole bottom = -0.680
       nosePistonGroup.position.y = -0.01 - extend * 0.106;
       nosePadGroup.rotation.x = -noseAngle;
 
@@ -1289,7 +1527,7 @@ export function buildPlayerShipModel({ accentHex = 0x38bdf8, withLandingGear = t
         // Main legs fold forward cleanly under wings when retracted
         const mainAngle = (1 - deploy) * 1.50;
         u.pivot.rotation.x = mainAngle;
-        // Piston slides from retracted (-0.02) to extended (-0.183) -> pad sole bottom = -0.17 - 0.183 - 0.304 - 0.016 - 0.007 = -0.680
+        // Piston slides from retracted (-0.02) to extended (-0.183) -> pad sole bottom = -0.680
         u.pistonGroup.position.y = -0.02 - extend * 0.163;
         u.padGroup.rotation.x = -mainAngle;
       }
@@ -1299,11 +1537,21 @@ export function buildPlayerShipModel({ accentHex = 0x38bdf8, withLandingGear = t
     setLandingGear(0);
   }
 
+  group.userData = {
+    shipClass: 'valkyrie',
+    forwardAxis: new THREE.Vector3(0, 0, 1),
+    canopyMesh,
+    weaponMuzzles,
+    thrusterNozzles,
+    navLights: { port: navPortLight, starboard: navStarboardLight, strobes },
+    landingGearGroup: gearGroup,
+  };
+
   return result;
 }
 
 // ---------------------------------------------------------------------------
-// 2. Hostile Enemy Interceptor (+Z nose, +Y top, ~2.6 long, ~2.5 wingspan)
+// 2. Hostile Enemy Interceptor: Wraith-class Twin-Boom Obsidian Raider (+Z nose, +Y top)
 // ---------------------------------------------------------------------------
 
 export function buildEnemyShipModel() {
@@ -1313,73 +1561,118 @@ export function buildEnemyShipModel() {
   const group = new THREE.Group();
   group.name = 'enemy_interceptor';
 
-  // Faceted obsidian-charcoal stealth hull + armored shoulder plates
+  const weaponMuzzles = [];
+  const thrusterNozzles = [];
+
+  // Central stealth command pod + matte carbon-fiber dorsal shroud + spine vent
   group.add(makeMesh(g.enemyFuselage, mat.obsidian));
-  group.add(makeMesh(g.enemyBrowCowl, mat.enemySlate, 0, 0.172, 0.62, 0.20, 0, 0));
-  group.add(makeMesh(g.enemyShoulderArmorR, mat.enemySlate, 0, 0.145, 0));
-  group.add(makeMesh(g.enemyShoulderArmorL, mat.enemySlate, 0, 0.145, 0));
-  group.add(makeMesh(g.enemySpineVent, mat.darkInterior, 0, 0.25, -0.58));
+  group.add(makeMesh(g.enemyDorsalCap, mat.enemyCarbon, 0, 0.205, 0));
+  group.add(makeMesh(g.enemySpineVent, mat.darkInterior, 0, 0.228, -0.46));
 
-  // Predatory glowing crimson-amber sensor visor recessed under brow cowl
-  group.add(makeMesh(g.enemyVisorR, mat.enemyVisor, 0, 0.130, 0.64, 0.20, 0, 0));
-  group.add(makeMesh(g.enemyVisorL, mat.enemyVisor, 0, 0.130, 0.64, 0.20, 0, 0));
-  group.add(makeMesh(g.enemyVisorCore, mat.enemyExhaustCore, 0, 0.086, 0.87, 0.20, 0, 0));
+  // Hooded armored brow cowl overhanging the glowing red cyclops optical sensor visor
+  group.add(makeMesh(g.enemyBrowCowl, mat.enemyCarbon, 0, 0.168, 0.72, 0.22, 0, 0));
+  group.add(makeMesh(g.enemyVisorHousing, mat.darkInterior, 0, 0.118, 0.78, 0.18, 0, 0));
+  const visorBand = makeMesh(g.enemyVisorBand, mat.enemyVisor, 0, 0.112, 0.86, 0.20, 0, 0);
+  visorBand.name = 'cyclops_visor';
+  group.add(visorBand);
+  const cyclopsEye = makeMesh(g.enemyCyclopsEye, mat.enemyExhaustCore, 0, 0.100, 0.94);
+  cyclopsEye.scale.set(1.25, 0.72, 0.85);
+  group.add(cyclopsEye);
 
-  // Forward-swept split-blade attack wings (~2.5 wingspan) + crimson trim
-  const upperR = makeMesh(g.enemyUpperBladeR, mat.obsidian, 0, 0.06, 0);
+  // Armored bridges linking central pod to twin angular outrigger booms
+  group.add(makeMesh(g.enemyBoomBridgeR, mat.obsidian, 0, -0.01, 0));
+  group.add(makeMesh(g.enemyBoomBridgeL, mat.obsidian, 0, -0.01, 0));
+
+  // Twin angular stealth booms with recessed crimson plasma reactor vents, canted tail fins & ion thrusters
+  for (const side of [1, -1]) {
+    const boom = new THREE.Group();
+    boom.name = side === 1 ? 'stealth_boom_port' : 'stealth_boom_starboard';
+    boom.position.set(side * 0.48, -0.01, 0);
+
+    boom.add(makeMesh(g.enemyBoomHull, mat.obsidian));
+
+    // Recessed crimson plasma reactor vent along outer boom flank with angled armor louvers
+    const ventGroup = new THREE.Group();
+    ventGroup.position.set(side * 0.155, 0.01, -0.26);
+    ventGroup.add(makeMesh(g.enemyFlankVentBox, mat.darkInterior));
+    ventGroup.add(makeMesh(g.enemyFlankVentCore, mat.enemyExhaustOuter, side * 0.010, 0, 0));
+    for (let i = 0; i < 5; i += 1) {
+      ventGroup.add(
+        makeMesh(g.enemyFlankVentLouver, mat.enemyCarbon, side * 0.016, 0, -0.24 + i * 0.12, 0, side * 0.24, 0)
+      );
+    }
+    boom.add(ventGroup);
+
+    // Dorsal plasma exhaust heat-vent slot on boom deck
+    boom.add(makeMesh(g.enemyDeckVent, mat.enemyExhaustOuter, 0, 0.145, -0.70));
+
+    // Canted outward stealth tail fin mounted on each boom
+    const boomFin = new THREE.Group();
+    boomFin.position.set(side * 0.04, 0.11, 0);
+    boomFin.rotation.z = -side * 0.42;
+    boomFin.add(makeMesh(g.enemyBoomFin, mat.enemyCarbon));
+    boomFin.add(makeMesh(g.enemyBoomFinEdge, mat.enemyCrimson));
+    boom.add(boomFin);
+
+    // Twin under-slung plasma autocannon pods beneath each boom
+    const pod = new THREE.Group();
+    pod.position.set(0, -0.175, 0.08);
+    pod.add(makeMesh(g.enemyCannonPod, mat.enemySlate, 0, 0, 0));
+    pod.add(makeMesh(g.enemyCannonRail, mat.enemyCarbon, 0, 0.030, 0.50));
+    pod.add(makeMesh(g.enemyCannonRail, mat.enemyCarbon, 0, -0.030, 0.50));
+    pod.add(makeMesh(g.enemyCannonCore, mat.enemyVisor, 0, 0, 0.46));
+    pod.add(makeMesh(g.enemyCannonCollar, mat.obsidian, 0, 0, 0.36));
+    pod.add(makeMesh(g.enemyCannonCollar, mat.obsidian, 0, 0, 0.56));
+    const muzzle = makeMesh(g.enemyCannonRing, mat.enemyExhaustCore, 0, 0, 0.76);
+    pod.add(muzzle);
+    weaponMuzzles.push(muzzle);
+    boom.add(pod);
+
+    // Rear crimson-orange ion thruster with angular hexagonal stealth shroud
+    const thruster = new THREE.Group();
+    thruster.position.set(0, 0, -1.14);
+    thruster.add(makeMesh(g.enemyThrusterShroud, mat.enemySlate));
+    thruster.add(makeMesh(g.enemyThrusterOuter, mat.enemyExhaustOuter, 0, 0, -0.08));
+    const core = makeMesh(g.enemyThrusterCore, mat.enemyExhaustCore, 0, 0, -0.07, 0, Math.PI, 0);
+    thruster.add(core);
+    thrusterNozzles.push(core);
+    boom.add(thruster);
+
+    group.add(boom);
+  }
+
+  // Beveled forward-swept razor attack wings (~2.64 wingspan) + crimson leading edge trim
+  const upperR = makeMesh(g.enemyUpperBladeR, mat.obsidian, 0, 0.05, 0);
   upperR.rotation.z = 0.08;
   group.add(upperR);
-  const upperL = makeMesh(g.enemyUpperBladeL, mat.obsidian, 0, 0.06, 0);
+  const upperL = makeMesh(g.enemyUpperBladeL, mat.obsidian, 0, 0.05, 0);
   upperL.rotation.z = -0.08;
   group.add(upperL);
 
-  const trimR = makeMesh(g.enemyBladeTrimR, mat.enemyCrimson, 0, 0.09, 0);
+  const trimR = makeMesh(g.enemyBladeTrimR, mat.enemyCrimson, 0, 0.082, 0);
   trimR.rotation.z = 0.08;
   group.add(trimR);
-  const trimL = makeMesh(g.enemyBladeTrimL, mat.enemyCrimson, 0, 0.09, 0);
+  const trimL = makeMesh(g.enemyBladeTrimL, mat.enemyCrimson, 0, 0.082, 0);
   trimL.rotation.z = -0.08;
   group.add(trimL);
 
-  const lowerR = makeMesh(g.enemyLowerBladeR, mat.enemySlate, 0, -0.14, 0);
-  lowerR.rotation.z = -0.16;
+  const lowerR = makeMesh(g.enemyLowerBladeR, mat.enemySlate, 0, -0.11, 0);
+  lowerR.rotation.z = -0.18;
   group.add(lowerR);
-  const lowerL = makeMesh(g.enemyLowerBladeL, mat.enemySlate, 0, -0.14, 0);
-  lowerL.rotation.z = 0.16;
+  const lowerL = makeMesh(g.enemyLowerBladeL, mat.enemySlate, 0, -0.11, 0);
+  lowerL.rotation.z = 0.18;
   group.add(lowerL);
 
-  // Dorsal swept fin + crimson leading edge + twin angled rear mini-strakes
-  group.add(makeMesh(g.enemyDorsalFin, mat.obsidian, 0, 0.14, 0));
-  group.add(makeMesh(g.enemyDorsalEdge, mat.enemyCrimson, 0, 0.14, 0));
+  // Low-profile central dorsal stealth crest
+  group.add(makeMesh(g.enemyDorsalFin, mat.enemyCarbon, 0, 0.19, 0));
 
-  for (const side of [1, -1]) {
-    const strake = makeMesh(g.enemyMiniStrake, mat.enemyCrimson, side * 0.34, 0.12, 0);
-    strake.rotation.z = -side * 0.62;
-    group.add(strake);
-  }
-
-  // Twin underwing plasma cannon pods
-  for (const side of [1, -1]) {
-    const pod = new THREE.Group();
-    pod.position.set(side * 0.54, -0.18, 0.02);
-    pod.add(makeMesh(g.enemyCannonPod, mat.enemySlate, 0, 0, 0));
-    pod.add(makeMesh(g.enemyCannonRail, mat.obsidian, 0, 0.032, 0.54));
-    pod.add(makeMesh(g.enemyCannonRail, mat.obsidian, 0, -0.032, 0.54));
-    pod.add(makeMesh(g.enemyCannonCore, mat.enemyVisor, 0, 0, 0.50));
-    pod.add(makeMesh(g.enemyCannonRing, mat.enemyExhaustCore, 0, 0, 0.80));
-    group.add(pod);
-  }
-
-  // Twin glowing crimson-orange rear engine exhaust slits
-  for (const side of [1, -1]) {
-    const exhaust = new THREE.Group();
-    exhaust.position.set(side * 0.25, -0.02, -1.11);
-    exhaust.add(makeMesh(g.enemyExhaustHood, mat.enemySlate, 0, 0, 0));
-    exhaust.add(makeMesh(g.enemyExhaustSlitOuter, mat.enemyExhaustOuter, 0, 0, -0.11));
-    exhaust.add(makeMesh(g.enemyExhaustSlitCore, mat.enemyExhaustCore, 0, 0, -0.12));
-    group.add(exhaust);
-
-    group.add(makeMesh(g.enemyDeckVent, mat.enemyExhaustOuter, side * 0.22, 0.215, -0.82));
-  }
+  group.userData = {
+    shipClass: 'wraith',
+    forwardAxis: new THREE.Vector3(0, 0, 1),
+    visorMesh: visorBand,
+    weaponMuzzles,
+    thrusterNozzles,
+  };
 
   return { group };
 }

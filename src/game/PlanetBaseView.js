@@ -1,4 +1,5 @@
-import { THREE, FLAT } from '@enable3d/phaser-extension';
+import * as THREE from 'three';
+import { TextSprite, TextTexture } from './TextSprite';
 import { BAYS, bayAngle, clampGarrison, fireInterval } from './base.js';
 import { anyTangent, glideOnSphere, planetGround, planetLocalToWorldDir } from './planets.js';
 import { getHullPBRMaps, applyFresnelRim } from './ProceduralMaterials.js';
@@ -283,8 +284,8 @@ export class PlanetBaseView {
       this.garrisonCount > 0
         ? ` · ${this.garrisonCount} ${this.garrisonCount === 1 ? 'Guard' : 'Guards'}`
         : '';
-    const texture = new FLAT.TextTexture(`${baseName}${guardSuffix}`, { color: this._labelColor });
-    this.label = new FLAT.TextSprite(texture);
+    const texture = new TextTexture(`${baseName}${guardSuffix}`, { color: this._labelColor });
+    this.label = new TextSprite(texture);
     this.label.position.y = 2.95;
     this.label.setScale(0.0032);
     this.group.add(this.label);

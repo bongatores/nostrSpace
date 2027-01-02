@@ -8,30 +8,33 @@ importers:
 
   .:
     dependencies:
-      '@enable3d/phaser-extension':
-        specifier: ^0.26.1
-        version: 0.26.1(@types/matter-js@0.17.6)(@types/three@0.171.0)(matter-js@0.17.1)(phaser@3.90.0)(poly-decomp@0.3.0)(three@0.171.0)
+      '@dgreenheck/ez-tree':
+        specifier: ^1.1.0
+        version: 1.1.0(three@0.188.0)
       '@lightninglabs/lnc-web':
         specifier: 0.3.5-alpha
         version: 0.3.5-alpha
       '@tailwindcss/vite':
         specifier: ^4.3.5
         version: 4.3.5(vite@7.3.8(@types/node@24.19.5)(jiti@2.7.0)(lightningcss@1.33.0))
+      animajs:
+        specifier: https://github.com/maxliebscher/animaJS/archive/refs/tags/v0.7.1.tar.gz
+        version: https://github.com/maxliebscher/animaJS/archive/refs/tags/v0.7.1.tar.gz(three@0.188.0)
       convert-string:
         specifier: ^0.1.0
         version: 0.1.0
       ethereum-blockies-base64:
         specifier: ^1.0.2
         version: 1.0.2
+      geolojs:
+        specifier: https://github.com/maxliebscher/GeoloJS/archive/refs/heads/main.tar.gz
+        version: https://github.com/maxliebscher/GeoloJS/archive/refs/heads/main.tar.gz(three@0.188.0)
       nostr-tools:
         specifier: ^2.26.1
         version: 2.26.1(nostr-wasm@0.1.0)(typescript@5.9.3)
       peerjs:
         specifier: ^1.5.5
         version: 1.5.5
-      phaser:
-        specifier: ^3.90.0
-        version: 3.90.0
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -41,9 +44,21 @@ importers:
       react-router-dom:
         specifier: ^7.18.8
         version: 7.18.8(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      three:
+        specifier: ^0.188.0
+        version: 0.188.0
+      three-custom-shader-material:
+        specifier: ^6.4.0
+        version: 6.4.0(react@19.3.1)(three@0.188.0)
+      three.quarks:
+        specifier: ^0.18.0
+        version: 0.18.0(three@0.188.0)
       web-vitals:
         specifier: ^5.3.0
         version: 5.3.0
+      weedsjs:
+        specifier: https://github.com/maxliebscher/WeedsJS/archive/main.tar.gz
+        version: https://github.com/maxliebscher/WeedsJS/archive/main.tar.gz(three@0.188.0)
     devDependencies:
       '@eslint/js':
         specifier: ^9.39.5
@@ -57,6 +72,9 @@ importers:
       '@types/react-dom':
         specifier: ^19.3.0
         version: 19.3.0(@types/react@19.3.4)
+      '@types/three':
+        specifier: ^0.188.0
+        version: 0.188.0
       '@vitejs/plugin-react':
         specifier: ^5.2.0
         version: 5.2.0(vite@7.3.8(@types/node@24.19.5)(jiti@2.7.0)(lightningcss@1.33.0))
@@ -179,36 +197,13 @@ packages:
     resolution: {integrity: sha512-Ba/6lOf3owPUZdMZL2e28M8VRCJ9MTC8Kni0sIdTAneihvp+frPRIuVDBMktmpx2Wpk74ZH7OYQ+SZq+KN58Kg==}
     engines: {node: '>=6.9.0'}
 
-  '@enable3d/ammo-physics@0.26.1':
-    resolution: {integrity: sha512-3LRndxRBJ2VPbKfg2tCGXNm0oMbLBKzglotvGwlosfFVW9xHyxOcu/507jD/8lOtwUKYWHTP5h0Peeoo6uzpZA==}
+  '@dgreenheck/ez-tree@1.1.0':
+    resolution: {integrity: sha512-6pvS6hD6B6h00dm0SnkgYeT4ABU5Y1Z9M44p1tXiV5C0eKrQy2sKECXshoaUv0qAOqYVL68w/PwadUxDFDiHUg==}
     peerDependencies:
-      '@types/three': 0.171.0
-      three: 0.171.0
+      three: '>=0.167'
 
-  '@enable3d/common@0.26.1':
-    resolution: {integrity: sha512-S1mvq3R71LYgdTE5PG6/sKvCjhv8yODQTtJYick5sdVvBEA8IlwTevl5gmBNzI04sCoBvaUepE34WWsL95bRQA==}
-
-  '@enable3d/phaser-extension@0.26.1':
-    resolution: {integrity: sha512-joZr7iIaqFECjw1HL9ADJ65QvwVWf3+gOoyTs+knun4BQ4rRI4r1iCzNh1U5HhBkKGAzMZJgJ7/uWPG93Z5dNg==}
-    peerDependencies:
-      '@types/three': 0.171.0
-      phaser: ^3.55.2
-      three: 0.171.0
-
-  '@enable3d/three-graphics@0.26.1':
-    resolution: {integrity: sha512-s7RuKUVZeelI6PW5G8eLjFFm7Wsp03t15ISDdTQFRKf4jk9jZW9U6cX9/fuVKDjfIGfTMB2b2izOUpo1ft6EUA==}
-    peerDependencies:
-      '@types/matter-js': 0.17.6
-      '@types/three': 0.171.0
-      matter-js: 0.17.1
-      poly-decomp: ^0.3.0
-      three: 0.171.0
-
-  '@enable3d/three-wrapper@0.26.1':
-    resolution: {integrity: sha512-evzptJ99LIymOIQFk//l6lgMa8VJ0tgUn+q7OS5ycR1vbqmcuAs7M80m5UIdVcEg+5Ef1Gsy4sPEV3JWbhJP7A==}
-    peerDependencies:
-      '@types/three': 0.171.0
-      three: 0.171.0
+  '@dimforge/rapier3d-compat@0.21.0':
+    resolution: {integrity: sha512-tCl1HPGwOhn5aCQbgqWbOH+Nx/5fnr3IPAnzQuR7zIhC/raqi2yxC6LhvZqjdI2El5hQgY5RDAwDrAjAi2FdPA==}
 
   '@esbuild/aix-ppc64@0.28.2':
     resolution: {integrity: sha512-XExcO+dvLKvVtNTibSTBej1NCAbaGhWn9Ww1ZPx80qsahhPFe/8jgWP0IchNe0F3HwkU7n8ejhH8bjonqht8mQ==}
@@ -752,9 +747,6 @@ packages:
   '@types/json-schema@7.0.15':
     resolution: {integrity: sha512-5+fP8P8MFNC+AyZCDxrB2pkZFPGzqQWUzpSeuuVLvm8VMcorNYavBqoFcxK8bQz4Qsbn4oUEEem4wDLfcysGHA==}
 
-  '@types/matter-js@0.17.6':
-    resolution: {integrity: sha512-i6WLNuM7/89SLqO2aOyaUkom9tc3B/qo4ekh7BD99xQ8+wOVVZO0F4RzKNYZCaFwr+xp3pK3oIb6sSVjLpz+pA==}
-
   '@types/node@24.19.5':
     resolution: {integrity: sha512-ec/rFZqAUZi/EC7ULlCz+5PA1LhVyJRuKosNWxIwxqmTBl2s3HrNfHePxJboPKzzjPl4POoSp1b0bSyrjz2sRQ==}
 
@@ -769,8 +761,8 @@ packages:
   '@types/stats.js@0.17.4':
     resolution: {integrity: sha512-jIBvWWShCvlBqBNIZt0KAshWpvSjhkwkEu4ZUcASoAvhmrgAUI2t1dXrjSL4xXVLB4FznPrIsX3nKXFl/Dt4vA==}
 
-  '@types/three@0.171.0':
-    resolution: {integrity: sha512-oLuT1SAsT+CUg/wxUTFHo0K3NtJLnx9sJhZWQJp/0uXqFpzSk1hRHmvWvpaAWSfvx2db0lVKZ5/wV0I0isD2mQ==}
+  '@types/three@0.188.0':
+    resolution: {integrity: sha512-3X6QHg/isN1e9lCVKr2nrKGTSYQ20j2qRn1YMDOJi1RK2fIpGarD6X6T5+s+o4Tr7Dl6Y4GG6fLKzS70UQTJzw==}
 
   '@types/webxr@0.5.24':
     resolution: {integrity: sha512-h8fgEd/DpoS9CBrjEQXR+dIDraopAEfu4wYVNY2tEPwk60stPWhvZMf4Foo5FakuQ7HFZoa8WceaWFervK2Ovg==}
@@ -847,19 +839,6 @@ packages:
     peerDependencies:
       vite: ^4.2.0 || ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0
 
-  '@webgpu/types@0.1.74':
-    resolution: {integrity: sha512-lgiI4hbuLcI9unnm2cL/tvCaQU45dp0xcLWJh5uB/9MBGvIA4F8XIk7nSiBeg+K4xWGYwgZKn80LmERI5CxoTA==}
-
-  '@yandeu/events@0.0.5':
-    resolution: {integrity: sha512-TUkghSGu0ThcEyAP50WHU/vdQkpt9EZyotjZzG8KirR+VI5o7Rp5wabcGru62JNy+awMR8Voy+kFzhNkC/1E6A==}
-
-  '@yandeu/events@0.0.7':
-    resolution: {integrity: sha512-l78u4CooPw/WlN3H15bhOpims+gAsAkxbcjDn1GZ5oa+h9wqg+pBBzZos38xDeqKW/UVgPMkurVDPrf7JhhmTA==}
-    engines: {node: '>=18.2'}
-
-  '@yandeu/tap@0.0.3':
-    resolution: {integrity: sha512-GIStEHmboHVbs6ghcRxkO5NVdZtRCsf1mkKI0gvzc21uj5qGlGSCD/Eaax98/c6Mu9+n2lkTYbTwuBbg2vzuQw==}
-
   acorn-jsx@5.3.2:
     resolution: {integrity: sha512-rq9s+JNhf0IChjtDXxllJ7g41oZk5SlXtp0LHwyA5cejwn7vKmKp4pPri6YEePv2PU65sAsegbXtIinmDFDXgQ==}
     peerDependencies:
@@ -872,6 +851,12 @@ packages:
 
   ajv@6.15.0:
     resolution: {integrity: sha512-fgFx7Hfoq60ytK2c7DhnF8jIvzYgOMxfugjLOSMHjLIPgenqa7S7oaagATUq99mV6IYvN2tRmC0wnTYX6iPbMw==}
+
+  animajs@https://github.com/maxliebscher/animaJS/archive/refs/tags/v0.7.1.tar.gz:
+    resolution: {integrity: sha512-/s1SvtRxE3mrxWKC7kuT3NKewljJc933ChKiZZhUDuxLvyThXTvgffPcxUKO3NsBLfvip4ahg8Uz1b/yEyVIAQ==, tarball: https://github.com/maxliebscher/animaJS/archive/refs/tags/v0.7.1.tar.gz}
+    version: 0.7.1
+    peerDependencies:
+      three: '>=0.185.1 <0.188.0'
 
   ansi-styles@4.3.0:
     resolution: {integrity: sha512-zbB9rCJAT1rbjiVDb2hqKFHNYLxgtk8NURxZ3IZwD3F6NtxbXZQCnnSi1Lkx+IDohdPlFp222wVALIheZJQSEg==}
@@ -1189,9 +1174,6 @@ packages:
   eventemitter3@4.0.7:
     resolution: {integrity: sha512-8guHBZCwKnFhYdHr2ysuRWErTwhoN2X8XELRlrRwpmfeY2jjuUN4taQMsULKUVo1K4DvZl+0pgfyoysHxvmvEw==}
 
-  eventemitter3@5.0.4:
-    resolution: {integrity: sha512-mlsTRyGaPBjPedk6Bvw+aqbsXDtoAyAzm5MO7JgU+yVRyMQ5O8bD4Kcci7BS85f93veegeCPkL8R4GLClnjLFw==}
-
   events@3.3.0:
     resolution: {integrity: sha512-mQw+2fkQbALzQ7V0MY0IqdnXNOeTtP4r0lN9z7AAawCXgqea7bDii20AYrIBrFd/Hx0M2Ocz6S111CaFkUcb0Q==}
     engines: {node: '>=0.8.x'}
@@ -1257,6 +1239,15 @@ packages:
   gensync@1.0.0-beta.2:
     resolution: {integrity: sha512-3hN7NaskYvMDLQY55gnW3NQ+mesEAepTqlg+VEbj7zzqEMBVNhzcGYYeqFo/TlYz6eQiFcp1HcsCZO+nGgS8zg==}
     engines: {node: '>=6.9.0'}
+
+  geolojs@https://github.com/maxliebscher/GeoloJS/archive/refs/heads/main.tar.gz:
+    resolution: {integrity: sha512-f0uAz1JjYtUC9G4pa6WvDnd+1Cuqr9sZkgxWL6P5aqKvYm9YsaY6ZNBehBDPjRCkVDwxThyXTXKDeeT6STpb5Q==, tarball: https://github.com/maxliebscher/GeoloJS/archive/refs/heads/main.tar.gz}
+    version: 0.10.0
+    peerDependencies:
+      three: '>=0.185.0 <0.189.0'
+    peerDependenciesMeta:
+      three:
+        optional: true
 
   get-intrinsic@1.3.0:
     resolution: {integrity: sha512-9fSjSaos/fRIVIp+xSJlE6lfwhES7LNtKaCBIamHsjr2na1BiABJPo0mOjjz8GJDURarmCPGqaiVg5mfjb98CQ==}
@@ -1529,14 +1520,11 @@ packages:
     resolution: {integrity: sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==}
     engines: {node: '>= 0.4'}
 
-  matter-js@0.17.1:
-    resolution: {integrity: sha512-pSquoENJgvSAlQGcA0s5UkmEohGXZaUww2g3B6qG87x0iEcVf+aigMXn5UkFPdnh6w3B+C4vXSLaYqhHwKrOLA==}
-
   md5.js@1.3.5:
     resolution: {integrity: sha512-xitP+WxNPcTTOgnTJcrhM0xvdPepipPSf3I8EIpGKeFLjt3PlJLIDG3u8EX53ZIubkb+5U2+3rELYpEhHhzdkg==}
 
-  meshoptimizer@0.18.1:
-    resolution: {integrity: sha512-ZhoIoL7TNV4s5B6+rx5mC//fw8/POGyNxS/DZyCJeiZ12ScLfVwRE/GfsxwiTkMYYD5DmK2/JXnEVXqL4rF+Sw==}
+  meshoptimizer@1.1.1:
+    resolution: {integrity: sha512-oRFNWJRDA/WTrVj7NWvqa5HqE1t9MYDj2VaWirQCzCCrAd2GHrqR/sQezCxiWATPNlKTcRaPRHPJwIRoPBAp5g==}
 
   miller-rabin@4.0.1:
     resolution: {integrity: sha512-115fLhvZVqWwHPbClyntxEVfVDfl9DLLTuJvq3g2O/Oxi8AiNouAHvDSzHS0viUJc+V5vm3eq91Xwqn9dp4jRA==}
@@ -1656,9 +1644,6 @@ packages:
     resolution: {integrity: sha512-viMUCPDL6CSfOu0ZqVcFqbWRXNHIbv2lPqNbrBIjbFYrflebOjItJ4hPfhjnuUCstqciHVu9vVJ7jFqqKi/EuQ==}
     engines: {node: '>= 14'}
 
-  phaser@3.90.0:
-    resolution: {integrity: sha512-/cziz/5ZIn02uDkC9RzN8VF9x3Gs3XdFFf9nkiMEQT3p7hQlWuyjy4QWosU802qqno2YSLn2BfqwOKLv/sSVfQ==}
-
   picocolors@1.1.1:
     resolution: {integrity: sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==}
 
@@ -1672,9 +1657,6 @@ packages:
 
   pnglib@0.0.1:
     resolution: {integrity: sha512-95ChzOoYLOPIyVmL+Y6X+abKGXUJlvOVLkB1QQkyXl7Uczc6FElUy/x01NS7r2GX6GRezloO/ecCX9h4U9KadA==}
-
-  poly-decomp@0.3.0:
-    resolution: {integrity: sha512-hWeBxGzPYiybmI4548Fca7Up/0k1qS5+79cVHI9+H33dKya5YNb9hxl0ZnDaDgvrZSuYFBhkCK/HOnqN7gefkQ==}
 
   possible-typed-array-names@1.1.0:
     resolution: {integrity: sha512-/+5VFTchJDoVj3bhoqi6UeymcD00DAwb1nJwamzPvHEszJ4FpF6SNNbUbOS8yI56qHzdV8eK0qEfOSiodkTdxg==}
@@ -1711,6 +1693,9 @@ packages:
   qs@6.17.2:
     resolution: {integrity: sha512-bvpC1/FAyCs9N4zOou5SfKHfyzEnDadNuspMmBKFU7enxU6Mx2DMtDhXavBs2G3SC1SpyDhJkOk5InIIMMEksw==}
     engines: {node: '>=0.6'}
+
+  quarks.core@0.18.0:
+    resolution: {integrity: sha512-DxhGxsGLykIffHy74YZjcQOVRk09eB/1o+9DPiQveyAonpwIzpUu80EtwfZTjBVf9DvM0f8qLSXAjRqXKJ9IIQ==}
 
   querystring-es3@0.2.1:
     resolution: {integrity: sha512-773xhDQnZBMFobEiztv8LIl70ch5MSF/jUQVlhwFyBILqq96anmoctVIYz+ZRp0qbCKATTn6ev02M3r7Ga5vqA==}
@@ -1879,14 +1864,25 @@ packages:
     resolution: {integrity: sha512-PLvwBVHOkT+I3o03s88ZTNf9xid1+7kS5qGKxIXUsC8iEfpmvRYCzptLiajDcpbS8tVmMUlAFQk9NdgF1UUQWA==}
     engines: {node: '>=6'}
 
-  three-csg-ts@3.2.0:
-    resolution: {integrity: sha512-oTYg8kdal6qgHDbso/6VzA12Udf2ic2uXhf0XlJzuSP+Gs0OUR5gTHSZ7GotAE+M/QcVlw41eOwiWZVnJG5/8w==}
+  three-custom-shader-material@6.4.0:
+    resolution: {integrity: sha512-dIbkwX1P4DcHMOZrywW+/TDp5qJhlyU6NP/2kmHw91UqC+TrK4JSBtAV3qGc6UnkqSOmR1i0O+Yz5EnTp2aQ1g==}
     peerDependencies:
-      '@types/three': '>= 0.154.0'
-      three: '>= 0.154.0'
+      '@react-three/fiber': '>=8.0'
+      react: '>=18.0'
+      three: '>=0.159'
+    peerDependenciesMeta:
+      '@react-three/fiber':
+        optional: true
+      react:
+        optional: true
 
-  three@0.171.0:
-    resolution: {integrity: sha512-Y/lAXPaKZPcEdkKjh0JOAHVv8OOnv/NDJqm0wjfCzyQmfKxV7zvkwsnBgPBKTzJHToSOhRGQAGbPJObT59B/PQ==}
+  three.quarks@0.18.0:
+    resolution: {integrity: sha512-Pp7TUHyIA6esrV/YVDma5dLn1lfGNd8rGW2usk9lRNZ7kRTT9aUlfVulwYhlHwHgwEWNL3ONQULK5XeMfTthHA==}
+    peerDependencies:
+      three: '>=0.182.0'
+
+  three@0.188.0:
+    resolution: {integrity: sha512-GaivmqgAanchd5Jcw3qV2BY6HwWjkJsYDIuG7MHFNAiVFqrJJjgUtZR+wfCNNIfoWb7pFGcI5nywzfeyvCamYg==}
 
   timers-browserify@2.0.12:
     resolution: {integrity: sha512-9phl76Cqm6FhSX9Xe1ZUAMLtm1BLkKj2Qd5ApyWkXzsMRaA7dgr81kf4wJmQf/hAvg8EEyJxDo3du/0KlhPiKQ==}
@@ -2005,6 +2001,12 @@ packages:
   webrtc-adapter@9.0.6:
     resolution: {integrity: sha512-CHbl2ZQbxx164IgWRgzJno4hWtM4tFbRam1QfI3Yxhs3w/DvqluVxVWeXs3oL5/fbGkSNLKo0Ty5MgUWceNhog==}
     engines: {node: '>=6.0.0', npm: '>=3.10.0'}
+
+  weedsjs@https://github.com/maxliebscher/WeedsJS/archive/main.tar.gz:
+    resolution: {integrity: sha512-5bvF56GXMlU4+f68cE/ohtLOLUcy+VFdvS09uOG1OZ+ZkDpMTR8tWbhKsBOuLtQ7cLJs6Y1oAkct7uERNqMwTw==, tarball: https://github.com/maxliebscher/WeedsJS/archive/main.tar.gz}
+    version: 0.24.1
+    peerDependencies:
+      three: '>=0.185.1 <0.189.0'
 
   which-typed-array@1.1.24:
     resolution: {integrity: sha512-wk4Mf4pR5mRP7eYuuTBCIQ9d0ud2Fv2jRLQpfgnRjbOxAFHmjKFValgTpitVKzJJS8ajnYQV2Du1SZ8j6b/EUQ==}
@@ -2153,55 +2155,11 @@ snapshots:
       '@babel/helper-string-parser': 7.29.20
       '@babel/helper-validator-identifier': 7.29.20
 
-  '@enable3d/ammo-physics@0.26.1(@types/three@0.171.0)(three@0.171.0)':
+  '@dgreenheck/ez-tree@1.1.0(three@0.188.0)':
     dependencies:
-      '@enable3d/common': 0.26.1(@types/three@0.171.0)(three@0.171.0)
-      '@enable3d/three-wrapper': 0.26.1(@types/three@0.171.0)(three@0.171.0)
-      '@types/three': 0.171.0
-      '@yandeu/events': 0.0.7
-      three: 0.171.0
+      three: 0.188.0
 
-  '@enable3d/common@0.26.1(@types/three@0.171.0)(three@0.171.0)':
-    dependencies:
-      '@enable3d/three-wrapper': 0.26.1(@types/three@0.171.0)(three@0.171.0)
-      '@yandeu/events': 0.0.7
-    transitivePeerDependencies:
-      - '@types/three'
-      - three
-
-  '@enable3d/phaser-extension@0.26.1(@types/matter-js@0.17.6)(@types/three@0.171.0)(matter-js@0.17.1)(phaser@3.90.0)(poly-decomp@0.3.0)(three@0.171.0)':
-    dependencies:
-      '@enable3d/ammo-physics': 0.26.1(@types/three@0.171.0)(three@0.171.0)
-      '@enable3d/common': 0.26.1(@types/three@0.171.0)(three@0.171.0)
-      '@enable3d/three-graphics': 0.26.1(@types/matter-js@0.17.6)(@types/three@0.171.0)(matter-js@0.17.1)(poly-decomp@0.3.0)(three@0.171.0)
-      '@enable3d/three-wrapper': 0.26.1(@types/three@0.171.0)(three@0.171.0)
-      '@types/three': 0.171.0
-      '@yandeu/events': 0.0.7
-      phaser: 3.90.0
-      three: 0.171.0
-    transitivePeerDependencies:
-      - '@types/matter-js'
-      - matter-js
-      - poly-decomp
-
-  '@enable3d/three-graphics@0.26.1(@types/matter-js@0.17.6)(@types/three@0.171.0)(matter-js@0.17.1)(poly-decomp@0.3.0)(three@0.171.0)':
-    dependencies:
-      '@enable3d/ammo-physics': 0.26.1(@types/three@0.171.0)(three@0.171.0)
-      '@enable3d/common': 0.26.1(@types/three@0.171.0)(three@0.171.0)
-      '@enable3d/three-wrapper': 0.26.1(@types/three@0.171.0)(three@0.171.0)
-      '@types/matter-js': 0.17.6
-      '@types/three': 0.171.0
-      '@yandeu/events': 0.0.7
-      '@yandeu/tap': 0.0.3
-      matter-js: 0.17.1
-      poly-decomp: 0.3.0
-      three: 0.171.0
-      three-csg-ts: 3.2.0(@types/three@0.171.0)(three@0.171.0)
-
-  '@enable3d/three-wrapper@0.26.1(@types/three@0.171.0)(three@0.171.0)':
-    dependencies:
-      '@types/three': 0.171.0
-      three: 0.171.0
+  '@dimforge/rapier3d-compat@0.21.0': {}
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true
@@ -2585,8 +2543,6 @@ snapshots:
 
   '@types/json-schema@7.0.15': {}
 
-  '@types/matter-js@0.17.6': {}
-
   '@types/node@24.19.5':
     dependencies:
       undici-types: 7.24.6
@@ -2601,14 +2557,14 @@ snapshots:
 
   '@types/stats.js@0.17.4': {}
 
-  '@types/three@0.171.0':
+  '@types/three@0.188.0':
     dependencies:
+      '@dimforge/rapier3d-compat': 0.21.0
       '@tweenjs/tween.js': 23.1.3
       '@types/stats.js': 0.17.4
       '@types/webxr': 0.5.24
-      '@webgpu/types': 0.1.74
       fflate: 0.8.4
-      meshoptimizer: 0.18.1
+      meshoptimizer: 1.1.1
 
   '@types/webxr@0.5.24': {}
 
@@ -2723,16 +2679,6 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@webgpu/types@0.1.74': {}
-
-  '@yandeu/events@0.0.5': {}
-
-  '@yandeu/events@0.0.7': {}
-
-  '@yandeu/tap@0.0.3':
-    dependencies:
-      '@yandeu/events': 0.0.5
-
   acorn-jsx@5.3.2(acorn@8.19.2):
     dependencies:
       acorn: 8.19.2
@@ -2745,6 +2691,10 @@ snapshots:
       fast-json-stable-stringify: 2.1.0
       json-schema-traverse: 0.4.1
       uri-js: 4.4.1
+
+  animajs@https://github.com/maxliebscher/animaJS/archive/refs/tags/v0.7.1.tar.gz(three@0.188.0):
+    dependencies:
+      three: 0.188.0
 
   ansi-styles@4.3.0:
     dependencies:
@@ -3158,8 +3108,6 @@ snapshots:
 
   eventemitter3@4.0.7: {}
 
-  eventemitter3@5.0.4: {}
-
   events@3.3.0: {}
 
   evp_bytestokey@1.0.3:
@@ -3209,6 +3157,10 @@ snapshots:
   generator-function@2.0.1: {}
 
   gensync@1.0.0-beta.2: {}
+
+  geolojs@https://github.com/maxliebscher/GeoloJS/archive/refs/heads/main.tar.gz(three@0.188.0):
+    optionalDependencies:
+      three: 0.188.0
 
   get-intrinsic@1.3.0:
     dependencies:
@@ -3447,15 +3399,13 @@ snapshots:
 
   math-intrinsics@1.1.0: {}
 
-  matter-js@0.17.1: {}
-
   md5.js@1.3.5:
     dependencies:
       hash-base: 3.0.5
       inherits: 2.0.4
       safe-buffer: 5.2.1
 
-  meshoptimizer@0.18.1: {}
+  meshoptimizer@1.1.1: {}
 
   miller-rabin@4.0.1:
     dependencies:
@@ -3605,10 +3555,6 @@ snapshots:
       peerjs-js-binarypack: 2.1.0
       webrtc-adapter: 9.0.6
 
-  phaser@3.90.0:
-    dependencies:
-      eventemitter3: 5.0.4
-
   picocolors@1.1.1: {}
 
   picomatch@4.0.7: {}
@@ -3618,8 +3564,6 @@ snapshots:
       find-up: 5.0.0
 
   pnglib@0.0.1: {}
-
-  poly-decomp@0.3.0: {}
 
   possible-typed-array-names@1.1.0: {}
 
@@ -3654,6 +3598,8 @@ snapshots:
     dependencies:
       es-define-property: 1.0.1
       side-channel: 1.1.1
+
+  quarks.core@0.18.0: {}
 
   querystring-es3@0.2.1: {}
 
@@ -3859,12 +3805,18 @@ snapshots:
 
   tapable@2.3.6: {}
 
-  three-csg-ts@3.2.0(@types/three@0.171.0)(three@0.171.0):
+  three-custom-shader-material@6.4.0(react@19.3.1)(three@0.188.0):
     dependencies:
-      '@types/three': 0.171.0
-      three: 0.171.0
+      three: 0.188.0
+    optionalDependencies:
+      react: 19.3.1
 
-  three@0.171.0: {}
+  three.quarks@0.18.0(three@0.188.0):
+    dependencies:
+      quarks.core: 0.18.0
+      three: 0.188.0
+
+  three@0.188.0: {}
 
   timers-browserify@2.0.12:
     dependencies:
@@ -3968,6 +3920,10 @@ snapshots:
   webrtc-adapter@9.0.6:
     dependencies:
       sdp: 3.2.3
+
+  weedsjs@https://github.com/maxliebscher/WeedsJS/archive/main.tar.gz(three@0.188.0):
+    dependencies:
+      three: 0.188.0
 
   which-typed-array@1.1.24:
     dependencies:

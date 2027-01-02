@@ -1,4 +1,4 @@
-import { THREE } from '@enable3d/phaser-extension';
+import * as THREE from 'three';
 import { bayAngle } from './base';
 import {
   computeBaseOrbitPosition,

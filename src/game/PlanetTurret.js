@@ -1,4 +1,4 @@
-import { THREE } from '@enable3d/phaser-extension';
+import * as THREE from 'three';
 import { planetLocalToWorldDir } from './planets';
 
 const GUN_BASE_Y = -0.22;

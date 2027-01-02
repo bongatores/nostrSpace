@@ -1,4 +1,4 @@
-import { THREE } from '@enable3d/phaser-extension';
+import * as THREE from 'three';
 import { CONSOLE_RADIUS, CORE_RADIUS, ROOM_HEIGHT, ROOM_RADIUS, buildAstronaut } from './BaseView';
 import { BAYS, MAX_LEVEL, bayAngle, nextCost } from './base';
 

@@ -1,5 +1,5 @@
-import { THREE } from '@enable3d/phaser-extension';
-import { buildAstronaut } from './BaseView';
+import * as THREE from 'three';
+import { buildAstronaut } from './BaseView.js';
 import {
   PLANET_JUMP_SPEED,
   PLANET_RUN_SPEED,
@@ -11,8 +11,8 @@ import {
   planetWet,
   tangentOnSphere,
   worldDirToPlanetLocal,
-} from './planets';
-import { resolveSurfacePropCollisions } from './planetMining';
+} from './planets.js';
+import { resolveSurfacePropCollisions } from './planetMining.js';
 
 const _X = new THREE.Vector3();
 const _Z = new THREE.Vector3();
@@ -31,6 +31,7 @@ export class PlanetWalk {
     this.planet = null;
     this.body = null;
     this.blaster = null;
+    this.muzzle = null;
     this.recoil = 0;
     this.up = new THREE.Vector3(0, 1, 0); // unit vector in the planet's local rotating frame
     this.forward = new THREE.Vector3(0, 0, 1); // tangent facing direction in planet-local frame
@@ -72,20 +73,98 @@ export class PlanetWalk {
 
     this.body = buildAstronaut(hue);
     this.body.root.scale.setScalar(0.55);
-    // Attach a sci-fi blaster to the astronaut's right side for surface combat
+    this.body.setArmed(true);
+
+    // Build a sleek sci-fi plasma carbine rifle mounted directly inside the right gloved hand (gunMount)
     const blaster = new THREE.Group();
-    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.65 });
-    const glowMat = new THREE.MeshBasicMaterial({ color: 0x38f9d7 });
-    const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.14, 0.44), bodyMat);
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, 0.38, 6).rotateX(Math.PI / 2), bodyMat);
-    barrel.position.set(0, 0.02, 0.3);
-    const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.048, 8, 8), glowMat);
-    muzzle.position.set(0, 0.02, 0.5);
-    blaster.add(receiver, barrel, muzzle);
-    blaster.position.set(0.28, 0.62, 0.25);
-    this.body.root.add(blaster);
+    blaster.name = 'plasma-carbine-rifle';
+
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.36, metalness: 0.68 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.32, metalness: 0.78 });
+    const gripMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.75, metalness: 0.2 });
+    const railGlowMat = new THREE.MeshStandardMaterial({
+      color: 0x38f9d7,
+      emissive: 0x22d3ee,
+      emissiveIntensity: 1.4,
+      roughness: 0.2,
+    });
+    const muzzleGlowMat = new THREE.MeshBasicMaterial({ color: 0x67e8f9 });
+    const opticLensMat = new THREE.MeshBasicMaterial({
+      color: 0x38f9d7,
+      transparent: true,
+      opacity: 0.55,
+    });
+
+    const addRiflePart = (geo, mat, x, y, z, name) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      if (name) m.name = name;
+      blaster.add(m);
+      return m;
+    };
+
+    // Pistol grip seated directly inside right gloved palm at (0, 0, 0)
+    const grip = addRiflePart(new THREE.BoxGeometry(0.044, 0.115, 0.056), gripMat, 0, -0.02, 0.004, 'rifle-grip');
+    grip.rotation.x = 0.24;
+    addRiflePart(new THREE.BoxGeometry(0.026, 0.016, 0.068), trimMat, 0, -0.01, 0.052, 'rifle-trigger-guard');
+
+    // Contoured stock extending back toward right shoulder
+    addRiflePart(new THREE.BoxGeometry(0.056, 0.072, 0.19), bodyMat, 0, 0.048, -0.14, 'rifle-stock');
+    addRiflePart(new THREE.BoxGeometry(0.06, 0.105, 0.026), gripMat, 0, 0.036, -0.242, 'rifle-buttpad');
+
+    // Main receiver + upper picatinny shroud
+    addRiflePart(new THREE.BoxGeometry(0.072, 0.094, 0.31), bodyMat, 0, 0.056, 0.085, 'rifle-receiver');
+    addRiflePart(new THREE.BoxGeometry(0.054, 0.024, 0.27), trimMat, 0, 0.108, 0.095, 'rifle-top-rail');
+
+    // Angled foregrip / handguard where the left gloved hand cradles the rifle
+    addRiflePart(new THREE.BoxGeometry(0.056, 0.052, 0.18), gripMat, 0, 0.006, 0.2, 'rifle-foregrip');
+
+    // Barrel shroud + inner plasma barrel
+    addRiflePart(new THREE.BoxGeometry(0.06, 0.072, 0.22), trimMat, 0, 0.06, 0.33, 'rifle-barrel-shroud');
+    const barrel = addRiflePart(
+      new THREE.CylinderGeometry(0.02, 0.024, 0.24, 8).rotateX(Math.PI / 2),
+      bodyMat,
+      0,
+      0.062,
+      0.38,
+      'rifle-barrel'
+    );
+    barrel.castShadow = true;
+
+    // Twin glowing cyan plasma energy rails along receiver & shroud
+    addRiflePart(new THREE.BoxGeometry(0.012, 0.016, 0.34), railGlowMat, 0.038, 0.064, 0.22, 'rifle-rail-l');
+    addRiflePart(new THREE.BoxGeometry(0.012, 0.016, 0.34), railGlowMat, -0.038, 0.064, 0.22, 'rifle-rail-r');
+    addRiflePart(new THREE.BoxGeometry(0.044, 0.022, 0.09), railGlowMat, 0, 0.022, 0.11, 'rifle-cell');
+
+    // Reflex optic sight on top rail
+    addRiflePart(new THREE.BoxGeometry(0.046, 0.016, 0.085), trimMat, 0, 0.126, 0.055, 'rifle-sight-base');
+    addRiflePart(new THREE.BoxGeometry(0.008, 0.044, 0.065), bodyMat, 0.024, 0.148, 0.055, 'rifle-sight-frame-l');
+    addRiflePart(new THREE.BoxGeometry(0.008, 0.044, 0.065), bodyMat, -0.024, 0.148, 0.055, 'rifle-sight-frame-r');
+    addRiflePart(new THREE.BoxGeometry(0.056, 0.008, 0.065), bodyMat, 0, 0.17, 0.055, 'rifle-sight-hood');
+    addRiflePart(new THREE.BoxGeometry(0.038, 0.032, 0.006), opticLensMat, 0, 0.148, 0.062, 'rifle-sight-lens');
+
+    // Glowing muzzle tip
+    const muzzle = addRiflePart(
+      new THREE.SphereGeometry(0.034, 8, 8),
+      muzzleGlowMat,
+      0,
+      0.062,
+      0.51,
+      'rifle-muzzle'
+    );
+    muzzle.castShadow = false;
+
+    this.body.gunMount.add(blaster);
     this.blaster = blaster;
+    this.muzzle = muzzle;
     this.recoil = 0;
+
+    // Settle initial two-handed armed stance immediately so frame 1 holds the rifle cleanly
+    for (let i = 0; i < 6; i += 1) {
+      this.body.animate(0.1, 0, false, { armed: true, recoil: 0, pitch: this.pitch });
+    }
     scene.add(this.body.root);
 
     // Glowing cyan landing beacon ring + vertical beam so the parked ship is always visible
@@ -212,6 +291,7 @@ export class PlanetWalk {
     this.planet = null;
     this.body = null;
     this.blaster = null;
+    this.muzzle = null;
     this.landingBeacon = null;
     this.recoil = 0;
     this._getSurfaceProps = null;
@@ -277,12 +357,19 @@ export class PlanetWalk {
   getShootData(camera) {
     const camDir = new THREE.Vector3();
     camera.getWorldDirection(camDir).normalize();
-    const worldRight = new THREE.Vector3().crossVectors(this._worldForward, this._worldUp).normalize();
-    const origin = this.worldPos
-      .clone()
-      .addScaledVector(this._worldUp, 0.5)
-      .addScaledVector(worldRight, 0.16)
-      .addScaledVector(camDir, 0.35);
+    let origin;
+    if (this.muzzle && this.body?.root) {
+      this.body.root.updateMatrixWorld(true);
+      origin = new THREE.Vector3();
+      this.muzzle.getWorldPosition(origin);
+    } else {
+      const worldRight = new THREE.Vector3().crossVectors(this._worldForward, this._worldUp).normalize();
+      origin = this.worldPos
+        .clone()
+        .addScaledVector(this._worldUp, 0.5)
+        .addScaledVector(worldRight, 0.16)
+        .addScaledVector(camDir, 0.35);
+    }
     const aimPoint = camera.position.clone().addScaledVector(camDir, 22);
     const direction = aimPoint.sub(origin).normalize();
     return { origin, direction };
@@ -347,10 +434,14 @@ export class PlanetWalk {
     }
     this.recoil = Math.max(0, this.recoil - dt * 8);
     if (this.blaster) {
-      this.blaster.position.z = 0.25 - this.recoil * 0.14;
-      this.blaster.rotation.x = -this.recoil * 0.22;
+      this.blaster.position.z = -this.recoil * 0.055;
+      this.blaster.rotation.x = -this.recoil * 0.12;
     }
-    this.body.animate(dt, this.speed, this.altitude > 0.08);
+    this.body.animate(dt, this.speed, this.altitude > 0.08, {
+      armed: true,
+      recoil: this.recoil,
+      pitch: this.pitch,
+    });
   }
 
   syncTransform() {

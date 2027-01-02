@@ -1,6 +1,4 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
-import Phaser from 'phaser';
-import { enable3d, Canvas } from '@enable3d/phaser-extension';
 import Peer from 'peerjs';
 import { MainScene } from './scenes/MainScene';
 import { LobbyModal } from './components/LobbyModal';
@@ -39,7 +37,7 @@ function App() {
     typeof window !== 'undefined' &&
     (new URLSearchParams(window.location.search).get('demo') === '1' ||
       window.location.hash.includes('demo=1'));
-  const [phaserInitialized, setPhaserInitialized] = useState(false);
+  const [engineInitialized, setEngineInitialized] = useState(false);
   const [peerReady, setPeerReady] = useState(null); // { instance, id }
   const [enteredGame, setEnteredGame] = useState(false);
   const [showLobby, setShowLobby] = useState(true);
@@ -56,7 +54,6 @@ function App() {
   const [inspectedBase, setInspectedBase] = useState(null);
 
   const gameContainerRef = useRef(null);
-  const gameRef = useRef(null);
   const mainSceneRef = useRef(null);
 
   // Initialize Telegram Mini App integration on mount
@@ -134,9 +131,9 @@ function App() {
     };
   }, []);
 
-  // Initialize Phaser + enable3d once PeerJS is ready (or solo fallback)
+  // Mount pure Three.js MainScene once PeerJS is ready (or solo fallback)
   useEffect(() => {
-    if (phaserInitialized || !peerReady) return;
+    if (!peerReady || !gameContainerRef.current) return undefined;
 
     const scene = new MainScene({
       peerId: peerReady.id,
@@ -150,43 +147,14 @@ function App() {
       },
     });
     mainSceneRef.current = scene;
+    setEngineInitialized(true);
+    scene.mount(gameContainerRef.current);
 
-    const isTouchMobile =
-      typeof window !== 'undefined' &&
-      ('ontouchstart' in window || navigator.maxTouchPoints > 0) &&
-      window.innerWidth < 1024;
-    const resolutionScale = isDemoMode
-      ? 1
-      : isTouchMobile
-      ? 0.85
-      : Math.max(1, window.devicePixelRatio / 2);
-
-    const config = {
-      type: Phaser.WEBGL,
-      transparent: true,
-      parent: 'game-container',
-      scale: {
-        mode: Phaser.Scale.FIT,
-        autoCenter: Phaser.Scale.CENTER_BOTH,
-        width: Math.round(window.innerWidth * resolutionScale),
-        height: Math.round(window.innerHeight * resolutionScale),
-      },
-      scene,
-      ...Canvas({ antialias: !isTouchMobile }),
+    return () => {
+      scene.dispose();
+      if (mainSceneRef.current === scene) mainSceneRef.current = null;
     };
-
-    enable3d(() => {
-      const game = new Phaser.Game(config);
-      gameRef.current = game;
-      game.events.on('ready', () => {
-        const activeScene = game.scene.getScene('MainScene');
-        if (activeScene) mainSceneRef.current = activeScene;
-      });
-      return game;
-    }).withPhysics('/lib/ammo');
-
-    setPhaserInitialized(true);
-  }, [phaserInitialized, peerReady]);
+  }, [peerReady]);
 
   const handleRefreshLobbies = useCallback(async () => {
     setLoadingLobbies(true);
@@ -405,17 +373,17 @@ function App() {
   return (
     <div
       id="game-container"
-      ref={gameContainerRef}
       className="relative h-screen w-screen overflow-hidden bg-[#030611]"
     >
-      {(!phaserInitialized || !sceneReady) && (
+      <div ref={gameContainerRef} className="absolute inset-0 z-0" />
+      {(!engineInitialized || !sceneReady) && (
         <div className="absolute inset-0 z-[9999] flex flex-col items-center justify-center bg-[#030611] text-white">
           <div className="mb-5 h-12 w-12 animate-spin rounded-full border-2 border-cyan-500/20 border-t-cyan-400" />
           <h2 className="bg-gradient-to-r from-cyan-300 to-violet-300 bg-clip-text text-3xl font-extrabold tracking-tight text-transparent">
             NostrSpace
           </h2>
           <p className="mt-2 text-sm text-slate-400">
-            {!phaserInitialized ? 'Opening a channel to other pilots…' : 'Charting the universe from Nostr relays…'}
+            {!engineInitialized ? 'Opening a channel to other pilots…' : 'Charting the universe from Nostr relays…'}
           </p>
         </div>
       )}

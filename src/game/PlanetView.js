@@ -1,4 +1,18 @@
-import { THREE, FLAT } from '@enable3d/phaser-extension';
+import * as THREE from 'three';
+import { TextSprite, TextTexture } from './TextSprite';
+import {
+  createWeedMaterial,
+  getBiomeTreeGeometries,
+  getBiomeWeedGeometries,
+  getFracturedRockGeometries,
+} from './PlanetFoliage';
+import { applyGlacierSnowShader } from './PlanetSnow';
+import { createPlanetCloudShell } from './PlanetClouds';
+import {
+  applyProceduralPlanetTerrain,
+  createPlanetAtmosphereMaterial,
+} from './PlanetTerrainShader.js';
+import { createRockyPlanetMaterial } from './SurfaceShaders';
 import {
   PLANET_DEFS,
   anyTangent,
@@ -167,19 +181,12 @@ function buildCrystalGeo() {
   return geo;
 }
 
-function buildCloudGeo() {
-  const geo = new THREE.IcosahedronGeometry(1.9, 0);
-  geo.scale(1.9, 0.52, 1.2);
-  return geo;
-}
-
 // Shared unit geometries created once for all 56 planets
 const sharedOceanGeo = new THREE.IcosahedronGeometry(1, 10);
 const sharedAtmoGeo = new THREE.IcosahedronGeometry(1, 10);
 const sharedTreeGeo = buildTreeGeo();
 const sharedRockGeo = buildRockGeo();
 const sharedCrystalGeo = buildCrystalGeo();
-const sharedCloudGeo = buildCloudGeo();
 
 const PLANET_WATER_VERT = /* glsl */ `
   varying vec3 vLocalPos;
@@ -596,11 +603,15 @@ export function buildPlanetObject(def, sunDir) {
 
   const localSunDir = computeLocalSunDir(def, sunDir, new THREE.Vector3());
   const planetSunUniform = { value: localSunDir.clone() };
+  const planetTimeUniform = { value: 0 };
   const terrainMaps = getPlanetTerrainMaps();
   const terrainNormalScale = new THREE.Vector2(0.62, 0.62);
 
   // 1) Fast low-poly terrain mesh for orbital view; lazily swapped to hi-res (detail 32) on approach
-  const groundMat = new THREE.MeshStandardMaterial({
+  const isVolcanic =
+    pal.name === 'Volcanic' || pal.water === 0xff5a1f || pal.water === 0xff6a1a;
+  const isRockyBiome = isVolcanic || pal.name === 'Rust' || pal.name === 'Coral';
+  const baseGroundOpts = {
     vertexColors: true,
     roughness: terrainMaps.ground.roughnessMap ? 0.96 : 0.9,
     metalness: 0.05,
@@ -615,17 +626,34 @@ export function buildPlanetObject(def, sunDir) {
           aoMapIntensity: 0.52,
         }
       : {}),
+  };
+  const groundMat = isRockyBiome
+    ? createRockyPlanetMaterial(baseGroundOpts, {
+        cliffColor: pal.rock ?? 0x5c3c2e,
+        strataColor: pal.alt ?? 0x8a5a44,
+        strataScale: isVolcanic ? 2.1 : 1.6,
+        lavaGlow: isVolcanic ? 0.82 : 0,
+        timeUniform: planetTimeUniform,
+      })
+    : new THREE.MeshStandardMaterial(baseGroundOpts);
+  applyProceduralPlanetTerrain(groundMat, def, {
+    sunUniform: planetSunUniform,
+    timeUniform: planetTimeUniform,
   });
   applyPlanetDayNight(groundMat, planetSunUniform, { nightFloor: 0.08, twilight: 0.24 });
+  if (pal.name === 'Glacier') {
+    applyGlacierSnowShader(groundMat, {
+      sunUniform: planetSunUniform,
+      timeUniform: planetTimeUniform,
+    });
+  }
   const ground = new THREE.Mesh(buildTerrainGeo(def, 8), groundMat);
-  ground.castShadow = true;
+  ground.castShadow = false;
   ground.receiveShadow = true;
   spinGroup.add(ground);
   let hiResGround = null;
 
   // 2) Ocean sphere (rio-gta causticLayer + dual-octave waves + Fresnel + dual-lobe specular; magma glow on volcanic worlds)
-  const isVolcanic =
-    pal.name === 'Volcanic' || pal.water === 0xff5a1f || pal.water === 0xff6a1a;
   const horizonColor = new THREE.Color(pal.horizon);
   const zenithColor = horizonColor.clone().lerp(_zenithDeep, 0.58);
   const baseWaterColor = new THREE.Color(pal.water);
@@ -656,44 +684,13 @@ export function buildPlanetObject(def, sunDir) {
   spinGroup.add(waterMesh);
   let waterElapsed = 0;
 
-  // 3) Glowing Fresnel atmosphere shell aligned toward the planet's parent star
-  const atmoMat = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    transparent: true,
-    depthWrite: false,
-    fog: false,
-    blending: THREE.AdditiveBlending,
-    uniforms: {
-      c: { value: horizonColor },
-      uSun: { value: localSunDir },
-      k: { value: 1.05 },
-    },
-    vertexShader: `
-      varying vec3 vNormal, vEye;
-      varying float vSun;
-      uniform vec3 uSun;
-      void main() {
-        vSun = smoothstep(-0.35, 0.35, dot(normalize(position), uSun));
-        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        vNormal = normalize(normalMatrix * normal);
-        vEye = normalize(-mvPos.xyz);
-        gl_Position = projectionMatrix * mvPos;
-      }
-    `,
-    fragmentShader: `
-      varying vec3 vNormal, vEye;
-      varying float vSun;
-      uniform vec3 c;
-      uniform float k;
-      void main() {
-        float fresnel = max(0.0001, -dot(vNormal, vEye));
-        float twilight = 1.0 - abs(vSun * 2.0 - 1.0);
-        vec3 col = mix(c, vec3(1.0, 0.52, 0.28), twilight * 0.52);
-        float alpha = pow(fresnel, 2.4) * 1.15 * k * (0.05 + 0.95 * vSun);
-        gl_FragColor = vec4(col, alpha);
-      }
-    `,
-  });
+  // 2b) Volumetric spherical cloud deck powered by AllWeatherJS 3D Worley-Perlin noise & scattering
+  const cloudShell = createPlanetCloudShell(def, planetSunUniform, planetTimeUniform);
+  spinGroup.add(cloudShell.mesh);
+  const cloudVisibleRange = Math.max(DETAIL_RANGE * 1.05, def.atmoRadius * 4.5);
+
+  // 3) Rayleigh + Mie limb-scattering outer atmosphere shell aligned toward the planet's parent star
+  const atmoMat = createPlanetAtmosphereMaterial(def, planetSunUniform);
   const atmo = new THREE.Mesh(sharedAtmoGeo, atmoMat);
   atmo.scale.setScalar(def.atmoRadius);
   group.add(atmo);
@@ -736,10 +733,9 @@ export function buildPlanetObject(def, sunDir) {
     group.add(ringMesh);
   }
 
-  // 5) Lazy-built & distance-culled surface details (trees, rocks, crystals, clouds, nameplate)
+  // 5) Lazy-built & distance-culled surface details (trees, weeds, rocks, crystals, nameplate)
   let detailGroup = null;
-  let clouds = null;
-  let cloudData = null;
+  let weedsGroup = null;
   let label = null;
   let crystalMesh = null;
   const surfaceProps = [];
@@ -797,6 +793,8 @@ export function buildPlanetObject(def, sunDir) {
 
     const treeMat = new THREE.MeshStandardMaterial({
       color: pal.leafA,
+      vertexColors: true,
+      side: THREE.DoubleSide,
       roughness: terrainMaps.prop.roughnessMap ? 0.92 : 0.85,
       metalness: 0.02,
       envMapIntensity: 0.55,
@@ -809,6 +807,17 @@ export function buildPlanetObject(def, sunDir) {
       power: 2.8,
     });
     applyPlanetDayNight(treeMat, planetSunUniform, { nightFloor: 0.08, twilight: 0.22 });
+
+    const trunkMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.94,
+      metalness: 0.02,
+      envMapIntensity: 0.45,
+      flatShading: true,
+      ...propPBR,
+    });
+    applyPlanetDayNight(trunkMat, planetSunUniform, { nightFloor: 0.08, twilight: 0.22 });
 
     const rockMat = new THREE.MeshStandardMaterial({
       color: pal.rock,
@@ -849,7 +858,7 @@ export function buildPlanetObject(def, sunDir) {
       heightMult
     ) => {
       const mesh = new THREE.InstancedMesh(geometry, material, want);
-      mesh.castShadow = true;
+      mesh.castShadow = kind === 'crystal';
       mesh.receiveShadow = true;
       let count = 0;
       let guard = 0;
@@ -892,8 +901,27 @@ export function buildPlanetObject(def, sunDir) {
       return mesh;
     };
 
-    scatter(sharedTreeGeo, treeMat, 55, def.water + 0.35 * hScale, 2.5 * hScale, 0.75, 1.35, 'tree', 0.55, 2.4);
-    scatter(sharedRockGeo, rockMat, 36, def.water + 0.15 * hScale, 5.5 * hScale, 0.7, 1.5, 'rock', 0.72, 0.78);
+    // Procedural multi-branch trees from @dgreenheck/ez-tree (trunk + leaf canopies share identical matrices)
+    const { trunkGeo, leafGeo } = getBiomeTreeGeometries(pal.name);
+    const leafMesh = scatter(leafGeo, treeMat, 55, def.water + 0.35 * hScale, 2.5 * hScale, 0.75, 1.35, 'tree', 0.55, 2.4);
+    if (trunkGeo && leafMesh.count > 0) {
+      const trunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, leafMesh.count);
+      trunkMesh.castShadow = true;
+      trunkMesh.receiveShadow = true;
+      for (let i = 0; i < leafMesh.count; i += 1) {
+        leafMesh.getMatrixAt(i, _m4);
+        trunkMesh.setMatrixAt(i, _m4);
+      }
+      trunkMesh.count = leafMesh.count;
+      trunkMesh.instanceMatrix.needsUpdate = true;
+      detailGroup.add(trunkMesh);
+    }
+
+    // Fractured geological rocks from GeoloJS
+    const fracturedRocks = getFracturedRockGeometries();
+    const rockGeo = fracturedRocks.length > 0 ? fracturedRocks[def.seed % fracturedRocks.length] : sharedRockGeo;
+    scatter(rockGeo, rockMat, 36, def.water + 0.15 * hScale, 5.5 * hScale, 0.7, 1.5, 'rock', 0.72, 0.78);
+
     crystalMesh = scatter(
       sharedCrystalGeo,
       gemMat,
@@ -907,31 +935,36 @@ export function buildPlanetObject(def, sunDir) {
       1.75
     );
 
-    const cloudCount = 10;
-    const cloudMat = new THREE.MeshLambertMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.82,
-      flatShading: true,
-    });
-    applyPlanetDayNight(cloudMat, planetSunUniform, { nightFloor: 0.07, twilight: 0.28 });
-    clouds = new THREE.InstancedMesh(sharedCloudGeo, cloudMat, cloudCount);
-    cloudData = [];
-    for (let i = 0; i < cloudCount; i += 1) {
-      const p = unitOnSphere(r);
-      const axis = unitOnSphere(r);
-      const entry = {
-        p: new THREE.Vector3(p.x, p.y, p.z),
-        axis: new THREE.Vector3(axis.x, axis.y, axis.z),
-        alt: R + Math.max(2.6, R * 0.28) + (i % 3) * 0.6,
-        scale: (0.7 + r() * 1.1) * propScale,
-        speed: 0.015 + r() * 0.015,
-      };
-      cloudData.push(entry);
-      clouds.setMatrixAt(i, standMatrix(entry.p, anyTangent(entry.p), entry.alt, entry.scale, _m4));
+    // Lush wildflowers, grass & ground weeds from WeedsJS (only visible when close / walking on foot)
+    const weedGeos = getBiomeWeedGeometries(pal.name);
+    if (weedGeos.length > 0) {
+      weedsGroup = new THREE.Group();
+      const weedMat = createWeedMaterial(planetSunUniform, planetTimeUniform);
+      applyPlanetDayNight(weedMat, planetSunUniform, { nightFloor: 0.08, twilight: 0.24 });
+      const perKind = 44;
+      for (let g = 0; g < weedGeos.length; g += 1) {
+        const wMesh = new THREE.InstancedMesh(weedGeos[g], weedMat, perKind);
+        wMesh.receiveShadow = true;
+        let wCount = 0;
+        let wGuard = 0;
+        while (wCount < perKind && wGuard < perKind * 10) {
+          wGuard += 1;
+          const p = unitOnSphere(r);
+          const h = planetHeight(def, p);
+          if (h < def.water + 0.22 * hScale || h > 2.35 * hScale) continue;
+          const t = anyTangent(p);
+          const s = (0.75 + r() * 0.65) * propScale;
+          const baseH = R + h - 0.05 * propScale;
+          wMesh.setMatrixAt(wCount, standMatrix(p, t, baseH, s, _m4));
+          wCount += 1;
+        }
+        wMesh.count = wCount;
+        wMesh.instanceMatrix.needsUpdate = true;
+        weedsGroup.add(wMesh);
+      }
+      weedsGroup.visible = false;
+      detailGroup.add(weedsGroup);
     }
-    clouds.instanceMatrix.needsUpdate = true;
-    detailGroup.add(clouds);
 
     spinGroup.add(detailGroup);
 
@@ -940,8 +973,8 @@ export function buildPlanetObject(def, sunDir) {
       const labelText = isEnemyBase
         ? `${def.name} · Enemy Main Base · ${def.gravityRatio.toFixed(2)}g`
         : `${def.name} · ${def.gravityRatio.toFixed(2)}g`;
-      label = new FLAT.TextSprite(
-        new FLAT.TextTexture(labelText, { color: isEnemyBase ? '#fb4d6d' : pal.radar })
+      label = new TextSprite(
+        new TextTexture(labelText, { color: isEnemyBase ? '#fb4d6d' : pal.radar })
       );
       label.position.y = def.atmoRadius + 2.8;
       label.setScale(0.014);
@@ -968,16 +1001,29 @@ export function buildPlanetObject(def, sunDir) {
       waterElapsed += Math.min(Math.max(Number(dt) || 0, 0), 0.1);
       computeLocalSunDir(def, sunDir, _sunTmp);
       planetSunUniform.value.copy(_sunTmp);
+      planetTimeUniform.value = waterElapsed;
       waterMat.uniforms.uTime.value = waterElapsed;
       waterMat.uniforms.uSunDir.value.copy(_sunTmp);
       atmoMat.uniforms.uSun.value.copy(_sunTmp);
       innerAtmoMat.uniforms.uSun.value.copy(_sunTmp);
 
+      // Update AllWeatherJS volumetric cloud deck visibility & local solar terminator
+      const cloudFade = THREE.MathUtils.clamp(
+        (cloudVisibleRange - playerDist) / Math.max(24, cloudVisibleRange * 0.25),
+        0,
+        1
+      );
+      cloudShell.mesh.visible = cloudFade > 0.01;
+      if (cloudShell.mesh.visible) {
+        cloudShell.syncSun(_sunTmp, def.spinAngle || 0);
+        cloudShell.material.uniforms.uOpacity.value = 0.92 * cloudFade;
+      }
+
       // Lazily swap in high-resolution terrain (detail 32) on approach so walking matches mountains exactly
       const wantHiRes = playerDist < def.atmoRadius * 1.65;
       if (wantHiRes && !hiResGround) {
         hiResGround = new THREE.Mesh(buildTerrainGeo(def, 32), groundMat);
-        hiResGround.castShadow = true;
+        hiResGround.castShadow = false;
         hiResGround.receiveShadow = true;
         spinGroup.add(hiResGround);
       }
@@ -993,14 +1039,8 @@ export function buildPlanetObject(def, sunDir) {
       }
       if (detailGroup) {
         detailGroup.visible = inDetailRange;
-        if (detailGroup.visible && clouds && cloudData) {
-          for (let i = 0; i < cloudData.length; i += 1) {
-            const c = cloudData[i];
-            c.p.applyAxisAngle(c.axis, c.speed * dt);
-            const t = anyTangent(c.p);
-            clouds.setMatrixAt(i, standMatrix(c.p, t, c.alt, c.scale, _m4));
-          }
-          clouds.instanceMatrix.needsUpdate = true;
+        if (weedsGroup) {
+          weedsGroup.visible = inDetailRange && playerDist < def.radius * 3.5;
         }
       }
       if (label) {

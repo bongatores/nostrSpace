@@ -1,5 +1,9 @@
-import { THREE } from '@enable3d/phaser-extension';
-import { BAYS, MAX_LEVEL, bayAngle } from './base';
+import * as THREE from 'three';
+import { BAYS, MAX_LEVEL, bayAngle } from './base.js';
+import {
+  buildDetailedProceduralAstronaut,
+  createAstronautAnimationController,
+} from './AstronautModel.js';
 
 export const BASE_EXTERIOR_SCALE = 0.42;
 export const ROOM_RADIUS = 7;
@@ -49,36 +53,72 @@ function buildTurret(level) {
 
 export function buildAstronaut(hue = 0.5) {
   const root = new THREE.Group();
-  const suit = standard(0xe8edf7, { metalness: 0.05, roughness: 0.8 });
-  const accent = new THREE.MeshStandardMaterial({ color: new THREE.Color().setHSL(hue, 0.75, 0.55), roughness: 0.6 });
-  const visor = standard(0x142c48, { roughness: 0.1, metalness: 0.8, emissive: 0x0b3a5e });
-  part(root, new THREE.CapsuleGeometry(0.17, 0.2, 4, 10), suit, 0, 0.52);
-  part(root, box(0.26, 0.3, 0.14), accent, 0, 0.56, -0.2);
-  part(root, new THREE.SphereGeometry(0.19, 14, 10), suit, 0, 0.87);
-  part(root, new THREE.SphereGeometry(0.155, 14, 10).scale(1, 0.8, 0.8), visor, 0, 0.88, 0.085);
-  const limb = (x, y, length) => {
-    const joint = new THREE.Group();
-    joint.position.set(x, y, 0);
-    part(joint, new THREE.CapsuleGeometry(0.065, length, 3, 8), suit, 0, -length / 2 - 0.03);
-    part(joint, new THREE.SphereGeometry(0.08, 8, 6), accent, 0, -length - 0.06, 0.015);
-    root.add(joint);
-    return joint;
+  const accentColor = new THREE.Color().setHSL(hue, 0.75, 0.55);
+  const procedural = buildDetailedProceduralAstronaut({ accentColor });
+  root.add(procedural.root);
+
+  const {
+    pelvis,
+    legs,
+    knees,
+    ankles,
+    arms,
+    elbows,
+    hands,
+    torso,
+    head,
+    backpack,
+    visor,
+    gunMount,
+  } = procedural;
+  const controller = createAstronautAnimationController(procedural);
+
+  root.userData = {
+    ...root.userData,
+    hue,
+    accentColor: accentColor.getHex(),
+    procedural: procedural.root,
+    pelvis,
+    legs,
+    knees,
+    ankles,
+    arms,
+    elbows,
+    hands,
+    torso,
+    head,
+    backpack,
+    visor,
+    gunMount,
   };
-  const legs = [limb(-0.09, 0.36, 0.25), limb(0.09, 0.36, 0.25)];
-  const arms = [limb(-0.23, 0.66, 0.2), limb(0.23, 0.66, 0.2)];
-  let phase = 0;
+
   return {
     root,
-    /** speed in units per second. Arms and legs swing with the ground covered. */
-    animate(dt, speed, airborne) {
-      phase += dt * Math.min(speed, 7) * 2.6;
-      const swing = airborne ? 0.5 : Math.sin(phase) * Math.min(1, speed / 3) * 0.75;
-      const ease = Math.min(1, dt * 14);
-      [legs[0], arms[1]].forEach((j) => { j.rotation.x += (swing - j.rotation.x) * ease; });
-      [legs[1], arms[0]].forEach((j) => { j.rotation.x += (-swing - j.rotation.x) * ease; });
+    pelvis,
+    legs,
+    knees,
+    ankles,
+    arms,
+    elbows,
+    hands,
+    torso,
+    head,
+    backpack,
+    visor,
+    gunMount,
+    procedural: procedural.root,
+    userData: root.userData,
+    setArmed(armed) {
+      controller.setArmed(armed);
+    },
+    /** speed in units per second. Drives articulated leg/arm stride, jump tuck, and rifle pose. */
+    animate(dt, speed, airborne, options = null) {
+      controller.animate(dt, speed, airborne, options);
     },
   };
 }
+
+export const createAstronautMesh = buildAstronaut;
 
 /** Puts an object in a bay's direction, facing outward (+Z away from the centre). */
 function placeAround(object, angle, radius, y) {

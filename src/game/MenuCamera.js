@@ -1,4 +1,4 @@
-import { THREE } from '@enable3d/phaser-extension';
+import * as THREE from 'three';
 import { GALAXY_LAYOUT } from './galaxy';
 import { PLANET_DEFS, planetGround, planetLocalToWorldDir } from './planets';
 import { WORLD_CENTER } from './world';

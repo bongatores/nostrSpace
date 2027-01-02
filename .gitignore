@@ -36,3 +36,7 @@ package-lock.json*
 
 thegraph/node_modules
 .vercel
+.well-known
+
+# build output
+/dist

@@ -1,4 +1,4 @@
-import { THREE } from '@enable3d/phaser-extension';
+import * as THREE from 'three';
 import { GAME_CONSTANTS as G } from './constants';
 import { WORLD_CENTER } from './world';
 
@@ -160,7 +160,6 @@ export class SpacetimeWarp {
 
     this._v = new THREE.Vector3();
     this._focus = new THREE.Vector2();
-    third.composer = this; // enable3d calls composer.render() instead of its own render
   }
 
   update(dt, edge, playerPos, camera) {
@@ -189,10 +188,11 @@ export class SpacetimeWarp {
     u.uTime.value = this.time;
   }
 
-  render() {
+  render(baseComposer = null) {
     const { renderer, scene, camera } = this.third;
     if (this.edge <= 0.001) {
-      renderer.render(scene, camera);
+      if (baseComposer) baseComposer.render();
+      else renderer.render(scene, camera);
       return;
     }
     renderer.getDrawingBufferSize(this.size);
@@ -206,10 +206,18 @@ export class SpacetimeWarp {
     }
     this.passMaterial.uniforms.uScene.value = this.target.texture;
     this.passMaterial.uniforms.uAspect.value = this.size.x / this.size.y;
+    const prevToneMapping = renderer.toneMapping;
+    const prevExposure = renderer.toneMappingExposure;
+    if (prevToneMapping === THREE.NoToneMapping) {
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.04;
+    }
     renderer.setRenderTarget(this.target);
     renderer.render(scene, camera);
     renderer.setRenderTarget(null);
     renderer.render(this.passScene, this.passCamera);
+    renderer.toneMapping = prevToneMapping;
+    renderer.toneMappingExposure = prevExposure;
   }
 
   dispose() {

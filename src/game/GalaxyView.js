@@ -1,5 +1,10 @@
-import { THREE } from '@enable3d/phaser-extension';
+import * as THREE from 'three';
 import { GALAXY_LAYOUT } from './galaxy.js';
+import {
+  createBlackHoleDiskMaterial,
+  createBlackHoleHaloMaterial,
+  createRelativisticJetMaterial,
+} from './BlackHoleShader';
 
 const _cosTmp = new THREE.Vector3();
 
@@ -880,23 +885,17 @@ export class GalaxyView {
       horizon.renderOrder = 2;
       grp.add(horizon);
 
-      // 2. Swirling relativistic accretion disk
+      // 2. Relativistic Kerr swirling accretion disk with Doppler beaming (ibra-kdbra/black-hole MIT)
       const diskInner = horizonRadius * 1.12;
       const diskOuter = horizonRadius * 3.35;
-      const diskMat = new THREE.ShaderMaterial({
-        transparent: true,
-        depthWrite: false,
-        fog: false,
-        side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
-        uniforms: {
-          uTime: { value: 0 },
-          uInner: { value: diskInner },
-          uOuter: { value: diskOuter },
-          uAccent: { value: accentColor },
-        },
-        vertexShader: ACCRETION_DISK_VERT,
-        fragmentShader: ACCRETION_DISK_FRAG,
+      const bhSpin = bh.isCore ? 0.92 : 0.78;
+      const diskMat = createBlackHoleDiskMaterial({
+        isCore: Boolean(bh.isCore),
+        colorInner: bh.isCore ? 0xfff0d4 : 0xe0f2fe,
+        colorOuter: accentColor.getHex(),
+        innerRadius: diskInner,
+        outerRadius: diskOuter,
+        spin: bhSpin,
       });
       const disk = new THREE.Mesh(
         new THREE.RingGeometry(diskInner, diskOuter, 80, 4).rotateX(-Math.PI / 2),
@@ -907,20 +906,11 @@ export class GalaxyView {
       disk.renderOrder = 3;
       grp.add(disk);
 
-      // 3. Billboarded Interstellar-style gravitational lensing quad
-      const haloMat = new THREE.ShaderMaterial({
-        transparent: true,
-        depthWrite: false,
-        fog: false,
-        side: THREE.DoubleSide,
-        blending: THREE.NormalBlending,
-        uniforms: {
-          uTime: { value: 0 },
-          uIsCore: { value: bh.isCore ? 1.0 : 0.0 },
-          uAccent: { value: accentColor.clone() },
-        },
-        vertexShader: LENSING_HALO_VERT,
-        fragmentShader: LENSING_HALO_FRAG,
+      // 3. Billboarded relativistic Kerr photon ring & Gargantua lensed arches
+      const haloMat = createBlackHoleHaloMaterial({
+        isCore: Boolean(bh.isCore),
+        color: accentColor.getHex(),
+        spin: bhSpin,
       });
       const halo = new THREE.Mesh(
         new THREE.PlaneGeometry(horizonRadius * 7.6, horizonRadius * 7.6),
@@ -928,6 +918,35 @@ export class GalaxyView {
       );
       halo.renderOrder = 3;
       grp.add(halo);
+
+      // 3b. Twin helical relativistic polar jets on the galactic core black hole
+      let jetMat = null;
+      if (bh.isCore) {
+        jetMat = createRelativisticJetMaterial({ color: 0x60a5fa, intensity: 0.62 });
+        const jetLen = horizonRadius * 5.6;
+        const jetGeoNorth = new THREE.CylinderGeometry(
+          horizonRadius * 1.05,
+          horizonRadius * 0.16,
+          jetLen,
+          24,
+          1,
+          true
+        );
+        jetGeoNorth.translate(0, horizonRadius * 0.95 + jetLen * 0.5, 0);
+        const jetNorth = new THREE.Mesh(jetGeoNorth, jetMat);
+        jetNorth.rotation.x = tilt;
+        jetNorth.rotation.z = 0.06;
+        jetNorth.renderOrder = 3;
+        grp.add(jetNorth);
+
+        const jetGeoSouth = jetGeoNorth.clone();
+        jetGeoSouth.rotateX(Math.PI);
+        const jetSouth = new THREE.Mesh(jetGeoSouth, jetMat);
+        jetSouth.rotation.x = tilt;
+        jetSouth.rotation.z = 0.06;
+        jetSouth.renderOrder = 3;
+        grp.add(jetSouth);
+      }
 
       // 4. Subtle crimson/violet danger-zone ring
       const dangerColor = bh.isCore
@@ -949,9 +968,11 @@ export class GalaxyView {
       this.blackHoleEntries.push({
         def: bh,
         group: grp,
+        disk,
         diskMat,
         halo,
         haloMat,
+        jetMat,
       });
       this.blackHolesGroup.add(grp);
 
@@ -1141,11 +1162,22 @@ export class GalaxyView {
     if (this.nebulaInnerGroup) this.nebulaInnerGroup.rotation.y = -elapsed * 0.0155;
     if (this.nebulaOuterGroup) this.nebulaOuterGroup.rotation.y = -elapsed * 0.0102;
 
-    // Black holes: update accretion disks, lensing halos, and billboard facing camera
+    // Black holes: update relativistic accretion disks, lensing halos, polar jets, and billboard facing camera
     for (let i = 0; i < this.blackHoleEntries.length; i += 1) {
       const entry = this.blackHoleEntries[i];
       entry.diskMat.uniforms.uTime.value = elapsed;
       entry.haloMat.uniforms.uTime.value = elapsed;
+      if (entry.jetMat) entry.jetMat.uniforms.uTime.value = elapsed;
+      if (camera?.position) {
+        entry.diskMat.uniforms.uCamPos.value.copy(camera.position);
+        entry.haloMat.uniforms.uCamPos.value.copy(camera.position);
+        if (entry.jetMat) entry.jetMat.uniforms.uCamPos.value.copy(camera.position);
+        const toCamX = camera.position.x - entry.group.position.x;
+        const toCamY = camera.position.y - entry.group.position.y;
+        const toCamZ = camera.position.z - entry.group.position.z;
+        const dist = Math.hypot(toCamX, toCamY, toCamZ) || 1;
+        entry.haloMat.uniforms.uViewTilt.value = Math.abs(toCamY / dist);
+      }
       if (camera?.quaternion) entry.halo.quaternion.copy(camera.quaternion);
     }
 
