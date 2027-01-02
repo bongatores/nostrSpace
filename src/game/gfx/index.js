@@ -9,3 +9,12 @@ export {
   getMaterialStats,
 } from './materialFactory.js';
 export { LIGHTING_PRESETS, computeLightingState, LightingRig } from './lightingRig.js';
+export {
+  createBeveledSlab,
+  createBeveledPrism,
+  makePiece,
+  mergeNormalizedGeometries,
+  bakeGroundedVertexAO,
+  mergeStaticMeshesByMaterial,
+  createCrystalClusterGeometry,
+} from './geometryKit.js';

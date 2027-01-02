@@ -17,7 +17,13 @@ import {
   getCitadelHudSummary,
   stepCitadelRegen,
 } from './enemyCityLogic.js';
-import { applyFresnelRim, getCitadelFacadeMaps } from './ProceduralMaterials.js';
+import { getCitadelFacadeMaps } from './ProceduralMaterials.js';
+import {
+  getMaterial,
+  createBeveledSlab,
+  createBeveledPrism,
+  mergeStaticMeshesByMaterial,
+} from './gfx/index.js';
 
 const TROOPER_MAX_HP = 4;
 const TROOPER_ALLOY_REWARD = 25;
@@ -252,91 +258,99 @@ export class EnemyCityView {
     const hasDiffuse = Boolean(facadeMaps.map);
     const hasEmissive = Boolean(facadeMaps.emissiveMap);
 
-    const facadeOpts = {
+    // Instance-owned facade material built via gfx factory to preserve lit skyscraper window maps
+    const facadeMat = getMaterial('paintedMetal', {
       color: hasDiffuse ? 0xe4dbe2 : 0x261a24,
       emissive: hasEmissive ? 0xffffff : 0xff2442,
-      emissiveIntensity: hasEmissive ? 1.35 : 0.2,
+      emissiveIntensity: hasEmissive ? 1.35 : 0.22,
       roughness: 0.56,
       metalness: 0.58,
-    };
-    if (facadeMaps.map) facadeOpts.map = facadeMaps.map;
-    if (facadeMaps.emissiveMap) facadeOpts.emissiveMap = facadeMaps.emissiveMap;
+      rimColor: 0xff3b52,
+      rimIntensity: 0.45,
+      hullMaps: false,
+      cache: false,
+      isMobile: this.isMobile,
+    });
+    if (facadeMaps.map) facadeMat.map = facadeMaps.map;
+    if (facadeMaps.emissiveMap) facadeMat.emissiveMap = facadeMaps.emissiveMap;
     if (facadeMaps.normalMap) {
-      facadeOpts.normalMap = facadeMaps.normalMap;
-      facadeOpts.normalScale = new THREE.Vector2(1.1, 1.1);
+      facadeMat.normalMap = facadeMaps.normalMap;
+      facadeMat.normalScale = new THREE.Vector2(1.1, 1.1);
     }
-    if (facadeMaps.roughnessMap) facadeOpts.roughnessMap = facadeMaps.roughnessMap;
+    if (facadeMaps.roughnessMap) facadeMat.roughnessMap = facadeMaps.roughnessMap;
+    facadeMat.needsUpdate = true;
+    this._facadeMat = this._trackMat(facadeMat);
 
-    this._facadeMat = this._trackMat(new THREE.MeshStandardMaterial(facadeOpts));
-    this._obsidianMat = this._trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x191520,
-        roughness: 0.52,
-        metalness: 0.65,
-        flatShading: true,
-      })
-    );
-    this._steelMat = this._trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x362d3d,
-        roughness: 0.38,
-        metalness: 0.78,
-        flatShading: true,
-      })
-    );
-    this._crimsonGlowMat = this._trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0xff3b5c,
-        emissive: 0xff1e3c,
-        emissiveIntensity: 1.9,
-        roughness: 0.22,
-        metalness: 0.2,
-      })
-    );
-    this._amberGlowMat = this._trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0xff8a3d,
-        emissive: 0xff5a1a,
-        emissiveIntensity: 1.65,
-        roughness: 0.25,
-        metalness: 0.2,
-      })
-    );
-    this._rubbleMat = this._trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x141016,
-        emissive: 0x5c1808,
-        emissiveIntensity: 0.28,
-        roughness: 0.92,
-        metalness: 0.14,
-        flatShading: true,
-      })
-    );
-    this._hitFlashMat = this._trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0xffe4e6,
-        emissive: 0xff6b81,
-        emissiveIntensity: 2.2,
-        roughness: 0.3,
-        metalness: 0.2,
-      })
-    );
-    this._trooperArmorMat = this._trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x2b121c,
-        roughness: 0.45,
-        metalness: 0.62,
-        flatShading: true,
-      })
-    );
-    this._trooperTrimMat = this._trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x6b172c,
-        roughness: 0.42,
-        metalness: 0.52,
-        flatShading: true,
-      })
-    );
+    // Shared cached gfx PBR roles (owned by materialFactory cache, never disposed per-instance)
+    this._obsidianMat = getMaterial('carbon', {
+      color: 0x191520,
+      roughness: 0.48,
+      metalness: 0.52,
+      rimColor: 0xff2a4b,
+      rimIntensity: 0.36,
+      isMobile: this.isMobile,
+    });
+    this._steelMat = getMaterial('brushedSteel', {
+      color: 0x453b4e,
+      roughness: 0.32,
+      metalness: 0.82,
+      rimColor: 0xff6b81,
+      rimIntensity: 0.25,
+      isMobile: this.isMobile,
+    });
+    this._solarMat = getMaterial('solar', {
+      color: 0x2a0f25,
+      emissive: 0x3b0a1a,
+      emissiveIntensity: 0.28,
+      rimColor: 0xff3b5c,
+      rimIntensity: 0.3,
+      isMobile: this.isMobile,
+    });
+    this._crimsonGlowMat = getMaterial('emissive', {
+      color: 0xff3b5c,
+      emissive: 0xff1e3c,
+      emissiveIntensity: 1.85,
+      isMobile: this.isMobile,
+    });
+    this._amberGlowMat = getMaterial('emissive', {
+      color: 0xff8a3d,
+      emissive: 0xff5a1a,
+      emissiveIntensity: 1.6,
+      isMobile: this.isMobile,
+    });
+    this._rubbleMat = getMaterial('rock', {
+      color: 0x161118,
+      emissive: 0x5c1808,
+      emissiveIntensity: 0.28,
+      roughness: 0.92,
+      metalness: 0.14,
+      flatShading: true,
+      isMobile: this.isMobile,
+    });
+    this._hitFlashMat = getMaterial('emissive', {
+      color: 0xffe4e6,
+      emissive: 0xff6b81,
+      emissiveIntensity: 2.2,
+      isMobile: this.isMobile,
+    });
+    this._trooperArmorMat = getMaterial('paintedMetal', {
+      color: 0x2b121c,
+      roughness: 0.42,
+      metalness: 0.62,
+      rimColor: 0xff3b5c,
+      rimIntensity: 0.42,
+      hullMaps: false,
+      isMobile: this.isMobile,
+    });
+    this._trooperTrimMat = getMaterial('paintedMetal', {
+      color: 0x6b172c,
+      roughness: 0.4,
+      metalness: 0.54,
+      hullMaps: false,
+      isMobile: this.isMobile,
+    });
+
+    // Instance-owned transparent & custom shader materials
     this._trooperRingMat = this._trackMat(
       new THREE.MeshBasicMaterial({
         color: 0xff2a4b,
@@ -356,12 +370,6 @@ export class EnemyCityView {
         depthWrite: false,
       })
     );
-
-    if (typeof applyFresnelRim === 'function') {
-      applyFresnelRim(this._facadeMat, { color: 0xff3b52, intensity: 0.58, power: 2.7 });
-      applyFresnelRim(this._obsidianMat, { color: 0xff2a4b, intensity: 0.48, power: 2.9 });
-      applyFresnelRim(this._trooperArmorMat, { color: 0xff3b5c, intensity: 0.62, power: 2.4 });
-    }
 
     this._coreShieldMat = this._trackMat(
       new THREE.ShaderMaterial({
@@ -395,45 +403,66 @@ export class EnemyCityView {
   _buildCitadelGeometry() {
     const def = this.planetDef;
     const isMob = this.isMobile;
+    const tempGeos = [];
+    const trackTemp = (geo) => {
+      tempGeos.push(geo);
+      return geo;
+    };
 
-    // Shared structure geometries per archetype for low draw-call & buffer overhead
-    const corePlinthGeo = this._trackGeo(new THREE.CylinderGeometry(4.5, 5.2, 3.4, 8));
-    const coreLowerGeo = this._trackGeo(new THREE.CylinderGeometry(3.4, 4.2, 6.2, 8));
-    const coreUpperGeo = this._trackGeo(new THREE.CylinderGeometry(1.55, 3.15, 9.8, 8));
-    const coreFinGeo = this._trackGeo(new THREE.BoxGeometry(0.9, 11.2, 2.2));
-    const coreBandGeo = this._trackGeo(new THREE.TorusGeometry(3.2, 0.18, 6, 16));
+    // Shared beveled & chamfered archetype template geometries (disposed if fully merged)
+    const corePlinthGeo = trackTemp(createBeveledPrism(4.95, 3.4, 8, 0.22));
+    const coreCollarGeo = trackTemp(createBeveledPrism(4.15, 0.72, 8, 0.12));
+    const coreLowerGeo = trackTemp(new THREE.CylinderGeometry(3.4, 4.2, 6.2, 8));
+    const coreUpperGeo = trackTemp(new THREE.CylinderGeometry(1.55, 3.15, 9.8, 8));
+    const coreFinGeo = trackTemp(createBeveledSlab(0.92, 11.4, 2.25, 0.12));
+    const coreShoulderGeo = trackTemp(createBeveledSlab(1.18, 3.4, 2.55, 0.11));
+    const coreFinStripGeo = trackTemp(createBeveledSlab(0.16, 8.6, 0.18, 0.03));
+    const coreBandGeo = trackTemp(new THREE.TorusGeometry(3.2, 0.18, 6, 16));
     coreBandGeo.rotateX(Math.PI / 2);
-    const coreCrownRingGeo = this._trackGeo(new THREE.TorusGeometry(2.95, 0.24, 6, 16));
+    const coreCrownRingGeo = trackTemp(new THREE.TorusGeometry(2.95, 0.24, 6, 16));
     coreCrownRingGeo.rotateX(Math.PI / 2);
-    const coreCrownProngGeo = this._trackGeo(new THREE.BoxGeometry(0.42, 2.2, 0.55));
-    const coreApexGeo = this._trackGeo(new THREE.OctahedronGeometry(1.25, 0));
-    const coreShieldGeo = this._trackGeo(
+    const coreCrownProngGeo = trackTemp(createBeveledSlab(0.44, 2.25, 0.56, 0.06));
+    const coreApexGeo = trackTemp(new THREE.OctahedronGeometry(1.25, 0));
+    const coreShieldGeo = trackTemp(
       new THREE.SphereGeometry(6.1, isMob ? 14 : 22, isMob ? 10 : 16)
     );
 
-    const genPlinthGeo = this._trackGeo(new THREE.CylinderGeometry(2.35, 2.8, 2.8, 6));
-    const genBodyGeo = this._trackGeo(new THREE.CylinderGeometry(1.55, 2.15, 3.6, 6));
-    const genProngGeo = this._trackGeo(new THREE.BoxGeometry(0.45, 3.4, 0.75));
-    const genCrystalGeo = this._trackGeo(new THREE.OctahedronGeometry(1.05, 0));
+    const genPlinthGeo = trackTemp(createBeveledPrism(2.68, 2.8, 8, 0.14));
+    const genCollarGeo = trackTemp(createBeveledPrism(1.96, 0.48, 8, 0.08));
+    const genBodyGeo = trackTemp(new THREE.CylinderGeometry(1.55, 2.15, 3.6, 6));
+    const genProngGeo = trackTemp(createBeveledSlab(0.48, 3.45, 0.78, 0.07));
+    const genVaneGeo = trackTemp(createBeveledSlab(0.18, 2.3, 0.95, 0.03));
+    const genStripGeo = trackTemp(createBeveledSlab(0.12, 2.5, 0.14, 0.02));
+    const genCrystalGeo = trackTemp(new THREE.OctahedronGeometry(1.05, 0));
 
-    const turretPlinthGeo = this._trackGeo(new THREE.CylinderGeometry(2.15, 2.65, 2.8, 8));
-    const turretShaftGeo = this._trackGeo(new THREE.CylinderGeometry(1.3, 1.9, 5.4, 8));
-    const turretCollarGeo = this._trackGeo(new THREE.CylinderGeometry(1.48, 1.48, 0.42, 8));
-    const turretHeadGeo = this._trackGeo(new THREE.BoxGeometry(1.9, 1.25, 2.35));
-    const turretOpticGeo = this._trackGeo(new THREE.BoxGeometry(0.95, 0.34, 0.22));
-    const turretBarrelGeo = this._trackGeo(new THREE.CylinderGeometry(0.18, 0.24, 3.1, 6));
+    const turretPlinthGeo = trackTemp(createBeveledPrism(2.52, 2.8, 8, 0.14));
+    const turretBastionRibGeo = trackTemp(createBeveledSlab(0.44, 4.4, 0.86, 0.07));
+    const turretShaftGeo = trackTemp(new THREE.CylinderGeometry(1.3, 1.9, 5.4, 8));
+    const turretNeckGeo = trackTemp(createBeveledPrism(1.56, 0.5, 8, 0.07));
+    const turretCollarGeo = trackTemp(createBeveledPrism(1.52, 0.34, 8, 0.05));
+    const turretHeadGeo = trackTemp(createBeveledSlab(1.94, 1.26, 2.38, 0.14));
+    const turretCowlingGeo = trackTemp(createBeveledSlab(1.42, 0.34, 1.82, 0.07));
+    const turretFinGeo = trackTemp(createBeveledSlab(0.18, 0.68, 0.16, 0.03));
+    const turretOpticBezelGeo = trackTemp(createBeveledSlab(1.12, 0.46, 0.3, 0.05));
+    const turretOpticGeo = trackTemp(createBeveledSlab(0.92, 0.28, 0.18, 0.03));
+    const turretBarrelGeo = trackTemp(new THREE.CylinderGeometry(0.18, 0.24, 3.1, 8));
     turretBarrelGeo.rotateX(Math.PI / 2);
-    const turretMuzzleGeo = this._trackGeo(new THREE.CylinderGeometry(0.24, 0.24, 0.36, 6));
+    const turretBarrelCollarGeo = trackTemp(createBeveledPrism(0.3, 0.38, 8, 0.04));
+    turretBarrelCollarGeo.rotateX(Math.PI / 2);
+    const turretMuzzleGeo = trackTemp(createBeveledPrism(0.27, 0.38, 8, 0.04));
     turretMuzzleGeo.rotateX(Math.PI / 2);
 
-    const hangarPlinthGeo = this._trackGeo(new THREE.BoxGeometry(6.2, 2.8, 5.8));
-    const hangarHullGeo = this._trackGeo(new THREE.CylinderGeometry(2.35, 3.45, 4.4, 4));
+    const hangarPlinthGeo = trackTemp(createBeveledSlab(6.35, 2.8, 5.95, 0.18));
+    const hangarHullGeo = trackTemp(new THREE.CylinderGeometry(2.35, 3.45, 4.4, 4));
     hangarHullGeo.rotateY(Math.PI / 4);
-    const hangarRidgeGeo = this._trackGeo(new THREE.BoxGeometry(5.2, 0.65, 1.1));
-    const hangarPortalGeo = this._trackGeo(new THREE.BoxGeometry(2.9, 2.4, 0.35));
-    const hangarDeckLightGeo = this._trackGeo(new THREE.BoxGeometry(2.5, 0.22, 2.6));
+    const hangarRidgeGeo = trackTemp(createBeveledSlab(5.3, 0.68, 1.12, 0.09));
+    const hangarButtressGeo = trackTemp(createBeveledSlab(0.56, 3.4, 4.6, 0.09));
+    const hangarVaneGeo = trackTemp(createBeveledSlab(0.16, 1.9, 3.5, 0.03));
+    const hangarPortalGeo = trackTemp(createBeveledSlab(2.9, 2.4, 0.36, 0.06));
+    const hangarDeckLightGeo = trackTemp(createBeveledSlab(2.55, 0.22, 2.65, 0.04));
+    const hangarBeaconStripGeo = trackTemp(createBeveledSlab(0.22, 0.22, 3.8, 0.03));
 
-    const beamGeo = this._trackGeo(new THREE.CylinderGeometry(0.16, 0.16, 1.0, 6));
+    const beamGeo = trackTemp(new THREE.CylinderGeometry(0.16, 0.16, 1.0, 6));
 
     let coreAnchorLocal = null;
     const generatorTips = [];
@@ -445,6 +474,14 @@ export class EnemyCityView {
       root.name = s.id;
       this._placeLocalTransform(root, s.dir, s.tangent, surfaceR);
       this.group.add(root);
+
+      const structuralGroup = new THREE.Group();
+      structuralGroup.name = `${s.id}_static_hull`;
+      root.add(structuralGroup);
+
+      const glowGroup = new THREE.Group();
+      glowGroup.name = `${s.id}_static_glow`;
+      root.add(glowGroup);
 
       const structuralMeshes = [];
       const glowMeshes = [];
@@ -469,27 +506,28 @@ export class EnemyCityView {
       const addStructural = (geo, mat, x = 0, y = 0, z = 0) => {
         const m = new THREE.Mesh(geo, mat);
         m.position.set(x, y, z);
-        root.add(m);
-        structuralMeshes.push(m);
-        view.originalMats.push(mat);
+        structuralGroup.add(m);
         return m;
       };
 
-      const addGlow = (geo, mat, x = 0, y = 0, z = 0, parent = root) => {
+      const addGlow = (geo, mat, x = 0, y = 0, z = 0, parent = glowGroup) => {
         const m = new THREE.Mesh(geo, mat);
         m.position.set(x, y, z);
         parent.add(m);
-        glowMeshes.push(m);
+        if (parent !== glowGroup) {
+          glowMeshes.push(m);
+        }
         return m;
       };
 
       if (s.type === 'core') {
-        // Sunk foundation plinth so wide base never floats on curved volcanic terrain
+        // Sunk octagonal beveled foundation plinth + bulkhead collar + skyscraper facade spire
         addStructural(corePlinthGeo, this._obsidianMat, 0, -0.5, 0);
+        addStructural(coreCollarGeo, this._steelMat, 0, 1.35, 0);
         addStructural(coreLowerGeo, this._facadeMat, 0, 4.1, 0);
         addStructural(coreUpperGeo, this._facadeMat, 0, 11.4, 0);
 
-        // 4 massive armored buttress fins
+        // 4 massive beveled armored buttress fins + stepped shoulder ribs + vertical telemetry strips
         for (let f = 0; f < 4; f += 1) {
           const a = (f * Math.PI) / 2 + Math.PI / 4;
           const fin = addStructural(
@@ -500,6 +538,24 @@ export class EnemyCityView {
             Math.cos(a) * 2.85
           );
           fin.rotation.y = a;
+
+          const shoulder = addStructural(
+            coreShoulderGeo,
+            this._steelMat,
+            Math.sin(a) * 3.15,
+            2.4,
+            Math.cos(a) * 3.15
+          );
+          shoulder.rotation.y = a;
+
+          const strip = addGlow(
+            coreFinStripGeo,
+            this._crimsonGlowMat,
+            Math.sin(a) * 3.98,
+            6.2,
+            Math.cos(a) * 3.98
+          );
+          strip.rotation.y = a;
         }
 
         // Glowing crimson citadel window bands
@@ -518,7 +574,7 @@ export class EnemyCityView {
           band.scale.set(bandScale, 1, bandScale);
         }
 
-        // Rotating fortress crown ring + vertical prongs + apex crystal beacon
+        // Rotating fortress crown ring + beveled vertical prongs + apex crystal beacon (merged internally)
         const crown = new THREE.Group();
         crown.position.y = 15.2;
         const crownRing = new THREE.Mesh(coreCrownRingGeo, this._steelMat);
@@ -536,6 +592,7 @@ export class EnemyCityView {
         apex.position.y = 2.1;
         apex.scale.set(0.95, 1.75, 0.95);
         crown.add(apex);
+        mergeStaticMeshesByMaterial(crown);
         root.add(crown);
         this._coreCrown = crown;
 
@@ -553,9 +610,10 @@ export class EnemyCityView {
         coreAnchorLocal = new THREE.Vector3(0, 15.2, 0).applyMatrix4(root.matrix);
       } else if (s.type === 'generator') {
         addStructural(genPlinthGeo, this._obsidianMat, 0, -0.4, 0);
+        addStructural(genCollarGeo, this._steelMat, 0, 1.05, 0);
         addStructural(genBodyGeo, this._facadeMat, 0, 2.7, 0);
 
-        // Containment prongs cradling the crimson shield crystal
+        // Beveled containment prongs + solar-tinted energy collector vanes + telemetry strips
         const genProngs = isMob ? 2 : 3;
         for (let p = 0; p < genProngs; p += 1) {
           const a = (p * Math.PI * 2) / genProngs;
@@ -568,9 +626,28 @@ export class EnemyCityView {
           );
           prong.rotation.y = a;
           prong.rotation.x = -0.22;
+
+          const vane = addStructural(
+            genVaneGeo,
+            this._solarMat,
+            Math.sin(a) * 1.98,
+            3.3,
+            Math.cos(a) * 1.98
+          );
+          vane.rotation.y = a;
+
+          const strip = addGlow(
+            genStripGeo,
+            this._crimsonGlowMat,
+            Math.sin(a) * 1.88,
+            4.65,
+            Math.cos(a) * 1.88
+          );
+          strip.rotation.y = a;
         }
 
-        const crystal = addGlow(genCrystalGeo, this._crimsonGlowMat, 0, view.crystalBaseY, 0);
+        // Animated levitating/spinning crimson shield crystal (kept separate from static merge)
+        const crystal = addGlow(genCrystalGeo, this._crimsonGlowMat, 0, view.crystalBaseY, 0, root);
         crystal.scale.set(0.85, 1.65, 0.85);
         view.crystal = crystal;
 
@@ -580,8 +657,22 @@ export class EnemyCityView {
       } else if (s.type === 'turret') {
         addStructural(turretPlinthGeo, this._obsidianMat, 0, -0.4, 0);
         addStructural(turretShaftGeo, this._facadeMat, 0, 3.6, 0);
+        addStructural(turretNeckGeo, this._obsidianMat, 0, 6.15, 0);
+
+        const ribCount = isMob ? 2 : 4;
+        for (let r = 0; r < ribCount; r += 1) {
+          const a = (r * Math.PI * 2) / ribCount + Math.PI / 4;
+          const rib = addStructural(
+            turretBastionRibGeo,
+            this._obsidianMat,
+            Math.sin(a) * 1.72,
+            2.4,
+            Math.cos(a) * 1.72
+          );
+          rib.rotation.y = a;
+        }
         if (!isMob) {
-          addGlow(turretCollarGeo, this._crimsonGlowMat, 0, 6.45, 0);
+          addGlow(turretCollarGeo, this._crimsonGlowMat, 0, 6.52, 0);
         }
 
         // Elevated twin-cannon AA turret head (rotates smoothly to track player)
@@ -593,10 +684,26 @@ export class EnemyCityView {
 
         const housing = new THREE.Mesh(turretHeadGeo, this._obsidianMat);
         head.add(housing);
+        const cowling = new THREE.Mesh(turretCowlingGeo, this._steelMat);
+        cowling.position.set(0, 0.72, -0.15);
+        head.add(cowling);
+
+        for (const side of [-1, 1]) {
+          for (let f = 0; f < (isMob ? 2 : 3); f += 1) {
+            const fin = new THREE.Mesh(turretFinGeo, this._steelMat);
+            fin.position.set(side * 1.04, 0.02, -0.65 + f * 0.52);
+            head.add(fin);
+          }
+        }
+
+        const opticBezel = new THREE.Mesh(turretOpticBezelGeo, this._obsidianMat);
+        opticBezel.position.set(0, 0.16, 1.12);
+        head.add(opticBezel);
         const optic = new THREE.Mesh(turretOpticGeo, this._crimsonGlowMat);
-        optic.position.set(0, 0.16, 1.18);
+        optic.position.set(0, 0.16, 1.24);
         head.add(optic);
 
+        // Recoiling twin-barrel group (merged internally, excluded from head's static merge)
         const barrels = new THREE.Group();
         head.add(barrels);
         for (const sideX of [-0.56, 0.56]) {
@@ -604,12 +711,19 @@ export class EnemyCityView {
           barrel.position.set(sideX, -0.04, 2.0);
           barrels.add(barrel);
 
+          const collar = new THREE.Mesh(turretBarrelCollarGeo, this._steelMat);
+          collar.position.set(sideX, -0.04, 1.35);
+          barrels.add(collar);
+
           if (!isMob) {
             const muzzle = new THREE.Mesh(turretMuzzleGeo, this._amberGlowMat);
             muzzle.position.set(sideX, -0.04, 3.5);
             barrels.add(muzzle);
           }
         }
+
+        mergeStaticMeshesByMaterial(barrels);
+        mergeStaticMeshesByMaterial(head, { exclude: [barrels] });
 
         view.turretHead = head;
         view.turretBarrels = barrels;
@@ -624,9 +738,33 @@ export class EnemyCityView {
           addStructural(hangarRidgeGeo, this._steelMat, 0, 5.45, 0.9);
         }
 
+        // Flanking armored bulkhead wing-walls + dark capacitor vanes + runway telemetry strips
+        for (const side of [-1, 1]) {
+          addStructural(hangarButtressGeo, this._obsidianMat, side * 3.15, 2.15, 0);
+          addStructural(hangarVaneGeo, this._solarMat, side * 3.48, 2.45, 0);
+          addGlow(hangarBeaconStripGeo, this._crimsonGlowMat, side * 2.55, 5.15, 0);
+        }
+
         // Glowing crimson front launch bay portal + dorsal deployment deck glow
         addGlow(hangarPortalGeo, this._amberGlowMat, 0, 2.1, 2.72);
         addGlow(hangarDeckLightGeo, this._crimsonGlowMat, 0, 5.2, 0);
+      }
+
+      // Collapse this destructible building's static structural & static glow parts internally
+      // so each building drops to ~3-4 static meshes while still flashing & collapsing independently!
+      mergeStaticMeshesByMaterial(structuralGroup);
+      structuralGroup.traverse((obj) => {
+        if (obj.isMesh) {
+          structuralMeshes.push(obj);
+          view.originalMats.push(obj.material);
+        }
+      });
+
+      if (glowGroup.children.length > 0) {
+        mergeStaticMeshesByMaterial(glowGroup);
+        glowMeshes.push(glowGroup);
+      } else {
+        root.remove(glowGroup);
       }
 
       this._structureViews.push(view);
@@ -660,6 +798,20 @@ export class EnemyCityView {
 
         view.beam = beam;
         this._generatorBeams.push({ beam, genStructure: view.structure, baseLen: len });
+      }
+    }
+
+    // Track every unique live citadel geometry for disposal and release unreferenced merge templates
+    const liveGeos = new Set();
+    this.group.traverse((obj) => {
+      if (obj.isMesh && obj.geometry) {
+        liveGeos.add(obj.geometry);
+      }
+    });
+    liveGeos.forEach((geo) => this._trackGeo(geo));
+    for (let i = 0; i < tempGeos.length; i += 1) {
+      if (!liveGeos.has(tempGeos[i])) {
+        tempGeos[i].dispose();
       }
     }
   }

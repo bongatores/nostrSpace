@@ -9,13 +9,29 @@ import {
 
 function assertNoNaNGeometry(root, label) {
   let meshCount = 0;
+  let vertexCount = 0;
   root.traverse((obj) => {
     if (!obj.isMesh) return;
     meshCount += 1;
     const geo = obj.geometry;
     assert.ok(geo && geo.isBufferGeometry, `${label}: mesh missing BufferGeometry`);
+    assert.ok(
+      obj.material?.userData?.gfxRole,
+      `${label}: mesh "${obj.name || 'unnamed'}" material should come from gfx/materialFactory`
+    );
 
-    for (const attrName of ['position', 'normal', 'uv']) {
+    const posAttr = geo.getAttribute('position');
+    assert.ok(posAttr && posAttr.count > 0, `${label}: mesh missing position attribute`);
+    vertexCount += posAttr.count;
+
+    if (obj.material.vertexColors) {
+      assert.ok(
+        geo.getAttribute('color'),
+        `${label}: mesh "${obj.name || 'unnamed'}" uses vertexColors without a color attribute`
+      );
+    }
+
+    for (const attrName of ['position', 'normal', 'uv', 'color']) {
       const attr = geo.getAttribute(attrName);
       if (!attr) continue;
       const arr = attr.array;
@@ -28,7 +44,7 @@ function assertNoNaNGeometry(root, label) {
     }
   });
   assert.ok(meshCount > 0, `${label}: expected at least one mesh`);
-  return meshCount;
+  return { meshCount, vertexCount };
 }
 
 function measureBounds(root) {
@@ -39,14 +55,21 @@ function measureBounds(root) {
   return { box, size };
 }
 
-test('buildPlayerShipModel builds Valkyrie-class interceptor with PBR canopy, hooks, and zero NaNs', () => {
+test('buildPlayerShipModel builds Valkyrie-class interceptor with PBR canopy, hooks, batched draw calls, and zero NaNs', () => {
   const ship = buildPlayerShipModel({ accentHex: 0x38bdf8, withLandingGear: true });
   assert.equal(ship.group.name, 'player_starship');
   assert.equal(typeof ship.setLandingGear, 'function');
   assert.equal(ship.gearValue, 0);
 
-  const meshCount = assertNoNaNGeometry(ship.group, 'player_starship');
-  assert.ok(meshCount >= 40, `Expected rich multi-part Valkyrie hierarchy, got ${meshCount} meshes`);
+  const { meshCount, vertexCount } = assertNoNaNGeometry(ship.group, 'player_starship');
+  assert.ok(
+    meshCount <= 35,
+    `Expected batched Valkyrie draw-call budget <= 35 meshes, got ${meshCount}`
+  );
+  assert.ok(
+    vertexCount >= 10000,
+    `Expected rich multi-part Valkyrie geometry after static batching, got ${vertexCount} vertices`
+  );
 
   // Check userData hooks
   const ud = ship.group.userData;
@@ -112,15 +135,26 @@ test('buildPlayerShipModel supports withLandingGear: false and custom accentHex'
   assert.equal(remote.group.getObjectByName('landing_gear'), undefined);
   assert.equal(typeof remote.setLandingGear, 'function');
   remote.setLandingGear(1);
-  assertNoNaNGeometry(remote.group, 'remote_player_starship');
+  const { meshCount } = assertNoNaNGeometry(remote.group, 'remote_player_starship');
+  assert.ok(
+    meshCount <= 22,
+    `Expected gearless Valkyrie draw-call budget <= 22 meshes, got ${meshCount}`
+  );
 });
 
-test('buildEnemyShipModel builds Wraith-class twin-boom obsidian raider with zero NaNs', () => {
+test('buildEnemyShipModel builds Wraith-class twin-boom obsidian raider with batched draw calls and zero NaNs', () => {
   const enemy = buildEnemyShipModel();
   assert.equal(enemy.group.name, 'enemy_interceptor');
 
-  const meshCount = assertNoNaNGeometry(enemy.group, 'enemy_interceptor');
-  assert.ok(meshCount >= 30, `Expected detailed Wraith twin-boom hierarchy, got ${meshCount} meshes`);
+  const { meshCount, vertexCount } = assertNoNaNGeometry(enemy.group, 'enemy_interceptor');
+  assert.ok(
+    meshCount <= 14,
+    `Expected batched Wraith draw-call budget <= 14 meshes, got ${meshCount}`
+  );
+  assert.ok(
+    vertexCount >= 4000,
+    `Expected detailed Wraith twin-boom geometry after static batching, got ${vertexCount} vertices`
+  );
 
   const ud = enemy.group.userData;
   assert.equal(ud.shipClass, 'wraith');
@@ -138,9 +172,35 @@ test('buildEnemyShipModel builds Wraith-class twin-boom obsidian raider with zer
   assert.ok(size.y >= 0.45 && size.y <= 1.0, `Enemy height out of range: ${size.y}`);
 });
 
-test('buildSpaceStationModel remains intact and NaN-free', () => {
+test('buildSpaceStationModel remains intact, batched within budget, and NaN-free', () => {
   const station = buildSpaceStationModel();
   assert.equal(station.group.name, 'orbital_space_station');
   assert.ok(station.ringGroup);
-  assertNoNaNGeometry(station.group, 'orbital_space_station');
+  assert.equal(station.ringGroup.name, 'station_habitation_ring');
+  assert.ok(station.group.userData.beaconMesh && station.group.userData.beaconMesh.isMesh);
+
+  const { meshCount, vertexCount } = assertNoNaNGeometry(station.group, 'orbital_space_station');
+  assert.ok(
+    meshCount <= 40,
+    `Expected batched space station draw-call budget <= 40 meshes, got ${meshCount}`
+  );
+  assert.ok(
+    vertexCount >= 20000,
+    `Expected detailed orbital station geometry after static batching, got ${vertexCount} vertices`
+  );
+
+  const { meshCount: ringMeshes } = assertNoNaNGeometry(station.ringGroup, 'station_habitation_ring');
+  assert.ok(
+    ringMeshes > 0 && ringMeshes <= 12,
+    `Expected independently batched rotating ring (1..12 meshes), got ${ringMeshes}`
+  );
+
+  const { size } = measureBounds(station.group);
+  assert.ok(size.x >= 9.5 && size.x <= 11.2, `Station width out of range: ${size.x}`);
+  assert.ok(size.y >= 5.5 && size.y <= 6.5, `Station height out of range: ${size.y}`);
+
+  // Verify rotating habitation ring rotates independently from static hub
+  station.ringGroup.rotation.y = 0.75;
+  assert.equal(station.ringGroup.rotation.y, 0.75);
+  assert.equal(station.group.rotation.y, 0);
 });

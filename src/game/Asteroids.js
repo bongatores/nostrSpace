@@ -1,15 +1,16 @@
 import * as THREE from 'three';
-import { GAME_CONSTANTS as G } from './constants';
-import { WORLD_CENTER, distanceFromCenter } from './world';
-import { GALAXY_LAYOUT } from './galaxy';
+import { GAME_CONSTANTS as G } from './constants.js';
+import { WORLD_CENTER, distanceFromCenter } from './world.js';
+import { GALAXY_LAYOUT } from './galaxy.js';
 import {
   blackHoleGravityAt,
   evaluateDominantGravityWell,
   stabilizePlayerOrbit,
   starGravityAt,
-} from './celestialGravity';
-import { gravityAt } from './planets';
+} from './celestialGravity.js';
+import { gravityAt } from './planets.js';
 import { getFracturedRockGeometries } from './PlanetFoliage.js';
+import { getMaterial } from './gfx/index.js';
 
 /*
  * Rock fields to mine for alloy. Their places come from a fixed seed, so every
@@ -152,32 +153,54 @@ export class Asteroids {
     }
 
     const rockGeos = getFracturedRockGeometries();
-    const rockMat = new THREE.MeshStandardMaterial({
-      color: 0x9a8573,
-      emissive: 0x17120f,
-      roughness: 0.95,
-      metalness: 0.1,
-      flatShading: true,
-    });
+    const asteroidClasses = [
+      {
+        name: 'silicate',
+        material: getMaterial('rock', { color: 0x6b6f78, flatShading: true }),
+      },
+      {
+        name: 'metallic',
+        material: getMaterial('paintedMetal', {
+          color: 0x4b5563,
+          metalness: 0.78,
+          roughness: 0.34,
+          flatShading: true,
+        }),
+      },
+      {
+        name: 'cryo',
+        material: getMaterial('rock', {
+          color: 0x5d7a94,
+          emissive: 0x164e63,
+          emissiveIntensity: 0.18,
+          roughness: 0.55,
+          flatShading: true,
+        }),
+      },
+    ];
 
-    const variantBuckets = rockGeos.map(() => []);
+    const variantBuckets = asteroidClasses.map(() => []);
     this.rocks.forEach((r, i) => {
       r.index = i;
-      const bucketIdx = i % variantBuckets.length;
+      const bucketIdx = i % asteroidClasses.length;
       r.variant = bucketIdx;
+      r.asteroidClass = asteroidClasses[bucketIdx].name;
       r.meshIndex = variantBuckets[bucketIdx].length;
       variantBuckets[bucketIdx].push(r);
     });
 
-    this.meshes = rockGeos.map((geo, bucketIdx) => {
-      const mesh = new THREE.InstancedMesh(geo, rockMat, variantBuckets[bucketIdx].length);
+    this.materials = asteroidClasses.map((cls) => cls.material);
+    this.meshes = asteroidClasses.map((cls, bucketIdx) => {
+      const geo = rockGeos[bucketIdx % rockGeos.length];
+      const mesh = new THREE.InstancedMesh(geo, cls.material, variantBuckets[bucketIdx].length);
+      mesh.name = `asteroids_${cls.name}`;
       mesh.frustumCulled = false;
       for (const r of variantBuckets[bucketIdx]) {
         r.mesh = mesh;
         this.draw(r, false);
       }
       mesh.instanceMatrix.needsUpdate = true;
-      scene.add(mesh);
+      if (scene) scene.add(mesh);
       return mesh;
     });
     this.mesh = this.meshes[0];
@@ -238,6 +261,11 @@ export class Asteroids {
     rock.hp = 0;
     rock.regrowAt = now + REGROW_MS;
     this.draw(rock, markDirty);
+  }
+
+  /** Alias for `destroy` to support callers referencing `destroyRock`. */
+  destroyRock(rock, now, markDirty = true) {
+    this.destroy(rock, now, markDirty);
   }
 
   /** Advances asteroid orbits, resolves collisions, and handles regrowth. */

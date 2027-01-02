@@ -1,5 +1,11 @@
 import * as THREE from 'three';
-import { planetLocalToWorldDir } from './planets';
+import { planetLocalToWorldDir } from './planets.js';
+import {
+  getMaterial,
+  createBeveledSlab,
+  createBeveledPrism,
+  mergeStaticMeshesByMaterial,
+} from './gfx/index.js';
 
 const GUN_BASE_Y = -0.22;
 const GUN_BASE_Z = -0.48;
@@ -53,35 +59,40 @@ export class PlanetTurret {
     gunBody.position.set(0, GUN_BASE_Y, GUN_BASE_Z);
     rig.add(gunBody);
 
-    // Materials
-    const titaniumMat = new THREE.MeshStandardMaterial({
+    // Standardized gfx PBR materials
+    const titaniumMat = getMaterial('paintedMetal', {
       color: 0x1e293b,
       metalness: 0.72,
       roughness: 0.34,
-      flatShading: true,
+      rimColor: 0x38bdf8,
+      rimIntensity: 0.28,
     });
-    const gunmetalMat = new THREE.MeshStandardMaterial({
+    const gunmetalMat = getMaterial('paintedMetal', {
       color: 0x334155,
       metalness: 0.66,
-      roughness: 0.4,
-      flatShading: true,
+      roughness: 0.38,
+      rimColor: 0x93c5fd,
+      rimIntensity: 0.24,
     });
-    const barrelSteelMat = new THREE.MeshStandardMaterial({
-      color: 0x64748b,
-      metalness: 0.84,
+    const barrelSteelMat = getMaterial('brushedSteel', {
+      color: 0x7c8ea6,
+      metalness: 0.86,
       roughness: 0.24,
     });
-    const darkTrimMat = new THREE.MeshStandardMaterial({
+    const darkTrimMat = getMaterial('carbon', {
       color: 0x0f172a,
-      metalness: 0.55,
-      roughness: 0.48,
+      metalness: 0.36,
+      roughness: 0.5,
     });
-    const cyanGlowMat = new THREE.MeshStandardMaterial({
+    const cyanGlowMat = getMaterial('emissive', {
       color: 0x38bdf8,
       emissive: 0x0ea5e9,
-      emissiveIntensity: 1.5,
-      roughness: 0.25,
-      metalness: 0.2,
+      emissiveIntensity: 1.55,
+    });
+    const amberOpticMat = getMaterial('emissive', {
+      color: 0xf59e0b,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 1.45,
     });
     const holoGlassMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
@@ -92,18 +103,32 @@ export class PlanetTurret {
       side: THREE.DoubleSide,
     });
 
-    // Armored dark-titanium receiver housing
-    const coreReceiver = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.13, 0.36), titaniumMat);
+    const tempGeos = [];
+    const trackTemp = (geo) => {
+      tempGeos.push(geo);
+      return geo;
+    };
+
+    // Armored dark-titanium beveled receiver housing
+    const coreReceiver = new THREE.Mesh(
+      trackTemp(createBeveledSlab(0.24, 0.135, 0.37, 0.022)),
+      titaniumMat
+    );
     coreReceiver.position.set(0, -0.01, 0.04);
     gunBody.add(coreReceiver);
 
-    const upperShroud = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.055, 0.32), gunmetalMat);
+    const upperShroud = new THREE.Mesh(
+      trackTemp(createBeveledSlab(0.185, 0.058, 0.33, 0.014)),
+      gunmetalMat
+    );
     upperShroud.position.set(0, 0.072, 0.02);
     gunBody.add(upperShroud);
 
-    // Side armor cheek plates & ammo feed housings
-    const cheekGeo = new THREE.BoxGeometry(0.055, 0.11, 0.26);
-    const ammoFeedGeo = new THREE.BoxGeometry(0.065, 0.075, 0.14);
+    // Side armor cheek plates, stepped heat-dissipation cooling fins & ammo feed housings
+    const cheekGeo = trackTemp(createBeveledSlab(0.058, 0.115, 0.27, 0.012));
+    const ammoFeedGeo = trackTemp(createBeveledSlab(0.068, 0.078, 0.15, 0.012));
+    const coolingFinGeo = trackTemp(createBeveledSlab(0.024, 0.064, 0.014, 0.003));
+    const sideStripGeo = trackTemp(createBeveledSlab(0.01, 0.015, 0.21, 0.002));
     for (const side of [-1, 1]) {
       const cheek = new THREE.Mesh(cheekGeo, gunmetalMat);
       cheek.position.set(side * 0.142, 0.0, 0.05);
@@ -111,43 +136,94 @@ export class PlanetTurret {
       gunBody.add(cheek);
 
       const feed = new THREE.Mesh(ammoFeedGeo, darkTrimMat);
-      feed.position.set(side * 0.165, -0.065, 0.08);
+      feed.position.set(side * 0.168, -0.065, 0.08);
       gunBody.add(feed);
 
+      // Slotted lateral radiator cooling fins along each receiver flank
+      for (let f = 0; f < 5; f += 1) {
+        const fin = new THREE.Mesh(coolingFinGeo, barrelSteelMat);
+        fin.position.set(side * 0.162, 0.036, -0.08 + f * 0.042);
+        gunBody.add(fin);
+      }
+
       // Glowing cyan side conduit strip
-      const sideStrip = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.014, 0.2), cyanGlowMat);
-      sideStrip.position.set(side * 0.172, 0.015, 0.04);
+      const sideStrip = new THREE.Mesh(sideStripGeo, cyanGlowMat);
+      sideStrip.position.set(side * 0.176, 0.012, 0.04);
       gunBody.add(sideStrip);
     }
 
-    // Rear turret yoke / breech cradle
-    const breech = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.11, 0.12), darkTrimMat);
+    // Rear turret yoke / chamfered octagonal breech damper + cradle
+    const breech = new THREE.Mesh(
+      trackTemp(createBeveledSlab(0.285, 0.115, 0.13, 0.018)),
+      darkTrimMat
+    );
     breech.position.set(0, -0.045, 0.23);
     gunBody.add(breech);
 
-    // Under-barrel stabilizer bridge
-    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.03, 0.08), darkTrimMat);
-    bridge.position.set(0, -0.065, -0.1);
+    const breechDrumGeo = trackTemp(createBeveledPrism(0.058, 0.14, 8, 0.012));
+    breechDrumGeo.rotateX(Math.PI / 2);
+    const breechDrum = new THREE.Mesh(breechDrumGeo, barrelSteelMat);
+    breechDrum.position.set(0, -0.015, 0.24);
+    gunBody.add(breechDrum);
+
+    // Under-barrel stabilizer bridge & twin hydraulic recoil buffers
+    const bridge = new THREE.Mesh(
+      trackTemp(createBeveledSlab(0.33, 0.034, 0.09, 0.008)),
+      darkTrimMat
+    );
+    bridge.position.set(0, -0.066, -0.1);
     gunBody.add(bridge);
 
+    const bufferGeo = trackTemp(createBeveledPrism(0.022, 0.16, 8, 0.005));
+    bufferGeo.rotateX(Math.PI / 2);
+    for (const side of [-1, 1]) {
+      const buffer = new THREE.Mesh(bufferGeo, barrelSteelMat);
+      buffer.position.set(side * 0.085, -0.062, -0.04);
+      gunBody.add(buffer);
+    }
+
     // Top Picatinny / glowing cyan energy rail
-    const railBase = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.018, 0.3), darkTrimMat);
+    const railBase = new THREE.Mesh(
+      trackTemp(createBeveledSlab(0.078, 0.02, 0.3, 0.005)),
+      darkTrimMat
+    );
     railBase.position.set(0, 0.106, 0.01);
     gunBody.add(railBase);
 
-    const railToothGeo = new THREE.BoxGeometry(0.068, 0.01, 0.018);
+    const railToothGeo = trackTemp(createBeveledSlab(0.068, 0.011, 0.019, 0.002));
     for (let i = 0; i < 7; i += 1) {
       const tooth = new THREE.Mesh(railToothGeo, gunmetalMat);
       tooth.position.set(0, 0.118, -0.11 + i * 0.04);
       gunBody.add(tooth);
     }
 
-    const energyRailGeo = new THREE.BoxGeometry(0.01, 0.012, 0.28);
+    const energyRailGeo = trackTemp(createBeveledSlab(0.011, 0.013, 0.28, 0.002));
     for (const side of [-1, 1]) {
       const energyRail = new THREE.Mesh(energyRailGeo, cyanGlowMat);
-      energyRail.position.set(side * 0.044, 0.108, 0.01);
+      energyRail.position.set(side * 0.045, 0.108, 0.01);
       gunBody.add(energyRail);
     }
+
+    // Side-mounted laser target-lock optic sensor pod
+    const opticHousing = new THREE.Mesh(
+      trackTemp(createBeveledSlab(0.046, 0.042, 0.095, 0.008)),
+      titaniumMat
+    );
+    opticHousing.position.set(0.115, 0.085, -0.09);
+    gunBody.add(opticHousing);
+
+    const opticLensGeo = trackTemp(createBeveledPrism(0.015, 0.016, 8, 0.003));
+    opticLensGeo.rotateX(Math.PI / 2);
+    const opticLens = new THREE.Mesh(opticLensGeo, amberOpticMat);
+    opticLens.position.set(0.115, 0.085, -0.138);
+    gunBody.add(opticLens);
+
+    const opticStatus = new THREE.Mesh(
+      trackTemp(createBeveledSlab(0.014, 0.008, 0.024, 0.002)),
+      cyanGlowMat
+    );
+    opticStatus.position.set(0.115, 0.108, -0.085);
+    gunBody.add(opticStatus);
 
     // Translucent holographic sight frame positioned right below center
     // so the HUD cyan crosshair sits cleanly in the sight picture
@@ -155,13 +231,16 @@ export class PlanetTurret {
     sightGroup.position.set(0, 0.124, -0.03);
     gunBody.add(sightGroup);
 
-    const sightBase = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.014, 0.055), darkTrimMat);
+    const sightBase = new THREE.Mesh(
+      trackTemp(createBeveledSlab(0.114, 0.016, 0.058, 0.004)),
+      darkTrimMat
+    );
     sightBase.position.set(0, 0.004, 0);
     sightGroup.add(sightBase);
 
-    const stanchionGeo = new THREE.BoxGeometry(0.01, 0.068, 0.022);
-    const topEarGeo = new THREE.BoxGeometry(0.024, 0.008, 0.022);
-    const tickGeo = new THREE.BoxGeometry(0.012, 0.004, 0.004);
+    const stanchionGeo = trackTemp(createBeveledSlab(0.012, 0.07, 0.024, 0.003));
+    const topEarGeo = trackTemp(createBeveledSlab(0.026, 0.009, 0.024, 0.002));
+    const tickGeo = trackTemp(new THREE.BoxGeometry(0.012, 0.004, 0.004));
     for (const side of [-1, 1]) {
       const stanchion = new THREE.Mesh(stanchionGeo, titaniumMat);
       stanchion.position.set(side * 0.056, 0.042, 0);
@@ -182,27 +261,35 @@ export class PlanetTurret {
     sightGroup.add(holoPane);
 
     // Helper to construct each reciprocating 3-tube rotary barrel assembly
-    const tubeGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.52, 8);
+    const tubeGeo = trackTemp(new THREE.CylinderGeometry(0.011, 0.011, 0.52, 8));
     tubeGeo.rotateX(Math.PI / 2);
-    const collarGeo = new THREE.CylinderGeometry(0.038, 0.038, 0.034, 12);
+    const collarGeo = trackTemp(createBeveledPrism(0.039, 0.034, 8, 0.006));
     collarGeo.rotateX(Math.PI / 2);
-    const shroudGeo = new THREE.CylinderGeometry(0.044, 0.048, 0.14, 10);
+    const shroudGeo = trackTemp(createBeveledPrism(0.048, 0.145, 8, 0.009));
     shroudGeo.rotateX(Math.PI / 2);
-    const brakeGeo = new THREE.CylinderGeometry(0.034, 0.04, 0.075, 10);
+    const shroudFinGeo = trackTemp(createBeveledPrism(0.055, 0.012, 8, 0.003));
+    shroudFinGeo.rotateX(Math.PI / 2);
+    const brakeGeo = trackTemp(createBeveledPrism(0.039, 0.078, 8, 0.007));
     brakeGeo.rotateX(Math.PI / 2);
-    const flashGeo = new THREE.ConeGeometry(0.072, 0.24, 8, 1, true);
-    flashGeo.rotateX(-Math.PI / 2);
+    const muzzleRingGeo = trackTemp(createBeveledPrism(0.042, 0.014, 8, 0.003));
+    muzzleRingGeo.rotateX(Math.PI / 2);
 
     const buildBarrelAssembly = (sideX) => {
       const assembly = new THREE.Group();
       assembly.position.set(sideX, BARREL_BASE_Y, BARREL_BASE_Z);
 
-      // Rear cooling shroud
+      // Rear chamfered octagonal cooling shroud + finned heat sinks
       const shroud = new THREE.Mesh(shroudGeo, titaniumMat);
       shroud.position.set(0, 0, -0.03);
       assembly.add(shroud);
 
-      // Rotating 3-tube cluster + cooling collars
+      for (let f = 0; f < 3; f += 1) {
+        const fin = new THREE.Mesh(shroudFinGeo, gunmetalMat);
+        fin.position.set(0, 0, -0.075 + f * 0.035);
+        assembly.add(fin);
+      }
+
+      // Rotating 3-tube cluster + beveled cooling collars
       const cluster = new THREE.Group();
       const tubeRadius = 0.02;
       for (let i = 0; i < 3; i += 1) {
@@ -220,14 +307,21 @@ export class PlanetTurret {
       frontCollar.position.set(0, 0, -0.37);
       cluster.add(frontCollar);
 
+      mergeStaticMeshesByMaterial(cluster);
       assembly.add(cluster);
 
-      // Muzzle brake
+      // Chamfered muzzle brake + glowing accelerator ring
       const brake = new THREE.Mesh(brakeGeo, darkTrimMat);
       brake.position.set(0, 0, -0.49);
       assembly.add(brake);
 
-      // Additive fiery muzzle flash cone
+      const muzzleGlow = new THREE.Mesh(muzzleRingGeo, cyanGlowMat);
+      muzzleGlow.position.set(0, 0, -0.455);
+      assembly.add(muzzleGlow);
+
+      // Additive fiery muzzle flash cone (animated independently per barrel)
+      const flashGeo = new THREE.ConeGeometry(0.072, 0.24, 8, 1, true);
+      flashGeo.rotateX(-Math.PI / 2);
       const flashMat = new THREE.MeshBasicMaterial({
         color: 0xffe066,
         transparent: true,
@@ -239,12 +333,27 @@ export class PlanetTurret {
       flashMesh.position.set(0, 0, MUZZLE_TIP_Z - 0.11);
       assembly.add(flashMesh);
 
+      // Merge non-rotating static shroud/fin/brake pieces on this reciprocating barrel assembly
+      mergeStaticMeshesByMaterial(assembly, { exclude: [cluster, flashMesh] });
+
       gunBody.add(assembly);
       return { assembly, cluster, flashMesh };
     };
 
     const left = buildBarrelAssembly(-BARREL_OFFSET_X);
     const right = buildBarrelAssembly(BARREL_OFFSET_X);
+
+    // Merge all static receiver/shroud/fin/rail/sight meshes while keeping animated barrel assemblies intact
+    mergeStaticMeshesByMaterial(gunBody, { exclude: [left.assembly, right.assembly, holoPane] });
+
+    // Free temporary source geometries that are no longer referenced after merging
+    const liveGeos = new Set();
+    rig.traverse((obj) => {
+      if (obj.isMesh && obj.geometry) liveGeos.add(obj.geometry);
+    });
+    for (let i = 0; i < tempGeos.length; i += 1) {
+      if (!liveGeos.has(tempGeos[i])) tempGeos[i].dispose();
+    }
 
     // Prevent close viewmodel meshes from frustum-culling at extreme angles
     rig.traverse((obj) => {
@@ -315,7 +424,9 @@ export class PlanetTurret {
         }
       });
       geometries.forEach((g) => g.dispose?.());
-      materials.forEach((m) => m.dispose?.());
+      materials.forEach((m) => {
+        if (!m.userData?.gfxRole) m.dispose?.();
+      });
       this.gunRig = null;
     }
 

@@ -274,10 +274,14 @@ export function getMaterial(role, options = {}) {
       clearcoatRoughness: options.clearcoatRoughness ?? preset.clearcoatRoughness ?? 0.25,
     };
     if (iridescence > 0) {
+      const range =
+        options.iridescenceThicknessRange ?? preset.iridescenceThicknessRange ?? [240, 480];
       physParams.iridescence = iridescence;
       physParams.iridescenceIOR = options.iridescenceIOR ?? preset.iridescenceIOR ?? 1.35;
-      physParams.iridescenceThicknessRange =
-        options.iridescenceThicknessRange ?? preset.iridescenceThicknessRange ?? [240, 480];
+      physParams.iridescenceThicknessMinimum =
+        options.iridescenceThicknessMinimum ?? range[0];
+      physParams.iridescenceThicknessMaximum =
+        options.iridescenceThicknessMaximum ?? range[1];
     }
     mat = new THREE.MeshPhysicalMaterial(physParams);
   } else {

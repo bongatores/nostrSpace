@@ -15,6 +15,10 @@ import {
   LIGHTING_PRESETS,
   computeLightingState,
   LightingRig,
+  createBeveledSlab,
+  createBeveledPrism,
+  mergeStaticMeshesByMaterial,
+  createCrystalClusterGeometry,
 } from './index.js';
 
 function makeMockShader() {
@@ -146,4 +150,39 @@ test('LightingRig smoothly blends deep space, day/twilight/night atmosphere, and
   rig.applyImmediate({ inBase: true });
   assert.equal(scene.fog, null);
   assert.ok(Math.abs(hemi.intensity - LIGHTING_PRESETS.baseInterior.hemiIntensity) < 0.01);
+});
+
+test('geometryKit creates beveled slabs/prisms, crystal clusters, and merges static meshes cleanly', () => {
+  const slab = createBeveledSlab(1.2, 0.4, 0.8, 0.04);
+  assert.ok(slab.getAttribute('position').count > 24);
+  const prism = createBeveledPrism(1.0, 0.5, 8, 0.05);
+  assert.ok(prism.getAttribute('position').count > 24);
+  const cluster = createCrystalClusterGeometry();
+  assert.ok(cluster.getAttribute('position').count > 100);
+  assert.ok(cluster.getAttribute('color'), 'crystal cluster has baked AO vertex colors');
+
+  const root = new THREE.Group();
+  const matA = new THREE.MeshStandardMaterial({ color: 0xffffff });
+  const matB = new THREE.MeshStandardMaterial({ color: 0x223344 });
+  for (let i = 0; i < 6; i += 1) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), i % 2 === 0 ? matA : matB);
+    m.position.set(i, 0, 0);
+    root.add(m);
+  }
+  const animated = new THREE.Group();
+  const animMesh = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), matA);
+  animated.add(animMesh);
+  root.add(animated);
+
+  const stats = mergeStaticMeshesByMaterial(root, { exclude: [animated] });
+  assert.equal(stats.before, 6);
+  assert.equal(stats.after, 2);
+  assert.ok(root.children.includes(animated), 'excluded animated group preserved');
+  assert.equal(animated.children[0], animMesh, 'excluded child mesh untouched');
+
+  slab.dispose();
+  prism.dispose();
+  cluster.dispose();
+  matA.dispose();
+  matB.dispose();
 });

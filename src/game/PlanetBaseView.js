@@ -1,8 +1,13 @@
 import * as THREE from 'three';
-import { TextSprite, TextTexture } from './TextSprite';
+import { TextSprite, TextTexture } from './TextSprite.js';
 import { BAYS, bayAngle, clampGarrison, fireInterval } from './base.js';
 import { anyTangent, glideOnSphere, planetGround, planetLocalToWorldDir } from './planets.js';
-import { getHullPBRMaps, applyFresnelRim } from './ProceduralMaterials.js';
+import {
+  getMaterial,
+  createBeveledSlab,
+  createBeveledPrism,
+  mergeStaticMeshesByMaterial,
+} from './gfx/index.js';
 
 const TURRET_RING_RADIUS = 2.35;
 const SPAWN_OFFSET = 3.4;
@@ -66,31 +71,109 @@ function normalizeDir(dir) {
   return { x: x / len, y: y / len, z: z / len };
 }
 
-function buildOutpostTurret(level, accentMat, hullMat, trimMat) {
+function disposeUnreferencedGeos(root, geos) {
+  const live = new Set();
+  root.traverse((obj) => {
+    if (obj.isMesh && obj.geometry) live.add(obj.geometry);
+  });
+  for (let i = 0; i < geos.length; i += 1) {
+    if (!live.has(geos[i])) geos[i].dispose();
+  }
+}
+
+function buildOutpostTurret(level, { accentMat, hullMat, trimMat, steelMat, carbonMat }) {
+  const tempGeos = [];
+  const track = (geo) => {
+    tempGeos.push(geo);
+    return geo;
+  };
+
   const root = new THREE.Group();
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.34, 0.28, 8), trimMat);
-  base.position.y = 0.14;
-  base.castShadow = true;
-  base.receiveShadow = true;
+
+  // Chamfered octagonal turret pedestal + dark base skirt + azimuth ring + corner gussets
+  const skirt = new THREE.Mesh(track(createBeveledPrism(0.38, 0.1, 8, 0.025)), carbonMat);
+  skirt.position.y = 0.05;
+  root.add(skirt);
+
+  const base = new THREE.Mesh(track(createBeveledPrism(0.31, 0.24, 8, 0.035)), trimMat);
+  base.position.y = 0.18;
   root.add(base);
 
+  const collar = new THREE.Mesh(track(createBeveledPrism(0.28, 0.06, 8, 0.014)), carbonMat);
+  collar.position.y = 0.31;
+  root.add(collar);
+
+  const gussetGeo = track(createBeveledSlab(0.08, 0.16, 0.18, 0.014));
+  for (let g = 0; g < 4; g += 1) {
+    const a = (g * Math.PI) / 2 + Math.PI / 4;
+    const gusset = new THREE.Mesh(gussetGeo, carbonMat);
+    gusset.position.set(Math.sin(a) * 0.28, 0.12, Math.cos(a) * 0.28);
+    gusset.rotation.y = a;
+    root.add(gusset);
+  }
+
+  // Armored turret head with beveled breech, cooling fins, optic pod, and level-scaled barrels
   const head = new THREE.Group();
-  head.position.y = 0.4;
-  const housing = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.3, 0.48), hullMat);
-  housing.castShadow = true;
-  housing.receiveShadow = true;
+  head.position.y = 0.44;
+
+  const housing = new THREE.Mesh(track(createBeveledSlab(0.44, 0.3, 0.52, 0.04)), hullMat);
   head.add(housing);
 
-  const barrelGeo = new THREE.CylinderGeometry(0.045, 0.045, 0.72, 6);
-  barrelGeo.rotateX(Math.PI / 2);
-  for (let i = 0; i < level; i += 1) {
-    const barrel = new THREE.Mesh(barrelGeo, accentMat);
-    barrel.position.set((i - (level - 1) / 2) * 0.15, 0.02, 0.46);
-    barrel.castShadow = true;
-    barrel.receiveShadow = true;
-    head.add(barrel);
+  const cowling = new THREE.Mesh(track(createBeveledSlab(0.32, 0.09, 0.38, 0.022)), carbonMat);
+  cowling.position.set(0, 0.17, -0.04);
+  head.add(cowling);
+
+  const finGeo = track(createBeveledSlab(0.04, 0.16, 0.035, 0.006));
+  for (const side of [-1, 1]) {
+    for (let f = 0; f < 2; f += 1) {
+      const fin = new THREE.Mesh(finGeo, steelMat);
+      fin.position.set(side * 0.24, 0.01, -0.1 + f * 0.14);
+      head.add(fin);
+    }
   }
+
+  // Glowing front targeting optic sensor
+  const opticPod = new THREE.Mesh(track(createBeveledSlab(0.18, 0.09, 0.11, 0.016)), carbonMat);
+  opticPod.position.set(0, 0.18, 0.18);
+  head.add(opticPod);
+
+  const opticLens = new THREE.Mesh(track(createBeveledSlab(0.12, 0.042, 0.04, 0.008)), accentMat);
+  opticLens.position.set(0, 0.18, 0.235);
+  head.add(opticLens);
+
+  const barrelGeo = track(new THREE.CylinderGeometry(0.042, 0.048, 0.7, 8));
+  barrelGeo.rotateX(Math.PI / 2);
+  const railGeo = track(createBeveledSlab(0.028, 0.026, 0.56, 0.005));
+  const muzzleGeo = track(createBeveledPrism(0.06, 0.1, 8, 0.012));
+  muzzleGeo.rotateX(Math.PI / 2);
+
+  for (let i = 0; i < level; i += 1) {
+    const bx = (i - (level - 1) / 2) * 0.15;
+    const barrel = new THREE.Mesh(barrelGeo, steelMat);
+    barrel.position.set(bx, 0.0, 0.46);
+    head.add(barrel);
+
+    const rail = new THREE.Mesh(railGeo, accentMat);
+    rail.position.set(bx, 0.052, 0.48);
+    head.add(rail);
+
+    const muzzle = new THREE.Mesh(muzzleGeo, carbonMat);
+    muzzle.position.set(bx, 0.0, 0.8);
+    head.add(muzzle);
+  }
+
   root.add(head);
+
+  root.traverse((obj) => {
+    if (obj.isMesh && !obj.material?.transparent) {
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+    }
+  });
+
+  mergeStaticMeshesByMaterial(head);
+  mergeStaticMeshesByMaterial(root, { exclude: [head] });
+  disposeUnreferencedGeos(root, tempGeos);
   return root;
 }
 
@@ -122,70 +205,69 @@ export class PlanetBaseView {
     const labelColor = this.isOwn ? '#34d399' : '#a78bfa';
     this._labelColor = labelColor;
 
-    const hullPBR = getHullPBRMaps();
-    const hullNormalScale = new THREE.Vector2(0.72, 0.72);
-    const hullFullPBR = hullPBR.normalMap
-      ? {
-          map: hullPBR.map,
-          normalMap: hullPBR.normalMap,
-          normalScale: hullNormalScale,
-          roughnessMap: hullPBR.roughnessMap,
-          aoMap: hullPBR.aoMap,
-          aoMapIntensity: 0.72,
-        }
-      : {};
-
-    this._padMat = applyFresnelRim(
-      new THREE.MeshStandardMaterial({
-        color: 0x475569,
-        roughness: hullPBR.roughnessMap ? 0.96 : 0.65,
-        metalness: 0.48,
-        envMapIntensity: 1.15,
-        flatShading: true,
-        ...hullFullPBR,
-      }),
-      { color: accentHex, intensity: 0.32, power: 3.2 }
-    );
-    this._hullMat = applyFresnelRim(
-      new THREE.MeshStandardMaterial({
-        color: 0xcbd5e1,
-        roughness: hullPBR.roughnessMap ? 0.86 : 0.48,
-        metalness: 0.44,
-        envMapIntensity: 1.25,
-        ...hullFullPBR,
-      }),
-      { color: 0x93c5fd, intensity: 0.48, power: 3.0 }
-    );
-    this._trimMat = applyFresnelRim(
-      new THREE.MeshStandardMaterial({
-        color: 0x334155,
-        roughness: hullPBR.roughnessMap ? 0.90 : 0.6,
-        metalness: 0.56,
-        envMapIntensity: 1.20,
-        flatShading: true,
-        ...hullFullPBR,
-      }),
-      { color: 0x93c5fd, intensity: 0.38, power: 3.0 }
-    );
-    this._accentMat = new THREE.MeshStandardMaterial({
+    this._padMat = getMaterial('paintedMetal', {
+      color: 0x475569,
+      roughness: 0.44,
+      metalness: 0.56,
+      rimColor: accentHex,
+      rimIntensity: 0.28,
+      isMobile: this.isMobile,
+    });
+    this._hullMat = getMaterial('ceramicHull', {
+      color: 0xdce5f2,
+      roughness: 0.34,
+      metalness: 0.16,
+      rimColor: 0x93c5fd,
+      rimIntensity: 0.32,
+      isMobile: this.isMobile,
+    });
+    this._trimMat = getMaterial('paintedMetal', {
+      color: 0x334155,
+      roughness: 0.4,
+      metalness: 0.62,
+      rimColor: 0x93c5fd,
+      rimIntensity: 0.28,
+      isMobile: this.isMobile,
+    });
+    this._steelMat = getMaterial('brushedSteel', {
+      color: 0x8ea0b5,
+      roughness: 0.26,
+      metalness: 0.86,
+      isMobile: this.isMobile,
+    });
+    this._carbonMat = getMaterial('carbon', {
+      color: 0x161d29,
+      roughness: 0.54,
+      metalness: 0.34,
+      isMobile: this.isMobile,
+    });
+    this._solarMat = getMaterial('solar', {
+      color: 0x0f2557,
+      isMobile: this.isMobile,
+    });
+    this._accentMat = getMaterial('emissive', {
       color: accentHex,
       emissive: accentHex,
-      emissiveIntensity: 0.85,
-      roughness: 0.35,
-      metalness: 0.3,
-      envMapIntensity: 1.15,
+      emissiveIntensity: 1.25,
+      isMobile: this.isMobile,
     });
-    this._guardArmorMat = new THREE.MeshStandardMaterial({
+    this._beaconMat = getMaterial('emissive', {
+      color: 0x38bdf8,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 1.45,
+      isMobile: this.isMobile,
+    });
+    this._guardArmorMat = getMaterial('ceramicHull', {
       color: this.isOwn ? 0xe2e8f0 : 0xd8d2f8,
-      roughness: 0.45,
-      metalness: 0.42,
-      envMapIntensity: 1.15,
+      roughness: 0.38,
+      metalness: 0.22,
+      isMobile: this.isMobile,
     });
-    this._guardDarkMat = new THREE.MeshStandardMaterial({
+    this._guardDarkMat = getMaterial('carbon', {
       color: 0x1e293b,
-      roughness: 0.65,
-      metalness: 0.48,
-      envMapIntensity: 1.0,
+      roughness: 0.54,
+      metalness: 0.36,
+      isMobile: this.isMobile,
     });
     this._guardRingMat = new THREE.MeshBasicMaterial({
       color: accentHex,
@@ -196,55 +278,208 @@ export class PlanetBaseView {
     });
 
     this.group = new THREE.Group();
+    const tempGeos = [];
+    const track = (geo) => {
+      tempGeos.push(geo);
+      return geo;
+    };
 
-    // Hexagonal metallic landing/foundation pad
-    const pad = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 3.2, 0.32, 6), this._padMat);
-    pad.position.y = 0;
+    // Multi-tiered octagonal chamfered foundation pad so outpost grounds cleanly on slopes
+    const padSkirt = new THREE.Mesh(
+      track(createBeveledPrism(3.38, 0.24, 8, 0.06)),
+      this._carbonMat
+    );
+    padSkirt.position.y = -0.14;
+    this.group.add(padSkirt);
+
+    const pad = new THREE.Mesh(
+      track(createBeveledPrism(3.15, 0.36, 8, 0.08)),
+      this._padMat
+    );
+    pad.position.y = 0.02;
     this.group.add(pad);
 
-    // Glowing perimeter ring around the pad
-    const ringGeo = new THREE.TorusGeometry(2.9, 0.08, 8, 24);
+    const upperDeck = new THREE.Mesh(
+      track(createBeveledPrism(2.68, 0.14, 8, 0.04)),
+      this._trimMat
+    );
+    upperDeck.position.y = 0.21;
+    this.group.add(upperDeck);
+
+    // 8 radial bulkhead buttress ribs & crisp emissive perimeter telemetry strips
+    const buttressGeo = track(createBeveledSlab(0.28, 0.32, 0.92, 0.04));
+    const telemetryGeo = track(createBeveledSlab(1.1, 0.055, 0.09, 0.012));
+    for (let i = 0; i < 8; i += 1) {
+      const a = (i * Math.PI) / 4;
+      const rib = new THREE.Mesh(buttressGeo, this._carbonMat);
+      rib.position.set(Math.sin(a) * 2.1, 0.24, Math.cos(a) * 2.1);
+      rib.rotation.y = a;
+      this.group.add(rib);
+
+      if (i % 2 === 0) {
+        const strip = new THREE.Mesh(telemetryGeo, this._accentMat);
+        strip.position.set(Math.sin(a) * 2.98, 0.18, Math.cos(a) * 2.98);
+        strip.rotation.y = a;
+        this.group.add(strip);
+      }
+    }
+
+    // Glowing perimeter guide ring around the pad
+    const ringGeo = track(new THREE.TorusGeometry(2.94, 0.075, 8, 24));
     ringGeo.rotateX(Math.PI / 2);
     const ring = new THREE.Mesh(ringGeo, this._accentMat);
-    ring.position.y = 0.14;
+    ring.position.y = 0.15;
     this.group.add(ring);
 
-    // Central habitat dome
+    // Cantilevered rear photovoltaic solar collector wings (leaving front spawn lane open)
+    const solarFrameGeo = track(createBeveledSlab(1.38, 0.08, 0.78, 0.02));
+    const solarPanelGeo = track(createBeveledSlab(1.24, 0.05, 0.64, 0.01));
+    const solarStrutGeo = track(createBeveledSlab(0.14, 0.38, 0.18, 0.02));
+    for (const side of [-1, 1]) {
+      const wing = new THREE.Group();
+      wing.position.set(side * 2.22, 0.56, -1.78);
+      wing.rotation.y = side * -0.45;
+      wing.rotation.x = 0.36;
+
+      const frame = new THREE.Mesh(solarFrameGeo, this._carbonMat);
+      wing.add(frame);
+      const panel = new THREE.Mesh(solarPanelGeo, this._solarMat);
+      panel.position.y = 0.035;
+      wing.add(panel);
+      this.group.add(wing);
+
+      const strut = new THREE.Mesh(solarStrutGeo, this._steelMat);
+      strut.position.set(side * 2.15, 0.36, -1.68);
+      this.group.add(strut);
+    }
+
+    // Central habitat command dome seated in a chamfered octagonal collar + armored ribs
+    const domeCollar = new THREE.Mesh(
+      track(createBeveledPrism(1.42, 0.32, 8, 0.05)),
+      this._trimMat
+    );
+    domeCollar.position.y = 0.32;
+    this.group.add(domeCollar);
+
     const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(1.25, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2),
+      track(new THREE.SphereGeometry(1.25, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2)),
       this._hullMat
     );
-    dome.position.y = 0.16;
+    dome.position.y = 0.22;
     this.group.add(dome);
 
+    // 4 exterior structural bulkhead ribs framing the command dome
+    const domeRibGeo = track(createBeveledSlab(0.16, 0.92, 0.36, 0.03));
+    for (let r = 0; r < 4; r += 1) {
+      const a = (r * Math.PI) / 2 + Math.PI / 4;
+      const rib = new THREE.Mesh(domeRibGeo, this._trimMat);
+      rib.position.set(Math.sin(a) * 1.12, 0.66, Math.cos(a) * 1.12);
+      rib.rotation.y = a;
+      rib.rotation.x = -0.38;
+      this.group.add(rib);
+    }
+
+    // Reinforced front airlock bulkhead frame + recessed blast door + telemetry bar
+    const airlockFrame = new THREE.Mesh(
+      track(createBeveledSlab(0.92, 0.96, 0.44, 0.05)),
+      this._trimMat
+    );
+    airlockFrame.position.set(0, 0.62, 1.12);
+    this.group.add(airlockFrame);
+
+    const airlockDoor = new THREE.Mesh(
+      track(createBeveledSlab(0.62, 0.72, 0.14, 0.025)),
+      this._carbonMat
+    );
+    airlockDoor.position.set(0, 0.56, 1.32);
+    this.group.add(airlockDoor);
+
+    const airlockStrip = new THREE.Mesh(
+      track(createBeveledSlab(0.68, 0.07, 0.08, 0.014)),
+      this._beaconMat
+    );
+    airlockStrip.position.set(0, 1.0, 1.34);
+    this.group.add(airlockStrip);
+
+    // Rear comms telemetry mast + glowing beacon tip
+    const mastBase = new THREE.Mesh(
+      track(createBeveledPrism(0.22, 0.34, 6, 0.03)),
+      this._carbonMat
+    );
+    mastBase.position.set(-0.98, 0.42, -0.98);
+    this.group.add(mastBase);
+
+    const mastPole = new THREE.Mesh(
+      track(new THREE.CylinderGeometry(0.045, 0.07, 1.65, 8)),
+      this._steelMat
+    );
+    mastPole.position.set(-0.98, 1.25, -0.98);
+    this.group.add(mastPole);
+
+    const mastBeacon = new THREE.Mesh(
+      track(createBeveledPrism(0.11, 0.16, 8, 0.02)),
+      this._beaconMat
+    );
+    mastBeacon.position.set(-0.98, 2.12, -0.98);
+    this.group.add(mastBeacon);
+
     // Dorsal cupola twin-barrel machine gun mounted cleanly on top of the dome
+    // Kept as a dedicated group because PlanetTurret toggles cupolaGun.visible
     this.cupolaGun = new THREE.Group();
-    this.cupolaGun.position.y = 1.38;
+    this.cupolaGun.position.y = 1.42;
+    const cupolaTempGeos = [];
+    const trackCupola = (geo) => {
+      cupolaTempGeos.push(geo);
+      return geo;
+    };
 
     const cupolaRing = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.46, 0.56, 0.24, 10),
+      trackCupola(createBeveledPrism(0.54, 0.24, 8, 0.04)),
       this._trimMat
     );
     cupolaRing.position.y = 0.08;
     this.cupolaGun.add(cupolaRing);
 
-    const gunHousing = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.34, 0.68), this._hullMat);
+    const gunHousing = new THREE.Mesh(
+      trackCupola(createBeveledSlab(0.58, 0.34, 0.72, 0.05)),
+      this._hullMat
+    );
     gunHousing.position.y = 0.34;
     this.cupolaGun.add(gunHousing);
 
-    const gunAccent = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.07, 0.42), this._accentMat);
-    gunAccent.position.set(0, 0.52, -0.02);
+    const gunCowling = new THREE.Mesh(
+      trackCupola(createBeveledSlab(0.42, 0.1, 0.52, 0.025)),
+      this._carbonMat
+    );
+    gunCowling.position.set(0, 0.53, -0.04);
+    this.cupolaGun.add(gunCowling);
+
+    const gunAccent = new THREE.Mesh(
+      trackCupola(createBeveledSlab(0.62, 0.065, 0.42, 0.012)),
+      this._accentMat
+    );
+    gunAccent.position.set(0, 0.48, -0.02);
     this.cupolaGun.add(gunAccent);
 
-    const cupolaBarrelGeo = new THREE.CylinderGeometry(0.055, 0.055, 0.96, 8);
+    const cupolaFinGeo = trackCupola(createBeveledSlab(0.05, 0.18, 0.04, 0.008));
+    for (const side of [-1, 1]) {
+      for (let f = 0; f < 3; f += 1) {
+        const fin = new THREE.Mesh(cupolaFinGeo, this._steelMat);
+        fin.position.set(side * 0.31, 0.35, -0.14 + f * 0.14);
+        this.cupolaGun.add(fin);
+      }
+    }
+
+    const cupolaBarrelGeo = trackCupola(new THREE.CylinderGeometry(0.052, 0.058, 0.96, 8));
     cupolaBarrelGeo.rotateX(Math.PI / 2);
+    const cupolaMuzzleGeo = trackCupola(createBeveledPrism(0.078, 0.12, 8, 0.014));
+    cupolaMuzzleGeo.rotateX(Math.PI / 2);
     for (const side of [-0.16, 0.16]) {
-      const barrel = new THREE.Mesh(cupolaBarrelGeo, this._trimMat);
+      const barrel = new THREE.Mesh(cupolaBarrelGeo, this._steelMat);
       barrel.position.set(side, 0.36, 0.72);
       this.cupolaGun.add(barrel);
 
-      const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.12, 8), this._accentMat);
-      muzzle.rotation.x = Math.PI / 2;
+      const muzzle = new THREE.Mesh(cupolaMuzzleGeo, this._accentMat);
       muzzle.position.set(side, 0.36, 1.18);
       this.cupolaGun.add(muzzle);
     }
@@ -258,13 +493,22 @@ export class PlanetBaseView {
     this.garrisonGroup = new THREE.Group();
     this.group.add(this.garrisonGroup);
 
-    // Enable shadows on all opaque outpost structural meshes (zero cost on mobile when shadows disabled)
+    // Enable shadows on all opaque outpost structural meshes before static merging
     this.group.traverse((obj) => {
       if (obj.isMesh && !obj.material?.transparent) {
         obj.castShadow = true;
         obj.receiveShadow = true;
       }
     });
+
+    // Collapse static outpost architecture & cupola sub-meshes by material
+    mergeStaticMeshesByMaterial(this.cupolaGun);
+    disposeUnreferencedGeos(this.cupolaGun, cupolaTempGeos);
+
+    mergeStaticMeshesByMaterial(this.group, {
+      exclude: [this.cupolaGun, this.turretGroup, this.garrisonGroup],
+    });
+    disposeUnreferencedGeos(this.group, tempGeos);
 
     this.label = null;
     this.setBays(bays);
@@ -279,6 +523,7 @@ export class PlanetBaseView {
       this.label.material?.dispose?.();
       this.label = null;
     }
+    if (typeof document === 'undefined') return;
     const baseName = this.isOwn ? 'Your Planet Base' : `${this.ownerName}'s Outpost`;
     const guardSuffix =
       this.garrisonCount > 0
@@ -584,7 +829,13 @@ export class PlanetBaseView {
       const level = this.bays[i];
       if (level <= 0) continue;
       const angle = bayAngle(i);
-      const turret = buildOutpostTurret(level, this._accentMat, this._hullMat, this._trimMat);
+      const turret = buildOutpostTurret(level, {
+        accentMat: this._accentMat,
+        hullMat: this._hullMat,
+        trimMat: this._trimMat,
+        steelMat: this._steelMat,
+        carbonMat: this._carbonMat,
+      });
       turret.position.set(Math.sin(angle) * TURRET_RING_RADIUS, 0.16, Math.cos(angle) * TURRET_RING_RADIUS);
       turret.rotation.y = angle;
       this.turretGroup.add(turret);
@@ -669,7 +920,7 @@ export class PlanetBaseView {
   dispose(scene) {
     if (scene) scene.remove(this.group);
     const disposeMat = (m) => {
-      if (!m) return;
+      if (!m || m.userData?.gfxRole) return;
       if (m.map && !m.map.userData?.sharedPBR) m.map.dispose();
       m.dispose?.();
     };
