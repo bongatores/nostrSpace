@@ -8,7 +8,7 @@ import {
   getFracturedRockGeometries,
 } from './PlanetFoliage.js';
 import { applyGlacierSnowShader } from './PlanetSnow.js';
-import { createPlanetCloudShell } from './PlanetClouds.js';
+import { createPlanetCloudShell, getBiomeCloudProfile } from './PlanetClouds.js';
 import {
   applyProceduralPlanetTerrain,
   createPlanetAtmosphereMaterial,
@@ -75,32 +75,60 @@ function getPlanetTerrainMaps() {
 }
 
 /**
- * Applies a real-time per-planet solar terminator and ultra-cheap drifting cloud-shadow
- * dapple (~3 ALU ops on the sunlit hemisphere) to a Three.js material so each of the
- * 56 planets has a lively sunlit day side, warm twilight band, and dark night side
- * aligned toward its own parent star as it orbits and spins.
- * Chains safely with existing onBeforeCompile / customProgramCacheKey hooks.
+ * Applies real-time per-planet solar terminator lighting, local-only planetary
+ * aerial perspective (so distant planets are never washed out by another planet's
+ * atmospheric fog), sunlit cloud-shadow dapple up close, and zero-draw-call
+ * swirling cloud belts + Rayleigh limb scatter + true parent-star phase shading
+ * when viewed from afar across the galaxy.
  */
 function applyPlanetDayNight(
   material,
   sunUniform,
-  { nightFloor = 0.08, twilight = 0.16, timeUniform = null, cloudDapple = 0.13 } = {}
+  {
+    nightFloor = 0.08,
+    twilight = 0.16,
+    timeUniform = null,
+    cloudDapple = 0.13,
+    distantUniform = null,
+    horizonColor = null,
+    cloudTint = null,
+    cloudCover = 0.48,
+    localFogDensityUniform = null,
+    localFogColorUniform = null,
+    isSurfaceTerrain = false,
+  } = {}
 ) {
   const prevOnBeforeCompile = material.onBeforeCompile;
   const prevCacheKey = material.customProgramCacheKey;
   const resolvedTime = timeUniform && typeof timeUniform === 'object' ? timeUniform : { value: 0 };
+  const resolvedDistant =
+    distantUniform && typeof distantUniform === 'object' ? distantUniform : { value: 0 };
+  const resolvedFogDensity =
+    localFogDensityUniform && typeof localFogDensityUniform === 'object'
+      ? localFogDensityUniform
+      : { value: 0 };
+  const resolvedFogColor =
+    localFogColorUniform && typeof localFogColorUniform === 'object'
+      ? localFogColorUniform
+      : { value: new THREE.Color(0x0b1730) };
+  const resolvedHorizon = horizonColor ? new THREE.Color(horizonColor) : new THREE.Color(0x7dd3fc);
+  const resolvedCloudTint = cloudTint ? new THREE.Color(cloudTint) : new THREE.Color(0xffffff);
 
   material.userData.planetDayNight = {
     sunUniform,
     timeUniform: resolvedTime,
+    distantUniform: resolvedDistant,
+    localFogDensityUniform: resolvedFogDensity,
+    localFogColorUniform: resolvedFogColor,
     nightFloor,
     twilight,
     cloudDapple,
+    isSurfaceTerrain,
   };
 
   material.customProgramCacheKey = function () {
     const base = prevCacheKey ? prevCacheKey.call(this) : '';
-    return `${base}_planet-daynight-v2`;
+    return `${base}_planet-daynight-v3-${isSurfaceTerrain ? 'surf' : 'prop'}`;
   };
 
   material.onBeforeCompile = function (shader, renderer) {
@@ -111,13 +139,21 @@ function applyPlanetDayNight(
     shader.uniforms.uNightFloor = { value: nightFloor };
     shader.uniforms.uTwilight = { value: twilight };
     shader.uniforms.uCloudDapple = { value: cloudDapple };
+    shader.uniforms.uDistantBlend = resolvedDistant;
+    shader.uniforms.uPlanetHorizon = { value: resolvedHorizon };
+    shader.uniforms.uDistantCloudTint = { value: resolvedCloudTint };
+    shader.uniforms.uDistantCloudCover = { value: cloudCover };
+    shader.uniforms.uLocalFogDensity = resolvedFogDensity;
+    shader.uniforms.uLocalFogColor = resolvedFogColor;
 
     if (!shader.vertexShader.includes('varying vec3 vPlanetRadial;')) {
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
           `#include <common>
-          varying vec3 vPlanetRadial;`
+          varying vec3 vPlanetRadial;
+          varying vec3 vPlanetLocalDir;
+          varying vec3 vPlanetWorldPos;`
         )
         .replace(
           '#include <begin_vertex>',
@@ -128,7 +164,9 @@ function applyPlanetDayNight(
           #endif
           vec3 _pWorldPos = (modelMatrix * _pLocal).xyz;
           vec3 _pCenter = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-          vPlanetRadial = normalize(_pWorldPos - _pCenter);`
+          vPlanetRadial = normalize(_pWorldPos - _pCenter);
+          vPlanetLocalDir = normalize(_pLocal.xyz + vec3(1e-5));
+          vPlanetWorldPos = _pWorldPos;`
         );
     }
 
@@ -142,22 +180,62 @@ function applyPlanetDayNight(
           uniform float uNightFloor;
           uniform float uTwilight;
           uniform float uCloudDapple;
-          varying vec3 vPlanetRadial;`
+          uniform float uDistantBlend;
+          uniform vec3 uPlanetHorizon;
+          uniform vec3 uDistantCloudTint;
+          uniform float uDistantCloudCover;
+          uniform float uLocalFogDensity;
+          uniform vec3 uLocalFogColor;
+          varying vec3 vPlanetRadial;
+          varying vec3 vPlanetLocalDir;
+          varying vec3 vPlanetWorldPos;`
         )
         .replace(
           '#include <tonemapping_fragment>',
           `vec3 _pRad = normalize(vPlanetRadial);
-          float _pNdl = dot(_pRad, normalize(uPlanetSunDir));
+          vec3 _pLoc = normalize(vPlanetLocalDir);
+          vec3 _pSun = normalize(uPlanetSunDir);
+          float _pNdl = dot(_pRad, _pSun);
           float _pDay = smoothstep(-0.16, 0.28, _pNdl);
           float _pTwX = (_pNdl + 0.02) * 5.2;
           float _pTw = exp(-(_pTwX * _pTwX));
           float _pDrift = uPlanetTime * 0.085;
-          float _pCloudWave = sin(_pRad.x * 6.4 + _pRad.z * 4.1 + _pDrift)
-                            * cos(_pRad.y * 5.6 - _pRad.z * 4.8 - _pDrift * 0.72);
+          float _pCloudWave = sin(_pLoc.x * 6.4 + _pLoc.z * 4.1 + _pDrift)
+                            * cos(_pLoc.y * 5.6 - _pLoc.z * 4.8 - _pDrift * 0.72);
           float _pCloudShadow = 1.0 - smoothstep(0.15, 0.80, _pCloudWave) * uCloudDapple * _pDay;
-          vec3 _pNightTint = vec3(0.70, 0.82, 1.18);
+          vec3 _pNightTint = vec3(0.62, 0.76, 1.15);
           vec3 _pShade = mix(_pNightTint * uNightFloor, vec3(1.08) * _pCloudShadow, _pDay);
-          gl_FragColor.rgb = gl_FragColor.rgb * _pShade + vec3(1.0, 0.42, 0.16) * (_pTw * uTwilight) * gl_FragColor.rgb;
+          vec3 _pLit = gl_FragColor.rgb * _pShade + vec3(1.0, 0.42, 0.16) * (_pTw * uTwilight) * gl_FragColor.rgb;
+          ${
+            isSurfaceTerrain
+              ? `if (uDistantBlend > 0.01) {
+            // Self-consistent parent-star orbital lighting so distant planets never depend on another star's dirLight
+            float _pOrbLam = clamp(0.18 + 0.98 * max(_pNdl, 0.0), 0.0, 1.18);
+            vec3 _pOrbBase = diffuseColor.rgb * mix(_pNightTint * (uNightFloor * 0.72), vec3(_pOrbLam), _pDay)
+                           + diffuseColor.rgb * vec3(1.0, 0.44, 0.18) * (_pTw * uTwilight * 1.15);
+            // Zero-draw-call planetary weather belts & swirling clouds seamlessly taking over past volumetric cloud range
+            float _pSwirl = sin(_pLoc.x * 5.2 - _pLoc.z * 3.8 + _pDrift * 0.85) * 0.48
+                          + cos(_pLoc.y * 8.6 + _pLoc.x * 3.4 - _pDrift * 0.55) * 0.34
+                          + sin((_pLoc.z * 9.5 + _pLoc.y * 6.2) + _pDrift * 1.1) * 0.24;
+            float _pBelt = 0.5 + 0.5 * sin(_pLoc.y * 7.2 + _pSwirl * 2.1);
+            float _pCloudMask = smoothstep(0.68 - uDistantCloudCover * 0.58, 0.96 - uDistantCloudCover * 0.36, _pBelt * 0.58 + (_pSwirl * 0.5 + 0.5) * 0.54);
+            vec3 _pCloudCol = uDistantCloudTint * mix(vec3(0.05, 0.08, 0.14), vec3(1.08), _pDay)
+                            + vec3(1.0, 0.48, 0.20) * (_pTw * 0.42);
+            _pOrbBase = mix(_pOrbBase, _pCloudCol, _pCloudMask * 0.68);
+            // Subtle sunlit atmospheric Rayleigh limb glow around the globe edge
+            vec3 _pViewDir = normalize(cameraPosition - vPlanetWorldPos);
+            float _pLimb = pow(max(1.0 - clamp(dot(_pRad, _pViewDir), 0.0, 1.0), 0.0001), 2.7);
+            _pOrbBase += uPlanetHorizon * _pLimb * (0.06 + 0.58 * _pDay + 0.24 * _pTw);
+            _pLit = mix(_pLit, _pOrbBase, uDistantBlend);
+          }
+          if (uLocalFogDensity > 0.00005) {
+            float _pCamDist = length(cameraPosition - vPlanetWorldPos);
+            float _pFogAmt = 1.0 - exp(-(uLocalFogDensity * _pCamDist) * (uLocalFogDensity * _pCamDist));
+            _pLit = mix(_pLit, uLocalFogColor, clamp(_pFogAmt, 0.0, 0.92));
+          }`
+              : ''
+          }
+          gl_FragColor.rgb = _pLit;
           #include <tonemapping_fragment>`
         );
     }
@@ -220,7 +298,6 @@ const PLANET_WATER_VERT = /* glsl */ `
   varying vec3 vLocalPos;
   varying vec3 vWorldPos;
   varying vec3 vWorldNormal;
-  #include <fog_pars_vertex>
 
   void main() {
     vLocalPos = normalize(position);
@@ -230,13 +307,13 @@ const PLANET_WATER_VERT = /* glsl */ `
     vWorldNormal = normalize(wp.xyz - planetCenter);
     vec4 mvPosition = viewMatrix * wp;
     gl_Position = projectionMatrix * mvPosition;
-    #include <fog_vertex>
   }
 `;
 
 // Spherical ocean shader ported from rio-gta:
 // dual-octave wave normals, 2-step iterative causticLayer, Fresnel sky reflection,
-// dual-lobe specular sun sparkle, animated foam crests, and full per-planet day/night.
+// dual-lobe specular sun sparkle, animated foam crests, local-only aerial haze,
+// and seamless distant swirling cloud belts + full per-planet day/night.
 const PLANET_WATER_FRAG = /* glsl */ `
   uniform float uTime;
   uniform float uRadius;
@@ -244,10 +321,14 @@ const PLANET_WATER_FRAG = /* glsl */ `
   uniform vec3 uDeepColor;
   uniform vec3 uShallowColor;
   uniform vec3 uHorizonColor;
+  uniform float uDistantBlend;
+  uniform vec3 uDistantCloudTint;
+  uniform float uDistantCloudCover;
+  uniform float uLocalFogDensity;
+  uniform vec3 uLocalFogColor;
   varying vec3 vLocalPos;
   varying vec3 vWorldPos;
   varying vec3 vWorldNormal;
-  #include <fog_pars_fragment>
 
   // Dual-step iterative underwater sunlight caustics ported from rio-gta
   float causticLayer(vec2 p, float t) {
@@ -361,11 +442,30 @@ const PLANET_WATER_FRAG = /* glsl */ `
     float crispSpec = pow(max(ndoth, 0.0001), 240.0) * 2.25;
     col += sunTint * (broadSpec + crispSpec) * sunVis * (1.0 - crestFoam * 0.6);
 
-    float alpha = clamp(0.82 + fresnel * 0.14 + crestFoam * 0.10, 0.80, 0.96);
+    // Seamless distant swirling planetary cloud belts across oceans (matches terrain cloud layer)
+    if (uDistantBlend > 0.01) {
+      vec3 loc = normalize(vLocalPos);
+      float drift = uTime * 0.085;
+      float swirl = sin(loc.x * 5.2 - loc.z * 3.8 + drift * 0.85) * 0.48
+                  + cos(loc.y * 8.6 + loc.x * 3.4 - drift * 0.55) * 0.34
+                  + sin((loc.z * 9.5 + loc.y * 6.2) + drift * 1.1) * 0.24;
+      float belt = 0.5 + 0.5 * sin(loc.y * 7.2 + swirl * 2.1);
+      float cloudMask = smoothstep(0.68 - uDistantCloudCover * 0.58, 0.96 - uDistantCloudCover * 0.36, belt * 0.58 + (swirl * 0.5 + 0.5) * 0.54);
+      vec3 cloudCol = uDistantCloudTint * mix(vec3(0.05, 0.08, 0.14), vec3(1.08), dayAmt)
+                    + vec3(1.0, 0.48, 0.20) * (twilight * 0.42);
+      col = mix(col, cloudCol, cloudMask * 0.72 * uDistantBlend);
+    }
+
+    // Local-only planetary atmospheric aerial perspective (0 on all distant planets)
+    if (uLocalFogDensity > 0.00005) {
+      float fogAmt = 1.0 - exp(-(uLocalFogDensity * dist) * (uLocalFogDensity * dist));
+      col = mix(col, uLocalFogColor, clamp(fogAmt, 0.0, 0.92));
+    }
+
+    float alpha = clamp(0.86 + fresnel * 0.12 + crestFoam * 0.08 + uDistantBlend * 0.12, 0.84, 1.0);
     gl_FragColor = vec4(col, alpha);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
-    #include <fog_fragment>
   }
 `;
 
@@ -376,10 +476,14 @@ const PLANET_MAGMA_FRAG = /* glsl */ `
   uniform vec3 uSunDir;
   uniform vec3 uDeepColor;
   uniform vec3 uShallowColor;
+  uniform float uDistantBlend;
+  uniform vec3 uDistantCloudTint;
+  uniform float uDistantCloudCover;
+  uniform float uLocalFogDensity;
+  uniform vec3 uLocalFogColor;
   varying vec3 vLocalPos;
   varying vec3 vWorldPos;
   varying vec3 vWorldNormal;
-  #include <fog_pars_fragment>
 
   void main() {
     vec3 N0 = normalize(vWorldNormal);
@@ -407,10 +511,15 @@ const PLANET_MAGMA_FRAG = /* glsl */ `
     col = mix(col, lavaHot, smoothstep(0.72, 0.97, crack));
     col += uShallowColor * fresnel * 0.35;
 
+    if (uLocalFogDensity > 0.00005) {
+      float dist = length(cameraPosition - vWorldPos);
+      float fogAmt = 1.0 - exp(-(uLocalFogDensity * dist) * (uLocalFogDensity * dist));
+      col = mix(col, uLocalFogColor, clamp(fogAmt, 0.0, 0.92));
+    }
+
     gl_FragColor = vec4(col, 0.98);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
-    #include <fog_fragment>
   }
 `;
 
@@ -866,6 +975,12 @@ export function buildPlanetObject(def, sunDir) {
   const localSunDir = computeLocalSunDir(def, sunDir, new THREE.Vector3());
   const planetSunUniform = { value: localSunDir.clone() };
   const planetTimeUniform = { value: 0 };
+  const distantBlendUniform = { value: 1.0 };
+  const localFogDensityUniform = { value: 0.0 };
+  const localFogColorUniform = { value: new THREE.Color(0x070d1f) };
+  const cloudProfile = getBiomeCloudProfile(pal.name);
+  const horizonColor = new THREE.Color(pal.horizon);
+  const nightFogBase = new THREE.Color(0x070d1f);
   const terrainMaps = getPlanetTerrainMaps();
   const terrainNormalScale = new THREE.Vector2(0.62, 0.62);
 
@@ -875,6 +990,7 @@ export function buildPlanetObject(def, sunDir) {
   const isRockyBiome = isVolcanic || pal.name === 'Rust' || pal.name === 'Coral';
   const baseGroundOpts = {
     vertexColors: true,
+    fog: false,
     roughness: terrainMaps.ground.roughnessMap ? 0.96 : 0.9,
     metalness: 0.05,
     envMapIntensity: 0.55,
@@ -907,6 +1023,13 @@ export function buildPlanetObject(def, sunDir) {
     twilight: 0.24,
     timeUniform: planetTimeUniform,
     cloudDapple: 0.14,
+    distantUniform: distantBlendUniform,
+    horizonColor: pal.horizon,
+    cloudTint: cloudProfile.tint,
+    cloudCover: cloudProfile.coverage,
+    localFogDensityUniform,
+    localFogColorUniform,
+    isSurfaceTerrain: true,
   });
   if (pal.name === 'Glacier') {
     applyGlacierSnowShader(groundMat, {
@@ -923,7 +1046,6 @@ export function buildPlanetObject(def, sunDir) {
   let hiResGround = null;
 
   // 2) Ocean sphere (rio-gta causticLayer + dual-octave waves + Fresnel + dual-lobe specular; magma glow on volcanic worlds)
-  const horizonColor = new THREE.Color(pal.horizon);
   const zenithColor = horizonColor.clone().lerp(_zenithDeep, 0.58);
   const baseWaterColor = new THREE.Color(pal.water);
   const deepWaterColor = baseWaterColor.clone().multiplyScalar(isVolcanic ? 0.28 : 0.42);
@@ -933,18 +1055,20 @@ export function buildPlanetObject(def, sunDir) {
 
   const waterMat = new THREE.ShaderMaterial({
     transparent: true,
-    fog: true,
-    uniforms: THREE.UniformsUtils.merge([
-      THREE.UniformsLib.fog,
-      {
-        uTime: { value: 0 },
-        uRadius: { value: R + def.water },
-        uSunDir: { value: localSunDir.clone() },
-        uDeepColor: { value: deepWaterColor },
-        uShallowColor: { value: shallowWaterColor },
-        uHorizonColor: { value: horizonColor.clone() },
-      },
-    ]),
+    fog: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uRadius: { value: R + def.water },
+      uSunDir: { value: localSunDir.clone() },
+      uDeepColor: { value: deepWaterColor },
+      uShallowColor: { value: shallowWaterColor },
+      uHorizonColor: { value: horizonColor.clone() },
+      uDistantBlend: distantBlendUniform,
+      uDistantCloudTint: { value: new THREE.Color(cloudProfile.tint) },
+      uDistantCloudCover: { value: cloudProfile.coverage },
+      uLocalFogDensity: localFogDensityUniform,
+      uLocalFogColor: localFogColorUniform,
+    },
     vertexShader: PLANET_WATER_VERT,
     fragmentShader: isVolcanic ? PLANET_MAGMA_FRAG : PLANET_WATER_FRAG,
   });
@@ -1397,6 +1521,7 @@ export function buildPlanetObject(def, sunDir) {
     group,
     spinGroup,
     ground,
+    waterMat,
     ringMesh,
     ringMat,
     atmoMat,
@@ -1407,7 +1532,7 @@ export function buildPlanetObject(def, sunDir) {
     ensureDetails: buildDetails,
     syncMiningNodeVisual,
     updateMiningRespawns,
-    update(dt, playerDist) {
+    update(dt, playerDist, playerPos = null) {
       // Sync orbital position, axial spin, ocean clock, and starward light direction each frame
       group.position.set(def.position.x, def.position.y, def.position.z);
       spinGroup.rotation.y = def.spinAngle || 0;
@@ -1420,12 +1545,13 @@ export function buildPlanetObject(def, sunDir) {
       atmoMat.uniforms.uSun.value.copy(_sunTmp);
       innerAtmoMat.uniforms.uSun.value.copy(_sunTmp);
 
-      // Update AllWeatherJS volumetric cloud deck visibility & local solar terminator
+      // Update AllWeatherJS volumetric cloud deck visibility & seamless distant cloud blend
       const cloudFade = THREE.MathUtils.clamp(
         (cloudVisibleRange - playerDist) / Math.max(24, cloudVisibleRange * 0.25),
         0,
         1
       );
+      distantBlendUniform.value = 1.0 - cloudFade;
       cloudShell.mesh.visible = cloudFade > 0.01;
       if (cloudShell.mesh.visible) {
         cloudShell.syncSun(_sunTmp, def.spinAngle || 0);
@@ -1491,6 +1617,21 @@ export function buildPlanetObject(def, sunDir) {
       innerAtmoMat.uniforms.uInside.value = inside;
       innerAtmo.visible = inside > 0.005;
       atmoMat.uniforms.k.value = THREE.MathUtils.lerp(1.05, 0.72, inside);
+
+      // Apply local atmospheric aerial haze ONLY on the planet the player is actually inside
+      localFogDensityUniform.value = inside > 0.01 ? 0.0022 * inside : 0.0;
+      if (inside > 0.01) {
+        let dayAmt = 0.75;
+        if (playerPos && playerDist > 0.001) {
+          const elev =
+            ((playerPos.x - def.position.x) * _sunTmp.x +
+              (playerPos.y - def.position.y) * _sunTmp.y +
+              (playerPos.z - def.position.z) * _sunTmp.z) /
+            playerDist;
+          dayAmt = THREE.MathUtils.smoothstep(elev, -0.18, 0.25);
+        }
+        localFogColorUniform.value.copy(nightFogBase).lerp(horizonColor, dayAmt * 0.74);
+      }
     },
   };
 }
@@ -1557,7 +1698,7 @@ export class PlanetSystem {
             playerPos.z - item.def.position.z
           )
         : Infinity;
-      item.update(dt, d);
+      item.update(dt, d, playerPos);
       if (item.miningNodes.length > 0) {
         item.updateMiningRespawns(now);
       }

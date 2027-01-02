@@ -160,7 +160,7 @@ test('applyPlanetDayNight injects cheap moving cloud shadow dapple and chains cl
 
     const cacheKey = mat.customProgramCacheKey();
     assert.ok(cacheKey.includes('procedural-planet-terrain-v1'), `${label}: missing terrain shader key`);
-    assert.ok(cacheKey.includes('planet-daynight-v2'), `${label}: missing day/night cloud dapple key`);
+    assert.ok(cacheKey.includes('planet-daynight-v3'), `${label}: missing day/night distant+local shader key`);
     if (label === 'Glacier') {
       assert.ok(cacheKey.includes('glacier-snow-v1'), 'Glacier: missing snow shader key');
     }
@@ -443,4 +443,37 @@ test('PlanetSystem builds all 56 PLANET_DEFS cleanly with zero NaNs and compatib
 
   // Update tick across the entire 56-planet galaxy
   sys.update(0.016, new THREE.Vector3(0, 0, 0));
+});
+
+test('distant planets are immune to scene atmospheric fog and switch cleanly to zero-draw-call distant clouds/limb shading', () => {
+  const meadowDef = PLANET_DEFS.find((d) => d.palette.name === 'Meadow');
+  const volcanicDef = PLANET_DEFS.find((d) => d.palette.name === 'Volcanic');
+  const sunDir = new THREE.Vector3(0.4, 0.8, 0.4).normalize();
+
+  for (const def of [meadowDef, volcanicDef]) {
+    const planet = buildPlanetObject(def, sunDir);
+    assert.equal(planet.ground.material.fog, false, `${def.name}: ground must disable global scene fog`);
+    assert.equal(planet.waterMat.fog, false, `${def.name}: ocean must disable global scene fog`);
+
+    const shader = createStandardShaderPayload();
+    planet.ground.material.onBeforeCompile(shader, null);
+    assert.ok(shader.fragmentShader.includes('uDistantBlend'), 'terrain shader must inject distant cloud/phase blend');
+    assert.ok(shader.fragmentShader.includes('uLocalFogDensity'), 'terrain shader must inject local-only aerial fog');
+    assert.ok(!shader.fragmentShader.includes('_pLocalFogDensity'), 'no typo uniform name');
+
+    // Distant view: zero local fog, full distant blend (swirling cloud belts + parent-star lighting)
+    planet.update(0.016, 1200);
+    assert.equal(planet.waterMat.uniforms.uLocalFogDensity.value, 0);
+    assert.equal(planet.waterMat.uniforms.uDistantBlend.value, 1);
+
+    // Standing on surface: local fog active, distant blend smoothly off (real volumetric clouds active)
+    const surfPos = new THREE.Vector3(
+      def.position.x,
+      def.position.y + def.radius + 1.0,
+      def.position.z
+    );
+    planet.update(0.016, def.radius + 1.0, surfPos);
+    assert.ok(planet.waterMat.uniforms.uLocalFogDensity.value > 0.001);
+    assert.equal(planet.waterMat.uniforms.uDistantBlend.value, 0);
+  }
 });
