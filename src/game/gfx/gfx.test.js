@@ -191,23 +191,26 @@ test('geometryKit creates beveled slabs/prisms, crystal clusters, and merges sta
   matB.dispose();
 });
 
-test('PostPipeline constructs HalfFloat + DepthTexture + near-field SSAO + multi-mip bloom cleanly', () => {
+test('PostPipeline constructs HalfFloat + DepthTexture + near-field SSAO + quarter-res Kawase bloom cleanly', () => {
   const fakeRenderer = { capabilities: { isWebGL2: true } };
   const scene = new THREE.Scene();
   const cam = new THREE.PerspectiveCamera(56, 16 / 9, 0.1, 9600);
   const pipeline = new PostPipeline(fakeRenderer, scene, cam, { width: 1280, height: 720 });
 
-  assert.equal(pipeline.sceneTarget.samples, 4);
+  assert.equal(pipeline.sceneTarget.samples, 0);
   assert.ok(pipeline.sceneTarget.depthTexture instanceof THREE.DepthTexture);
+  assert.equal(pipeline.bloomExtractTarget.width, 320);
+  assert.equal(pipeline.bloomExtractTarget.height, 180);
   assert.equal(pipeline.aoTarget.width, 640);
   assert.equal(pipeline.aoTarget.height, 360);
   assert.equal(pipeline.uniforms.uAoEnabled.value, 1.0);
   assert.ok(pipeline.aoMaterial.fragmentShader.includes('uAoMaxDist'));
-  assert.ok(pipeline.compositeMaterial.fragmentShader.includes('textureLod(tColor, vUv, 2.4)'));
+  assert.ok(pipeline.compositeMaterial.fragmentShader.includes('texture2D(tBloom, vUv)'));
 
   pipeline.setAoEnabled(false);
   assert.equal(pipeline.uniforms.uAoEnabled.value, 0.0);
   pipeline.setSize(800, 600);
+  assert.equal(pipeline.bloomBlurTarget.width, 200);
   assert.equal(pipeline.aoTarget.width, 400);
   assert.equal(pipeline.aoTarget.height, 300);
   pipeline.dispose();

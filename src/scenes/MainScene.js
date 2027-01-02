@@ -1121,11 +1121,11 @@ export class MainScene {
         const pipeline = new PostPipeline(this.third.renderer, this.third.scene, this.third.camera, {
           width: w,
           height: h,
-          samples: 4,
+          samples: 0,
           aoEnabled: true,
-          aoMaxDist: 85.0,
-          aoStrength: 0.65,
-          bloomStrength: 0.34,
+          aoMaxDist: 68.0,
+          aoStrength: 0.62,
+          bloomStrength: 0.38,
           bloomThreshold: 0.95,
           exposure: 1.05,
         });

@@ -1,15 +1,17 @@
 /**
  * Cohesive Desktop Post-Processing Pipeline for NostrSpace.
  *
- * Inspired by Plastic Jungle's `Post` class (`src/post.ts`), adapted for
- * NostrSpace's hard-vacuum sci-fi universe (0.08..9600 depth range):
- * - Single HalfFloat 4x MSAA scene render target with DepthTexture + hardware mipmaps
- * - Pass 1: Optional strictly near-field (z < 85) half-res depth-reconstructed SSAO
- *   so spacecraft crevices, cockpits, bases, and planetary surfaces get crisp contact
- *   shading while distant planets/stars take 0 taps and suffer zero depth halos
- * - Pass 2: 3x3 depth-aware bilateral AO blur + 3-tap hardware multi-mip soft bloom
- *   (replacing 16 full-res taps) + ACES Filmic tone mapping + Cosmic Film grade +
- *   subtle lens vignette.
+ * Inspired by Plastic Jungle's `Post` class (`src/post.ts`), engineered for
+ * NostrSpace's hard-vacuum sci-fi depth range (0.08..9600) AND fast frame times
+ * on integrated/laptop GPUs:
+ * - Single HalfFloat scene render target with DepthTexture (no expensive 4x MSAA
+ *   HalfFloat resolve or full-res 10-level mipmap generation every frame)
+ * - Quarter-res (1/4 W x 1/4 H) dual-pass Kawase soft bloom (wide smooth glow
+ *   halos at ~1/16th the pixel count of full-res bloom)
+ * - Optional strictly near-field (z < 65) half-res depth-reconstructed SSAO
+ *   (6 golden-angle taps, instant raw-depth early exit for space/distant planets)
+ * - Final composite: 5-tap bilateral depth-aware AO blur + bloom combine +
+ *   single ACES Filmic tone mapping + Cosmic Film grade + subtle lens vignette.
  */
 import * as THREE from 'three';
 
@@ -26,8 +28,50 @@ const DEPTH_HELPER = /* glsl */ `
   uniform float uNear;
   uniform float uFar;
   float linearDepth(vec2 uv) {
-    float d = textureLod(tDepth, uv, 0.0).r;
+    float d = texture2D(tDepth, uv).r;
     return (uNear * uFar) / max(uFar - d * (uFar - uNear), 1e-5);
+  }
+`;
+
+const BLOOM_EXTRACT_FRAG = /* glsl */ `
+  varying vec2 vUv;
+  uniform sampler2D tColor;
+  uniform vec2 uInvRes;
+  uniform float uBloomThreshold;
+
+  vec3 softThreshold(vec3 col) {
+    float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    float soft = smoothstep(uBloomThreshold - 0.14, uBloomThreshold + 0.36, lum);
+    return min(col * soft, vec3(4.2));
+  }
+
+  void main() {
+    vec2 o = uInvRes * 1.25;
+    vec3 c = softThreshold(texture2D(tColor, vUv + vec2(-o.x, -o.y)).rgb)
+           + softThreshold(texture2D(tColor, vUv + vec2( o.x, -o.y)).rgb)
+           + softThreshold(texture2D(tColor, vUv + vec2(-o.x,  o.y)).rgb)
+           + softThreshold(texture2D(tColor, vUv + vec2( o.x,  o.y)).rgb);
+    gl_FragColor = vec4(c * 0.25, 1.0);
+  }
+`;
+
+const BLOOM_BLUR_FRAG = /* glsl */ `
+  varying vec2 vUv;
+  uniform sampler2D tBloom;
+  uniform vec2 uBloomInvRes;
+
+  void main() {
+    vec2 d = uBloomInvRes * 1.6;
+    vec3 c = texture2D(tBloom, vUv).rgb * 0.24
+           + texture2D(tBloom, vUv + vec2( d.x,  d.y)).rgb * 0.14
+           + texture2D(tBloom, vUv + vec2(-d.x,  d.y)).rgb * 0.14
+           + texture2D(tBloom, vUv + vec2( d.x, -d.y)).rgb * 0.14
+           + texture2D(tBloom, vUv + vec2(-d.x, -d.y)).rgb * 0.14
+           + texture2D(tBloom, vUv + vec2( d.x * 2.1, 0.0)).rgb * 0.05
+           + texture2D(tBloom, vUv + vec2(-d.x * 2.1, 0.0)).rgb * 0.05
+           + texture2D(tBloom, vUv + vec2(0.0,  d.y * 2.1)).rgb * 0.05
+           + texture2D(tBloom, vUv + vec2(0.0, -d.y * 2.1)).rgb * 0.05;
+    gl_FragColor = vec4(c, 1.0);
   }
 `;
 
@@ -44,13 +88,18 @@ const SSAO_FRAG = /* glsl */ `
   }
 
   void main() {
-    vec3 p = viewPosAt(vUv);
-    float z = -p.z;
-    // Strict near-field cutoff: stars, distant planets & deep space exit with 0 taps
+    float rawD = texture2D(tDepth, vUv).r;
+    if (rawD >= 0.9995) {
+      gl_FragColor = vec4(1.0, uFar, 0.0, 1.0);
+      return;
+    }
+    float z = (uNear * uFar) / max(uFar - rawD * (uFar - uNear), 1e-5);
+    // Strict near-field cutoff: stars, distant planets & deep space exit immediately
     if (z >= uAoMaxDist || z <= uNear * 1.5) {
       gl_FragColor = vec4(1.0, z, 0.0, 1.0);
       return;
     }
+    vec3 p = vec3((vUv * 2.0 - 1.0) * uProjScale * z, -z);
 
     vec3 r = viewPosAt(vUv + vec2(uInvRes.x, 0.0));
     vec3 l = viewPosAt(vUv - vec2(uInvRes.x, 0.0));
@@ -61,27 +110,27 @@ const SSAO_FRAG = /* glsl */ `
     vec3 dy = abs(t.z - p.z) < abs(b.z - p.z) ? (t - p) : (p - b);
     vec3 n = normalize(cross(dx, dy));
 
-    float radius = mix(0.55, 2.2, smoothstep(4.0, 50.0, z));
+    float radius = mix(0.52, 1.9, smoothstep(4.0, 42.0, z));
     float a0 = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
     vec2 k = min(
       vec2(radius / (z * uProjScale.x), radius / (z * uProjScale.y)) * 0.5,
-      vec2(0.075, 0.075 * (uProjScale.x / max(uProjScale.y, 0.001)))
+      vec2(0.068, 0.068 * (uProjScale.x / max(uProjScale.y, 0.001)))
     );
     vec2 dir = vec2(cos(a0), sin(a0));
     mat2 rot = mat2(-0.73736888, 0.67549029, -0.67549029, -0.73736888);
 
     float occ = 0.0;
-    for (int i = 0; i < 8; i++) {
-      float f = (float(i) + 0.5) / 8.0;
+    for (int i = 0; i < 6; i++) {
+      float f = (float(i) + 0.5) / 6.0;
       dir = rot * dir;
       vec3 v = viewPosAt(vUv + dir * k * f) - p;
       float d = length(v);
       float nd = dot(v, n) / max(d, 0.001);
-      occ += max(0.0, nd - 0.14 - z * 0.0015) * smoothstep(radius * 1.45, radius * 0.18, d);
+      occ += max(0.0, nd - 0.14 - z * 0.0016) * smoothstep(radius * 1.45, radius * 0.18, d);
     }
 
     float fade = 1.0 - smoothstep(uAoMaxDist * 0.45, uAoMaxDist, z);
-    float ao = clamp(1.0 - (occ / 8.0) * 1.85 * fade, 0.18, 1.0);
+    float ao = clamp(1.0 - (occ / 6.0) * 1.8 * fade, 0.2, 1.0);
     gl_FragColor = vec4(ao, z, 0.0, 1.0);
   }
 `;
@@ -89,13 +138,13 @@ const SSAO_FRAG = /* glsl */ `
 const COMPOSITE_FRAG = /* glsl */ `
   varying vec2 vUv;
   uniform sampler2D tColor;
+  uniform sampler2D tBloom;
   uniform sampler2D tAo;
   uniform vec2 uInvRes;
   uniform float uAoEnabled;
   uniform float uAoStrength;
   uniform float uAoMaxDist;
   uniform float uBloomStrength;
-  uniform float uBloomThreshold;
   uniform float uExposure;
   uniform float uContrast;
   uniform float uSaturation;
@@ -111,46 +160,42 @@ const COMPOSITE_FRAG = /* glsl */ `
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
   }
 
-  vec3 softThreshold(vec3 col) {
-    float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    float soft = smoothstep(uBloomThreshold - 0.14, uBloomThreshold + 0.36, lum);
-    return min(col * soft, vec3(4.2));
-  }
-
   void main() {
-    vec4 baseSample = textureLod(tColor, vUv, 0.0);
+    vec4 baseSample = texture2D(tColor, vUv);
     vec3 col = baseSample.rgb;
 
-    // Near-field bilateral depth-aware AO (0 cost for space/distant planets)
+    // Near-field 5-tap bilateral depth-aware AO (instant skip for deep space & distant planets)
     if (uAoEnabled > 0.5 && uAoStrength > 0.005) {
-      float z = linearDepth(vUv);
-      if (z < uAoMaxDist && z > uNear * 1.5) {
-        float sum = 0.0;
-        float weight = 0.0;
-        for (int y = -1; y <= 1; y++) {
-          for (int x = -1; x <= 1; x++) {
-            vec2 q = texture2D(tAo, vUv + vec2(float(x), float(y)) * uInvRes * 2.0).rg;
-            float k = 1.0 / (0.025 + abs(q.g - z) / max(z, 0.1) * 9.0);
-            sum += q.r * k;
-            weight += k;
-          }
+      float rawD = texture2D(tDepth, vUv).r;
+      if (rawD < 0.9995) {
+        float z = (uNear * uFar) / max(uFar - rawD * (uFar - uNear), 1e-5);
+        if (z < uAoMaxDist && z > uNear * 1.5) {
+          vec2 step2 = uInvRes * 2.0;
+          vec2 q0 = texture2D(tAo, vUv).rg;
+          vec2 q1 = texture2D(tAo, vUv + vec2( step2.x, 0.0)).rg;
+          vec2 q2 = texture2D(tAo, vUv + vec2(-step2.x, 0.0)).rg;
+          vec2 q3 = texture2D(tAo, vUv + vec2(0.0,  step2.y)).rg;
+          vec2 q4 = texture2D(tAo, vUv + vec2(0.0, -step2.y)).rg;
+
+          float invZ = 9.0 / max(z, 0.1);
+          float w0 = 2.0 / (0.025 + abs(q0.g - z) * invZ);
+          float w1 = 1.0 / (0.025 + abs(q1.g - z) * invZ);
+          float w2 = 1.0 / (0.025 + abs(q2.g - z) * invZ);
+          float w3 = 1.0 / (0.025 + abs(q3.g - z) * invZ);
+          float w4 = 1.0 / (0.025 + abs(q4.g - z) * invZ);
+
+          float aoAvg = (q0.r * w0 + q1.r * w1 + q2.r * w2 + q3.r * w3 + q4.r * w4)
+                      / max(w0 + w1 + w2 + w3 + w4, 0.0001);
+          float ao = mix(1.0, aoAvg, uAoStrength);
+          vec3 aoTint = mix(vec3(0.88, 0.93, 1.04), vec3(1.0), ao);
+          col *= mix(ao * ao * 0.45 + ao * 0.55, 1.0, 0.12) * aoTint;
         }
-        float ao = mix(1.0, sum / max(weight, 0.0001), uAoStrength);
-        // Cool crevice tint (subtle sci-fi shadow lift, never muddy black)
-        vec3 aoTint = mix(vec3(0.88, 0.93, 1.04), vec3(1.0), ao);
-        col *= mix(ao * ao * 0.45 + ao * 0.55, 1.0, 0.12) * aoTint;
       }
     }
 
-    // 3-tap hardware multi-mip soft bloom (replaces 16 full-res taps)
+    // Quarter-res blurred soft bloom combine (1 texture fetch per full-res pixel!)
     if (uBloomStrength > 0.005) {
-      vec3 mip1 = textureLod(tColor, vUv, 2.4).rgb;
-      vec3 mip2 = textureLod(tColor, vUv, 4.0).rgb;
-      vec3 mip3 = textureLod(tColor, vUv, 5.6).rgb;
-      vec3 bloom = softThreshold(mip1) * 0.44
-                 + softThreshold(mip2) * 0.36
-                 + softThreshold(mip3) * 0.24;
-      col += bloom * uBloomStrength;
+      col += texture2D(tBloom, vUv).rgb * uBloomStrength;
     }
 
     // Single ACES Filmic tone mapping pass
@@ -180,11 +225,11 @@ export class PostPipeline {
     {
       width = 1280,
       height = 720,
-      samples = 4,
+      samples = 0,
       aoEnabled = true,
-      aoMaxDist = 85.0,
-      aoStrength = 0.65,
-      bloomStrength = 0.34,
+      aoMaxDist = 68.0,
+      aoStrength = 0.62,
+      bloomStrength = 0.38,
       bloomThreshold = 0.95,
       exposure = 1.05,
     } = {}
@@ -197,32 +242,77 @@ export class PostPipeline {
 
     const w = Math.max(4, Math.floor(width));
     const h = Math.max(4, Math.floor(height));
+    const bw = Math.max(2, Math.ceil(w / 4));
+    const bh = Math.max(2, Math.ceil(h / 4));
     const isWebGL2 = Boolean(renderer?.capabilities?.isWebGL2);
     const msaaSamples = isWebGL2 ? Math.max(0, Math.min(4, samples)) : 0;
 
     this.sceneTarget = new THREE.WebGLRenderTarget(w, h, {
       type: THREE.HalfFloatType,
       samples: msaaSamples,
-      generateMipmaps: true,
-      minFilter: THREE.LinearMipmapLinearFilter,
+      generateMipmaps: false,
+      minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       depthTexture: new THREE.DepthTexture(w, h, THREE.UnsignedIntType),
     });
 
-    this.aoTarget = new THREE.WebGLRenderTarget(Math.max(2, Math.ceil(w / 2)), Math.max(2, Math.ceil(h / 2)), {
+    this.bloomExtractTarget = new THREE.WebGLRenderTarget(bw, bh, {
       type: THREE.HalfFloatType,
-      format: THREE.RGFormat,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       depthBuffer: false,
       stencilBuffer: false,
     });
 
+    this.bloomBlurTarget = new THREE.WebGLRenderTarget(bw, bh, {
+      type: THREE.HalfFloatType,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: false,
+      stencilBuffer: false,
+    });
+
+    this.aoTarget = new THREE.WebGLRenderTarget(
+      Math.max(2, Math.ceil(w / 2)),
+      Math.max(2, Math.ceil(h / 2)),
+      {
+        type: THREE.HalfFloatType,
+        format: THREE.RGFormat,
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        depthBuffer: false,
+        stencilBuffer: false,
+      }
+    );
+
     const sharedDepth = {
       tDepth: { value: this.sceneTarget.depthTexture },
       uNear: { value: camera?.near || 0.1 },
       uFar: { value: camera?.far || 9600 },
     };
+
+    this.bloomExtractMaterial = new THREE.ShaderMaterial({
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        tColor: { value: this.sceneTarget.texture },
+        uInvRes: { value: new THREE.Vector2(1 / w, 1 / h) },
+        uBloomThreshold: { value: bloomThreshold },
+      },
+      vertexShader: FULLSCREEN_VERT,
+      fragmentShader: BLOOM_EXTRACT_FRAG,
+    });
+
+    this.bloomBlurMaterial = new THREE.ShaderMaterial({
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        tBloom: { value: this.bloomExtractTarget.texture },
+        uBloomInvRes: { value: new THREE.Vector2(1 / bw, 1 / bh) },
+      },
+      vertexShader: FULLSCREEN_VERT,
+      fragmentShader: BLOOM_BLUR_FRAG,
+    });
 
     this.aoMaterial = new THREE.ShaderMaterial({
       depthTest: false,
@@ -243,6 +333,7 @@ export class PostPipeline {
       uniforms: {
         ...sharedDepth,
         tColor: { value: this.sceneTarget.texture },
+        tBloom: { value: this.bloomBlurTarget.texture },
         tAo: { value: this.aoTarget.texture },
         uInvRes: { value: new THREE.Vector2(1 / w, 1 / h) },
         uResolution: { value: new THREE.Vector2(w, h) },
@@ -250,11 +341,10 @@ export class PostPipeline {
         uAoStrength: { value: aoStrength },
         uAoMaxDist: { value: aoMaxDist },
         uBloomStrength: { value: bloomStrength },
-        uBloomThreshold: { value: bloomThreshold },
         uExposure: { value: exposure },
         uContrast: { value: 1.05 },
         uSaturation: { value: 1.1 },
-        uVignette: { value: 0.24 },
+        uVignette: { value: 0.22 },
       },
       vertexShader: FULLSCREEN_VERT,
       fragmentShader: COMPOSITE_FRAG,
@@ -279,8 +369,14 @@ export class PostPipeline {
     if (this._disposed) return;
     const w = Math.max(4, Math.floor(width));
     const h = Math.max(4, Math.floor(height));
+    const bw = Math.max(2, Math.ceil(w / 4));
+    const bh = Math.max(2, Math.ceil(h / 4));
     this.sceneTarget.setSize(w, h);
+    this.bloomExtractTarget.setSize(bw, bh);
+    this.bloomBlurTarget.setSize(bw, bh);
     this.aoTarget.setSize(Math.max(2, Math.ceil(w / 2)), Math.max(2, Math.ceil(h / 2)));
+    this.bloomExtractMaterial.uniforms.uInvRes.value.set(1 / w, 1 / h);
+    this.bloomBlurMaterial.uniforms.uBloomInvRes.value.set(1 / bw, 1 / bh);
     this.aoMaterial.uniforms.uInvRes.value.set(1 / w, 1 / h);
     this.compositeMaterial.uniforms.uInvRes.value.set(1 / w, 1 / h);
     this.compositeMaterial.uniforms.uResolution.value.set(w, h);
@@ -298,11 +394,20 @@ export class PostPipeline {
     this.compositeMaterial.uniforms.uNear.value = near;
     this.compositeMaterial.uniforms.uFar.value = far;
 
-    // 1. Render main 3D scene into HalfFloat MSAA target (generates hardware mipmaps on resolve)
+    // 1. Render main 3D scene into HalfFloat + Depth target
     r.setRenderTarget(this.sceneTarget);
     r.render(this.scene, cam);
 
-    // 2. Optional near-field half-res SSAO pass
+    // 2. Quarter-res bright extract + wide Kawase blur (1/16th pixel cost)
+    this._quad.material = this.bloomExtractMaterial;
+    r.setRenderTarget(this.bloomExtractTarget);
+    r.render(this._postScene, this._postCamera);
+
+    this._quad.material = this.bloomBlurMaterial;
+    r.setRenderTarget(this.bloomBlurTarget);
+    r.render(this._postScene, this._postCamera);
+
+    // 3. Optional near-field half-res SSAO pass
     if (this.aoEnabled) {
       const tanHalfFov = Math.tan(((cam.fov || 56) * Math.PI) / 360);
       this.aoMaterial.uniforms.uProjScale.value.set(tanHalfFov * (cam.aspect || 1), tanHalfFov);
@@ -311,7 +416,7 @@ export class PostPipeline {
       r.render(this._postScene, this._postCamera);
     }
 
-    // 3. Final bilateral AO + multi-mip bloom + ACES + grade composite to screen
+    // 4. Final 5-tap bilateral AO + bloom + ACES + Cosmic Film composite to screen
     this._quad.material = this.compositeMaterial;
     r.setRenderTarget(null);
     r.render(this._postScene, this._postCamera);
@@ -322,7 +427,11 @@ export class PostPipeline {
     this._disposed = true;
     this.sceneTarget?.depthTexture?.dispose?.();
     this.sceneTarget?.dispose?.();
+    this.bloomExtractTarget?.dispose?.();
+    this.bloomBlurTarget?.dispose?.();
     this.aoTarget?.dispose?.();
+    this.bloomExtractMaterial?.dispose?.();
+    this.bloomBlurMaterial?.dispose?.();
     this.aoMaterial?.dispose?.();
     this.compositeMaterial?.dispose?.();
     this._quad?.geometry?.dispose?.();
