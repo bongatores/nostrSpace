@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createAnimaCreatureVisual, preloadBiomeWildlifePack } from './AnimaWildlife.js';
+import { createAlienCreatureVisual, normalizeAlienBiomeName } from './AlienWildlife.js';
 import {
   anyTangent,
   glideOnSphere,
@@ -110,27 +110,27 @@ export function classifyNostrWildlife(event) {
   };
 }
 
-/** Biome-specific passive and hostile creature rosters for all 7 planets. */
+/** Biome-specific passive and hostile alien creature rosters for all 7 planets. */
 export const BIOME_WILDLIFE = {
   Meadow: {
     passive: {
-      name: 'Clover Grazer',
+      name: 'Lumen Strider',
       archetype: 'grazer',
-      body: 0x68b058,
-      accent: 0xeef2b6,
-      detail: 0x3f8f4f,
-      eye: 0x162418,
+      body: 0x62cf96,
+      accent: 0x38f9ff,
+      detail: 0xc2f8df,
+      eye: 0xa5f3fc,
       hitRadius: 0.46,
       hopAmp: 0.04,
       baseAlt: 0,
     },
     hostile: {
-      name: 'Briar Stalker',
+      name: 'Thorn Stalker',
       archetype: 'prowler',
-      body: 0x223829,
-      accent: 0x7a1f36,
+      body: 0x1b382a,
+      accent: 0x9f1d42,
       detail: 0x3a2029,
-      eye: 0xfb4d6d,
+      eye: 0xff2a55,
       hitRadius: 0.5,
       hopAmp: 0.05,
       baseAlt: 0,
@@ -138,12 +138,12 @@ export const BIOME_WILDLIFE = {
   },
   Rust: {
     passive: {
-      name: 'Ochre Strider',
+      name: 'Carapace Drifter',
       archetype: 'runner',
-      body: 0xd47b45,
-      accent: 0xf2c98a,
-      detail: 0x8f432c,
-      eye: 0x1c1917,
+      body: 0xcc6e3c,
+      accent: 0xfbbf24,
+      detail: 0x7d3b22,
+      eye: 0xfde68a,
       hitRadius: 0.44,
       hopAmp: 0.055,
       baseAlt: 0,
@@ -151,10 +151,10 @@ export const BIOME_WILDLIFE = {
     hostile: {
       name: 'Slag Ravager',
       archetype: 'brute',
-      body: 0x42221e,
-      accent: 0xd9532f,
+      body: 0x3a1e1a,
+      accent: 0xc24924,
       detail: 0x6b3026,
-      eye: 0xff5a36,
+      eye: 0xff5a1f,
       hitRadius: 0.54,
       hopAmp: 0.035,
       baseAlt: 0,
@@ -162,23 +162,23 @@ export const BIOME_WILDLIFE = {
   },
   Glacier: {
     passive: {
-      name: 'Frost Stag',
+      name: 'Cryo Stag',
       archetype: 'stag',
-      body: 0xcce8f4,
-      accent: 0x7ed4f7,
-      detail: 0xf1f5f9,
-      eye: 0x0f172a,
+      body: 0xd4eef9,
+      accent: 0x7ee8ff,
+      detail: 0x5c8db5,
+      eye: 0xbae6fd,
       hitRadius: 0.48,
       hopAmp: 0.045,
       baseAlt: 0,
     },
     hostile: {
-      name: 'Rime Fang',
+      name: 'Rime Wraith',
       archetype: 'prowler',
-      body: 0x1e2c44,
-      accent: 0x67a9d9,
-      detail: 0x364f70,
-      eye: 0xfb4d6d,
+      body: 0x2a4569,
+      accent: 0x96cceb,
+      detail: 0xa5f3fc,
+      eye: 0xf43f97,
       hitRadius: 0.5,
       hopAmp: 0.05,
       baseAlt: 0,
@@ -186,23 +186,23 @@ export const BIOME_WILDLIFE = {
   },
   Volcanic: {
     passive: {
-      name: 'Magma Turtle',
+      name: 'Magma Shellback',
       archetype: 'turtle',
-      body: 0x46393c,
-      accent: 0xf59e0b,
-      detail: 0x6e4f3a,
-      eye: 0x1a1110,
+      body: 0x2c2228,
+      accent: 0xff6b1a,
+      detail: 0x453030,
+      eye: 0xfbbf24,
       hitRadius: 0.48,
       hopAmp: 0.015,
       baseAlt: 0,
     },
     hostile: {
-      name: 'Cinder Hound',
+      name: 'Pyro Hound',
       archetype: 'hound',
-      body: 0x22171b,
-      accent: 0xf97316,
-      detail: 0x4a2420,
-      eye: 0xff3b3b,
+      body: 0x22171d,
+      accent: 0xff4d12,
+      detail: 0x6b281c,
+      eye: 0xff3b1f,
       hitRadius: 0.5,
       hopAmp: 0.05,
       baseAlt: 0,
@@ -210,12 +210,12 @@ export const BIOME_WILDLIFE = {
   },
   Amethyst: {
     passive: {
-      name: 'Crystal Hopper',
+      name: 'Prism Hopper',
       archetype: 'hopper',
-      body: 0x9362cc,
-      accent: 0x5cf2ff,
-      detail: 0xdbc7ff,
-      eye: 0x1e1333,
+      body: 0x8f5fd8,
+      accent: 0x4ef6ff,
+      detail: 0xd9c3ff,
+      eye: 0xa5f3fc,
       hitRadius: 0.43,
       hopAmp: 0.24,
       baseAlt: 0,
@@ -223,10 +223,10 @@ export const BIOME_WILDLIFE = {
     hostile: {
       name: 'Void Mantis',
       archetype: 'mantis',
-      body: 0x231438,
-      accent: 0xe11d74,
-      detail: 0x42215c,
-      eye: 0xfb4d6d,
+      body: 0x24133d,
+      accent: 0xb81a72,
+      detail: 0x8b5cf6,
+      eye: 0xff2a85,
       hitRadius: 0.49,
       hopAmp: 0.04,
       baseAlt: 0,
@@ -234,12 +234,12 @@ export const BIOME_WILDLIFE = {
   },
   Oceanic: {
     passive: {
-      name: 'Reef Glider',
+      name: 'Tide Manta',
       archetype: 'glider',
-      body: 0x2db8ab,
-      accent: 0xf48fb1,
-      detail: 0xa5f3fc,
-      eye: 0x0c2d3a,
+      body: 0x2ec4b6,
+      accent: 0xf4a3c0,
+      detail: 0x5eead4,
+      eye: 0xa5f3fc,
       hitRadius: 0.48,
       hopAmp: 0.08,
       baseAlt: 0.26,
@@ -247,10 +247,10 @@ export const BIOME_WILDLIFE = {
     hostile: {
       name: 'Abyssal Lurker',
       archetype: 'lurker',
-      body: 0x14263b,
-      accent: 0xff5370,
-      detail: 0x254463,
-      eye: 0xfb4d6d,
+      body: 0x132c45,
+      accent: 0xd4385c,
+      detail: 0x22d3ee,
+      eye: 0xff3b6b,
       hitRadius: 0.52,
       hopAmp: 0.035,
       baseAlt: 0.02,
@@ -258,23 +258,23 @@ export const BIOME_WILDLIFE = {
   },
   Desert: {
     passive: {
-      name: 'Sand Runner',
+      name: 'Dune Skitterer',
       archetype: 'runner',
-      body: 0xe6b55c,
+      body: 0xe3b359,
       accent: 0xfef08a,
-      detail: 0xb46930,
-      eye: 0x291a0d,
+      detail: 0xa8552a,
+      eye: 0xfef08a,
       hitRadius: 0.44,
       hopAmp: 0.055,
       baseAlt: 0,
     },
     hostile: {
-      name: 'Dune Scorpion',
+      name: 'Sand Wyrm',
       archetype: 'scorpion',
-      body: 0x3b2319,
-      accent: 0xf59e0b,
-      detail: 0x5c3624,
-      eye: 0xfb4d6d,
+      body: 0x4b2b1a,
+      accent: 0xc97f2e,
+      detail: 0xff6a00,
+      eye: 0xff3355,
       hitRadius: 0.52,
       hopAmp: 0.02,
       baseAlt: 0,
@@ -342,8 +342,10 @@ function rotateAroundAxis(v, axis, angle, out) {
 }
 
 function disposeCreatureMaterials(creature) {
-  if (creature?.animaVisual) {
-    creature.animaVisual.dispose();
+  const visual = creature?.alienVisual || creature?.animaVisual;
+  if (visual) {
+    visual.dispose();
+    creature.alienVisual = null;
     creature.animaVisual = null;
   }
   if (!creature?.materials) return;
@@ -786,6 +788,59 @@ function buildCreatureMesh(spec, isHostile, isGolden) {
   };
 }
 
+function buildCreatureShell(isHostile, isGolden) {
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  bodyGroup.visible = false;
+  root.add(bodyGroup);
+
+  const materials = [];
+  let threatRing = null;
+
+  if (isHostile) {
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: HOSTILE_RING_COLOR,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    materials.push(ringMat);
+    threatRing = new THREE.Mesh(GEO.ringHostile, ringMat);
+    threatRing.position.y = 0.035;
+    root.add(threatRing);
+  } else if (isGolden) {
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: GOLDEN_RING_COLOR,
+      transparent: true,
+      opacity: 0.48,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    materials.push(ringMat);
+    threatRing = new THREE.Mesh(GEO.ringGolden, ringMat);
+    threatRing.position.y = 0.035;
+    root.add(threatRing);
+  }
+
+  return {
+    mesh: root,
+    materials,
+    parts: {
+      bodyGroup,
+      legs: [],
+      wings: [],
+      pincers: [],
+      head: null,
+      tail: null,
+      stinger: null,
+      threatRing,
+      flashMaterials: [],
+      baseEmissives: [],
+    },
+  };
+}
+
 /**
  * Manages biome-specific passive, golden (Zap), and hostile procedural 3D wildlife
  * on the active spherical planet, spawned from live Nostr actions.
@@ -813,15 +868,6 @@ export class PlanetWildlifeManager {
     this.clear();
     this.planet = planetDef;
     const now = performance.now();
-    const biomeName = planetDef.palette?.name || 'Meadow';
-    const targetPlanetId = planetDef.id;
-
-    // Lazily preload the biome's AnimaJS GLB pack(s) and hot-swap any spawned creatures
-    preloadBiomeWildlifePack(biomeName).then(() => {
-      if (this.planet && this.planet.id === targetPlanetId) {
-        this._upgradeCreaturesToAnima();
-      }
-    });
 
     // Seed up to 4 creatures from buffered dedicated wildlife Nostr events (newest first)
     let seeded = 0;
@@ -853,7 +899,8 @@ export class PlanetWildlifeManager {
     if (eventId && this._seenIds.has(eventId)) return null;
 
     const stats = classifyNostrWildlife(event);
-    const biomeName = this.planet.palette?.name || 'Meadow';
+    const rawBiomeName = this.planet.palette?.name || 'Meadow';
+    const biomeName = normalizeAlienBiomeName(rawBiomeName);
     const biomeSet = BIOME_WILDLIFE[biomeName] || BIOME_WILDLIFE.Meadow;
     const spec = stats.hostile ? biomeSet.hostile : biomeSet.passive;
     const isOceanic = biomeName === 'Oceanic';
@@ -870,7 +917,15 @@ export class PlanetWildlifeManager {
     rotateAroundAxis(t, up, angle, forward);
     tangentOnSphere(up, forward);
 
-    const built = buildCreatureMesh(spec, stats.hostile, stats.rare);
+    const phase = r() * Math.PI * 2;
+    const alienVisual = createAlienCreatureVisual(
+      rawBiomeName,
+      stats.hostile ? 'hostile' : 'passive',
+      { rare: stats.rare, scale: 1, phase }
+    );
+    const built = alienVisual
+      ? buildCreatureShell(stats.hostile, stats.rare)
+      : buildCreatureMesh(spec, stats.hostile, stats.rare);
     const name = stats.rare ? `Golden ${spec.name}` : spec.name;
 
     const creature = {
@@ -878,6 +933,7 @@ export class PlanetWildlifeManager {
       eventKind: event?.kind ?? 7,
       pubkey: event?.pubkey ?? null,
       name,
+      species: alienVisual?.species || spec.archetype,
       biome: biomeName,
       archetype: spec.archetype,
       role: stats.role,
@@ -896,7 +952,7 @@ export class PlanetWildlifeManager {
       forward,
       worldPos: new THREE.Vector3(),
       worldUp: new THREE.Vector3(0, 1, 0),
-      phase: r() * Math.PI * 2,
+      phase,
       wanderTimer: 1.5 + r() * 3.5,
       turnRate: (r() - 0.5) * 0.7,
       lastAttackAt: -Infinity,
@@ -907,6 +963,7 @@ export class PlanetWildlifeManager {
       mesh: built.mesh,
       materials: built.materials,
       parts: built.parts,
+      alienVisual: null,
       animaVisual: null,
       _moveSpeed: stats.speed * 0.42,
       _chasing: false,
@@ -915,21 +972,27 @@ export class PlanetWildlifeManager {
     if (eventId) this._seenIds.add(eventId);
     if (!force) this._nextSpawnAt = now + this.spawnCooldownMs;
     this._syncCreatureTransform(creature, 0);
-    this._attachAnimaVisual(creature);
+    if (alienVisual) {
+      this._attachAlienVisual(creature, alienVisual);
+    }
     this.scene?.add(creature.mesh);
     this.creatures.push(creature);
     return creature;
   }
 
-  _attachAnimaVisual(creature) {
-    if (!creature || creature.animaVisual) return false;
-    const visual = createAnimaCreatureVisual(
-      creature.biome,
-      creature.hostile ? 'hostile' : 'passive',
-      { rare: creature.rare, scale: 1, phase: creature.phase }
-    );
+  _attachAlienVisual(creature, prebuiltVisual = null) {
+    if (!creature || creature.alienVisual) return false;
+    const visual =
+      prebuiltVisual ||
+      createAlienCreatureVisual(
+        creature.biome,
+        creature.hostile ? 'hostile' : 'passive',
+        { rare: creature.rare, scale: 1, phase: creature.phase }
+      );
     if (!visual) return false;
+    creature.alienVisual = visual;
     creature.animaVisual = visual;
+    creature.species = visual.species;
     if (creature.parts?.bodyGroup) {
       creature.parts.bodyGroup.visible = false;
     }
@@ -941,12 +1004,6 @@ export class PlanetWildlifeManager {
       hitFlash: Boolean(creature.flashing),
     });
     return true;
-  }
-
-  _upgradeCreaturesToAnima() {
-    for (let i = 0; i < this.creatures.length; i += 1) {
-      this._attachAnimaVisual(this.creatures[i]);
-    }
   }
 
   _pickSpawnNormal(r, playerLocalUp, isOceanic) {
@@ -1032,7 +1089,7 @@ export class PlanetWildlifeManager {
     _wUpVec.set(wUp.x, wUp.y, wUp.z).normalize();
     _wFwdVec.set(wFwd.x, wFwd.y, wFwd.z).normalize();
 
-    const effectiveAlt = c.animaVisual ? 0 : c.baseAlt;
+    const effectiveAlt = c.alienVisual || c.animaVisual ? 0 : c.baseAlt;
     const rad = def.radius + planetGround(def, c.up) + effectiveAlt + hopOffset;
     c.worldUp.copy(_wUpVec);
     c.worldPos.set(
@@ -1270,7 +1327,7 @@ export class PlanetWildlifeManager {
       let hopOffset = 0;
 
       const { bodyGroup, legs, wings, pincers, head, tail, stinger, threatRing } = c.parts;
-      if (c.animaVisual) {
+      if (c.alienVisual || c.animaVisual) {
         if (threatRing) {
           const pulse = 0.92 + Math.sin(now * (c.hostile ? 0.007 : 0.004) + i) * 0.1;
           threatRing.scale.set(pulse, 1, pulse);
@@ -1387,8 +1444,9 @@ export class PlanetWildlifeManager {
     for (let i = 0; i < this.creatures.length; i += 1) {
       const c = this.creatures[i];
       this._syncCreatureTransform(c, c._hopOffset || 0);
-      if (c.animaVisual) {
-        c.animaVisual.update(stepDt, {
+      const visual = c.alienVisual || c.animaVisual;
+      if (visual) {
+        visual.update(stepDt, {
           speed: c._moveSpeed || c.speed * 0.42,
           chasing: Boolean(c._chasing),
           hitFlash: now < c.hitFlashUntil,
@@ -1448,9 +1506,10 @@ export class PlanetWildlifeManager {
     creature.hp -= amount;
     creature.hitFlashUntil = now + 140;
     creature.lastHitAt = now;
-    if (creature.animaVisual) {
+    const visual = creature.alienVisual || creature.animaVisual;
+    if (visual) {
       creature.flashing = true;
-      creature.animaVisual.update(0, {
+      visual.update(0, {
         speed: creature._moveSpeed || creature.speed * 0.42,
         chasing: Boolean(creature._chasing),
         hitFlash: true,
