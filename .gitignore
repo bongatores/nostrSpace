@@ -40,3 +40,4 @@ thegraph/node_modules
 
 # build output
 /dist
+/demo

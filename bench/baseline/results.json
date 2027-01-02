@@ -1,0 +1,99 @@
+{
+  "label": "baseline",
+  "url": "http://localhost:5173/?demo=1",
+  "errors": [
+    "Failed to load resource: the server responded with a status of 504 (Outdated Optimize Dep)"
+  ],
+  "results": {
+    "galaxy": {
+      "frameMsAvg": 348.88,
+      "frameMsP95": 366.7,
+      "frameMsMax": 383.4,
+      "drawCalls": 914,
+      "triangles": 359937,
+      "geometries": 133,
+      "textures": 15,
+      "programs": 55
+    },
+    "starship": {
+      "frameMsAvg": 578.45,
+      "frameMsP95": 733.2,
+      "frameMsMax": 733.4,
+      "drawCalls": 1749,
+      "triangles": 661541,
+      "geometries": 306,
+      "textures": 21,
+      "programs": 93
+    },
+    "combat": {
+      "frameMsAvg": 434.15,
+      "frameMsP95": 583.4,
+      "frameMsMax": 633.2,
+      "drawCalls": 1320,
+      "triangles": 475598,
+      "geometries": 347,
+      "textures": 22,
+      "programs": 113
+    },
+    "reentry": {
+      "frameMsAvg": 523.17,
+      "frameMsP95": 783.3,
+      "frameMsMax": 999.9,
+      "drawCalls": 474,
+      "triangles": 442213,
+      "geometries": 362,
+      "textures": 22,
+      "programs": 115
+    },
+    "planet": {
+      "frameMsAvg": 653.86,
+      "frameMsP95": 816.7,
+      "frameMsMax": 850,
+      "drawCalls": 275,
+      "triangles": 308939,
+      "geometries": 455,
+      "textures": 26,
+      "programs": 123
+    },
+    "turret": {
+      "frameMsAvg": 324.15,
+      "frameMsP95": 383.4,
+      "frameMsMax": 449.9,
+      "drawCalls": 1021,
+      "triangles": 398464,
+      "geometries": 479,
+      "textures": 22,
+      "programs": 123
+    },
+    "apoc_volcanic": {
+      "frameMsAvg": 268.32,
+      "frameMsP95": 400,
+      "frameMsMax": 466.6,
+      "drawCalls": 366,
+      "triangles": 292102,
+      "geometries": 459,
+      "textures": 22,
+      "programs": 127
+    },
+    "apoc_glacier_night": {
+      "frameMsAvg": 609.28,
+      "frameMsP95": 733.3,
+      "frameMsMax": 750,
+      "drawCalls": 270,
+      "triangles": 275848,
+      "geometries": 554,
+      "textures": 23,
+      "programs": 131
+    },
+    "apoc_station_siege": {
+      "frameMsAvg": 387.21,
+      "frameMsP95": 416.7,
+      "frameMsMax": 433.4,
+      "drawCalls": 1973,
+      "triangles": 478143,
+      "geometries": 576,
+      "textures": 23,
+      "programs": 133
+    }
+  }
+}

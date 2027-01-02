@@ -1263,6 +1263,8 @@ export class MainScene {
           ready: true,
           setupShot: (name) => this.demoDirector.setupShot(name),
           step: (dt) => this.demoDirector.step(dt),
+          // Benchmark hook (tools/bench.mjs): renderer.info and the composer's pixel size
+          renderer: this.third.renderer,
         };
       }
     } else {
