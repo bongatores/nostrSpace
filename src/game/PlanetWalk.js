@@ -44,6 +44,7 @@ export class PlanetWalk {
     this._worldUp = new THREE.Vector3(0, 1, 0);
     this._worldForward = new THREE.Vector3(0, 0, 1);
     this.altitude = 0; // height above local ground
+    this.deckOffset = 0; // walkable height above graded terrain on planetary base decks/ramps
     this.vy = 0; // radial vertical velocity
     this.pitch = 0.24; // camera pitch angle
     this.speed = 0;
@@ -172,6 +173,7 @@ export class PlanetWalk {
     tangentOnSphere(this.up, this.forward);
 
     this.altitude = 0;
+    this.deckOffset = 0;
     this.vy = 0;
     this.pitch = 0.24;
     this.speed = 0;
@@ -184,6 +186,7 @@ export class PlanetWalk {
     this.active = true;
     this.planet = planetDef;
     this._getSurfaceProps = options?.getSurfaceProps || null;
+    this._getDeckElevation = options?.getDeckElevation || null;
 
     this.up.set(astronautLocalDir.x, astronautLocalDir.y, astronautLocalDir.z).normalize();
     this.parkedLocalDir.set(shipLocalDir.x, shipLocalDir.y, shipLocalDir.z).normalize();
@@ -197,6 +200,7 @@ export class PlanetWalk {
     tangentOnSphere(this.up, this.forward);
 
     this.altitude = 0;
+    this.deckOffset = 0;
     this.vy = 0;
     this.pitch = 0.24;
     this.speed = 0;
@@ -222,7 +226,9 @@ export class PlanetWalk {
     this.muzzle = null;
     this.landingBeacon = null;
     this.recoil = 0;
+    this.deckOffset = 0;
     this._getSurfaceProps = null;
+    this._getDeckElevation = null;
   }
 
   triggerRecoil() {
@@ -312,7 +318,7 @@ export class PlanetWalk {
   }
 
   /** input: { x: right, z: forward, run, jump } */
-  update(dt, input, surfaceProps = null) {
+  update(dt, input, surfaceProps = null, deckElevationFn = null) {
     if (!this.active || !this.planet) return;
     const def = this.planet;
 
@@ -349,12 +355,16 @@ export class PlanetWalk {
       this.vy = 0;
     }
 
+    const deckFn = deckElevationFn || this._getDeckElevation;
     const props =
       surfaceProps ?? (this._getSurfaceProps ? this._getSurfaceProps(def.id) : null);
     if (props && props.length > 0) {
-      resolveSurfacePropCollisions(this.up, this.altitude, def, props);
+      const effectiveAlt = this.altitude + (deckFn ? deckFn(this.up) : this.deckOffset);
+      resolveSurfacePropCollisions(this.up, effectiveAlt, def, props);
       tangentOnSphere(this.up, this.forward);
     }
+
+    this.deckOffset = deckFn ? Math.max(0, Number(deckFn(this.up)) || 0) : 0;
 
     this.syncTransform();
     if (dt > 0.0001) {
@@ -379,7 +389,7 @@ export class PlanetWalk {
     this._worldUp.set(wUp.x, wUp.y, wUp.z).normalize();
     this._worldForward.set(wFwd.x, wFwd.y, wFwd.z).normalize();
 
-    const rad = def.radius + planetGround(def, this.up) + this.altitude;
+    const rad = def.radius + planetGround(def, this.up) + this.deckOffset + this.altitude;
     this.worldPos.set(
       def.position.x + this._worldUp.x * rad,
       def.position.y + this._worldUp.y * rad,

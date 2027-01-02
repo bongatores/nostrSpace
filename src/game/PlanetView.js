@@ -18,6 +18,7 @@ import { createRockyPlanetMaterial } from './SurfaceShaders.js';
 import {
   PLANET_DEFS,
   anyTangent,
+  getPlanetBaseSiteBlend,
   noise3D,
   planetHeight,
   rng,
@@ -905,6 +906,9 @@ function buildTerrainGeo(def, detail) {
   const tmp = new THREE.Color();
   const coolRock = new THREE.Color(pal.rock ?? 0x7b828a).lerp(_slateCool, 0.22);
   const coastalBright = new THREE.Color(pal.sand ?? 0xe8cf94).lerp(_coastalIvory, isVolcanic ? 0.08 : 0.34);
+  const sitePadColor = new THREE.Color(pal.rock ?? 0x7b828a).lerp(_slateCool, 0.42).multiplyScalar(0.86);
+  const siteBermColor = new THREE.Color(pal.sand ?? pal.rock ?? 0x8b7e74).lerp(coolRock, 0.52).multiplyScalar(0.84);
+  const hasBaseSites = Array.isArray(def.baseSites) && def.baseSites.length > 0;
 
   for (let i = 0; i < vertCount; i += 1) {
     const ux = unitDirs[i * 3];
@@ -957,6 +961,18 @@ function buildTerrainGeo(def, detail) {
     const coastHighlight = Math.exp(-(coastDist * coastDist)) * (1.0 - slopeMask * 0.65);
     if (coastHighlight > 0.001) {
       col.lerp(coastalBright, coastHighlight * (isVolcanic ? 0.10 : 0.22));
+    }
+
+    // Construction-site compacted gravel pad & cut-and-fill embankment soil grading
+    if (hasBaseSites) {
+      q.set(ux, uy, uz);
+      const siteBlend = getPlanetBaseSiteBlend(def, q);
+      if (siteBlend.slopeFactor > 0.001) {
+        col.lerp(siteBermColor, siteBlend.slopeFactor * 0.46);
+      }
+      if (siteBlend.padFactor > 0.001) {
+        col.lerp(sitePadColor, siteBlend.padFactor * 0.62);
+      }
     }
 
     col.multiplyScalar(1 + fine * 0.075);
@@ -1158,11 +1174,147 @@ export function buildPlanetObject(def, sunDir) {
   let detailGroup = null;
   let weedsGroup = null;
   let rocksGroup = null;
+  let treeLeafMesh = null;
+  let treeTrunkMesh = null;
   let label = null;
   let crystalMesh = null;
   const surfaceProps = [];
+  const weedEntries = [];
   const miningNodes = [];
   const miningProfile = getPlanetMiningProfile(def);
+
+  const isInsideBaseSiteClearZone = (dir, extraMargin = 0.85) => {
+    const sites = def.baseSites;
+    if (!sites || sites.length === 0) return false;
+    for (let i = 0; i < sites.length; i += 1) {
+      const s = sites[i];
+      const dot = THREE.MathUtils.clamp(
+        dir.x * s.dir.x + dir.y * s.dir.y + dir.z * s.dir.z,
+        -1,
+        1
+      );
+      if (Math.acos(dot) * R < s.innerRadius + extraMargin) return true;
+    }
+    return false;
+  };
+
+  const syncPropsToBaseSites = () => {
+    if (!detailGroup) return;
+    let treesDirty = false;
+    let rocksDirty = false;
+    let crystalsDirty = false;
+    const now = Date.now();
+
+    for (let i = 0; i < surfaceProps.length; i += 1) {
+      const prop = surfaceProps[i];
+      const cleared = isInsideBaseSiteClearZone(prop.dir, prop.kind === 'crystal' ? 0.45 : 0.85);
+      const h = planetHeight(def, prop.dir);
+      const sink =
+        prop.kind === 'rock'
+          ? 0.12 * propScale
+          : (0.12 + (prop.slope || 0) * 0.45) * propScale;
+      const nextBaseH = R + h - sink;
+      const changed = prop._clearedBySite !== cleared || Math.abs(prop.baseH - nextBaseH) > 1e-4;
+      if (!changed) continue;
+
+      prop._clearedBySite = cleared;
+      prop.baseH = nextBaseH;
+
+      if (prop.kind === 'tree' && treeLeafMesh) {
+        standMatrix(prop.dir, prop.tangent, prop.baseH, cleared ? 0 : prop.scale, _m4);
+        treeLeafMesh.setMatrixAt(prop.index, _m4);
+        if (treeTrunkMesh) treeTrunkMesh.setMatrixAt(prop.index, _m4);
+        treesDirty = true;
+      } else if (prop.kind === 'rock' && rocksGroup) {
+        const rMesh = rocksGroup.children[prop.variant];
+        if (rMesh) {
+          if (cleared) {
+            standMatrix(prop.dir, prop.tangent, prop.baseH, 0, _m4);
+          } else {
+            standRockMatrix(
+              prop.dir,
+              prop.tangent,
+              prop.baseH,
+              prop.sx,
+              prop.sy,
+              prop.sz,
+              prop.yaw,
+              prop.tiltX,
+              prop.tiltZ,
+              _m4
+            );
+          }
+          rMesh.setMatrixAt(prop.index, _m4);
+          rocksDirty = true;
+        }
+      } else if (prop.kind === 'crystal' && crystalMesh) {
+        const depleted = Boolean(prop.depletedUntil && prop.depletedUntil > now);
+        if (cleared || depleted) {
+          standMatrix(prop.dir, prop.tangent, prop.baseH, 0, _m4);
+          prop._visualHidden = true;
+        } else {
+          const hpFrac = prop.maxHp > 0 ? Math.max(0.45, Math.min(1, prop.hp / prop.maxHp)) : 1;
+          standMatrix(prop.dir, prop.tangent, prop.baseH, prop.scale * (0.72 + 0.28 * hpFrac), _m4);
+          prop._visualHidden = false;
+        }
+        crystalMesh.setMatrixAt(prop.index, _m4);
+        crystalsDirty = true;
+      }
+    }
+
+    if (treesDirty && treeLeafMesh) {
+      treeLeafMesh.instanceMatrix.needsUpdate = true;
+      if (treeTrunkMesh) treeTrunkMesh.instanceMatrix.needsUpdate = true;
+    }
+    if (rocksDirty && rocksGroup) {
+      for (let i = 0; i < rocksGroup.children.length; i += 1) {
+        rocksGroup.children[i].instanceMatrix.needsUpdate = true;
+      }
+    }
+    if (crystalsDirty && crystalMesh) {
+      crystalMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    if (weedsGroup && weedEntries.length > 0) {
+      let weedsDirty = false;
+      for (let i = 0; i < weedEntries.length; i += 1) {
+        const w = weedEntries[i];
+        const cleared = isInsideBaseSiteClearZone(w.dir, 0.95);
+        const h = planetHeight(def, w.dir);
+        const nextBaseH = R + h - (0.06 + (w.slope || 0) * 0.22) * propScale;
+        if (w._clearedBySite === cleared && Math.abs(w.baseH - nextBaseH) <= 1e-4) continue;
+        w._clearedBySite = cleared;
+        w.baseH = nextBaseH;
+        const wMesh = weedsGroup.children[w.poolIndex];
+        if (wMesh) {
+          standMatrix(w.dir, w.tangent, w.baseH, cleared ? 0 : w.scale, _m4);
+          wMesh.setMatrixAt(w.index, _m4);
+          weedsDirty = true;
+        }
+      }
+      if (weedsDirty) {
+        for (let i = 0; i < weedsGroup.children.length; i += 1) {
+          weedsGroup.children[i].instanceMatrix.needsUpdate = true;
+        }
+      }
+    }
+  };
+
+  const rebuildTerrain = () => {
+    const nextOrbital = buildTerrainGeo(def, 12);
+    const prevOrbital = ground.geometry;
+    ground.geometry = nextOrbital;
+    prevOrbital?.dispose?.();
+
+    if (hiResGround) {
+      const nextHiRes = buildTerrainGeo(def, 32);
+      const prevHiRes = hiResGround.geometry;
+      hiResGround.geometry = nextHiRes;
+      prevHiRes?.dispose?.();
+    }
+
+    syncPropsToBaseSites();
+  };
 
   const applyDistanceThinning = (container, visible, keepFrac) => {
     if (!container) return;
@@ -1396,6 +1548,7 @@ export function buildPlanetObject(def, sunDir) {
     );
     leafMesh.name = 'planet-tree-leaves';
     leafMesh.userData.floraArchetype = floraProfile.archetype;
+    treeLeafMesh = leafMesh;
     if (trunkGeo && leafMesh.count > 0) {
       const trunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, leafMesh.count);
       trunkMesh.name = 'planet-tree-trunks';
@@ -1408,6 +1561,7 @@ export function buildPlanetObject(def, sunDir) {
       trunkMesh.count = leafMesh.count;
       trunkMesh.userData.fullCount = leafMesh.count;
       trunkMesh.instanceMatrix.needsUpdate = true;
+      treeTrunkMesh = trunkMesh;
       detailGroup.add(trunkMesh);
     }
 
@@ -1475,6 +1629,12 @@ export function buildPlanetObject(def, sunDir) {
           variant: v,
           baseH,
           scale: baseScale,
+          sx,
+          sy,
+          sz,
+          yaw,
+          tiltX,
+          tiltZ,
           index: rCount,
         });
         rCount += 1;
@@ -1538,6 +1698,16 @@ export function buildPlanetObject(def, sunDir) {
           const s = (0.75 + r() * 0.65) * propScale;
           const baseH = R + h - (0.06 + wSlope * 0.22) * propScale;
           wMesh.setMatrixAt(wCount, standMatrix(p, t, baseH, s, _m4));
+          weedEntries.push({
+            dir: { x: p.x, y: p.y, z: p.z },
+            tangent: { x: t.x, y: t.y, z: t.z },
+            scale: s,
+            slope: wSlope,
+            baseH,
+            poolIndex: g,
+            index: wCount,
+            _clearedBySite: false,
+          });
           wCount += 1;
         }
         wMesh.count = wCount;
@@ -1550,6 +1720,9 @@ export function buildPlanetObject(def, sunDir) {
     }
 
     spinGroup.add(detailGroup);
+    if (Array.isArray(def.baseSites) && def.baseSites.length > 0) {
+      syncPropsToBaseSites();
+    }
 
     if (!label && typeof document !== 'undefined') {
       const isEnemyBase = def.id === 'brimstone';
@@ -1579,6 +1752,8 @@ export function buildPlanetObject(def, sunDir) {
     miningNodes,
     miningProfile,
     ensureDetails: buildDetails,
+    rebuildTerrain,
+    syncPropsToBaseSites,
     syncMiningNodeVisual,
     updateMiningRespawns,
     update(dt, playerDist, playerPos = null) {
@@ -1726,6 +1901,13 @@ export class PlanetSystem {
     if (!item) return;
     item.ensureDetails();
     item.syncMiningNodeVisual(node, now);
+  }
+
+  /** Rebuilds terrain meshes and clears overlapping props for any graded base sites on `planetId`. */
+  syncBaseSites(planetId) {
+    const item = this._getItem(planetId);
+    if (!item) return;
+    item.rebuildTerrain();
   }
 
   updateMiningRespawns(now = Date.now()) {

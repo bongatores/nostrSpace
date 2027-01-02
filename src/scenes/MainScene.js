@@ -1998,8 +1998,12 @@ export class MainScene {
       }
     }
     if (prev) {
+      const prevPlanetId = prev.planetDef?.id;
       prev.dispose(this.third.scene);
       this.planetBases.delete(pubkey);
+      if (prevPlanetId && prevPlanetId !== planetDef.id) {
+        this.planets?.syncBaseSites(prevPlanetId);
+      }
     }
 
     let content = {};
@@ -2024,6 +2028,8 @@ export class MainScene {
       isOwn,
       isMobile: isTouchDevice,
     });
+    // Mold the planet's 3D terrain mesh & clear overlapping rocks/flora around the graded site
+    this.planets?.syncBaseSites(planetDef.id);
     view.combat = createBaseCombatState('planet', isOwn ? this.home.planetShieldLevel : 0);
     this.third.scene.add(view.group);
     this.planetBases.set(pubkey, view);
@@ -4524,6 +4530,19 @@ export class MainScene {
           applyPlanetGravity(mesh.position, enemy.velocity, def, dt);
           resolvePlanetCollision(mesh.position, enemy.velocity, enemy.radius, def, 0.35);
         }
+        // Enemy ships also collide physically with solid planetary bases
+        for (const pb of this.planetBases.values()) {
+          if (!pb) continue;
+          const sphere = pb.getShipCollisionSphere(this._tmpVecA);
+          resolveSphereStatic(
+            mesh.position,
+            enemy.velocity,
+            enemy.radius,
+            sphere.center,
+            sphere.radius,
+            0.35
+          );
+        }
         // Apply the same 3D stellar & black-hole gravity pull (and fatal crashes) to space enemies
         let enemyDestroyed = false;
         for (const sys of GALAXY_LAYOUT.systems) {
@@ -6062,6 +6081,28 @@ export class MainScene {
         surfaceProps = surfaceProps ? [...surfaceProps, ...cityCols] : cityCols;
       }
     }
+    const basesOnPlanet = [];
+    if (planetWalk.planet && this.planetBases.size > 0) {
+      for (const pb of this.planetBases.values()) {
+        if (pb?.planetDef?.id !== planetWalk.planet.id) continue;
+        basesOnPlanet.push(pb);
+        const pbCols = pb.getSurfaceColliders();
+        if (pbCols.length > 0) {
+          surfaceProps = surfaceProps ? [...surfaceProps, ...pbCols] : [...pbCols];
+        }
+      }
+    }
+    const deckElevationFn =
+      basesOnPlanet.length > 0
+        ? (localDir) => {
+            let best = 0;
+            for (let i = 0; i < basesOnPlanet.length; i += 1) {
+              const h = basesOnPlanet[i].getDeckHeightAt(localDir);
+              if (h > best) best = h;
+            }
+            return best;
+          }
+        : null;
     planetWalk.update(
       dt,
       {
@@ -6070,7 +6111,8 @@ export class MainScene {
         run: held(keys.shift) || this.boostHeld,
         jump: jumpInput,
       },
-      surfaceProps
+      surfaceProps,
+      deckElevationFn
     );
     if (willJump) {
       this.planetAudio?.playJump();
@@ -6709,6 +6751,30 @@ export class MainScene {
           this.spawnExplosion(
             this._tmpVecA.set(baseHit.contact.x, baseHit.contact.y, baseHit.contact.z),
             0x7df9ff,
+            6
+          );
+        }
+      }
+
+      // Planetary bases are also solid physical structures for player ships
+      for (const pb of this.planetBases.values()) {
+        if (!pb) continue;
+        const sphere = pb.getShipCollisionSphere(this._tmpVecA);
+        const pbHit = resolveSphereStatic(
+          this.player.position,
+          this._tmpVel,
+          GAME_CONSTANTS.PLAYER_RADIUS,
+          sphere.center,
+          sphere.radius,
+          0.32
+        );
+        if (!pbHit) continue;
+        hitAnyBase = true;
+        if (pbHit.impactSpeed > 4 && now - this.lastBaseBumpAt > 220) {
+          this.lastBaseBumpAt = now;
+          this.spawnExplosion(
+            this._tmpVecA.set(pbHit.contact.x, pbHit.contact.y, pbHit.contact.z),
+            0x34d399,
             6
           );
         }

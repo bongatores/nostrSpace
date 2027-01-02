@@ -212,6 +212,7 @@ export function resolveSurfacePropCollisions(
     for (let i = 0; i < props.length; i += 1) {
       const prop = props[i];
       if (!prop || !prop.dir) continue;
+      if (prop._clearedBySite) continue;
       if (prop.depletedUntil && prop.depletedUntil > now) continue;
 
       const propHeight = Number.isFinite(prop.height) ? prop.height : 1.5;

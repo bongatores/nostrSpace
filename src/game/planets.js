@@ -391,11 +391,11 @@ function buildPlanetDefs() {
 export const PLANET_DEFS = buildPlanetDefs();
 
 /**
- * Deterministic terrain elevation for a unit normal `dir` on `def`.
+ * Unmodified deterministic terrain elevation for a unit normal `dir` on `def`.
  * Combines rolling continents, secondary hills, and ridged mountain chains,
  * scaled proportionally to `def.radius`.
  */
-export function planetHeight(def, dir) {
+export function computeNaturalPlanetHeight(def, dir) {
   const s = def.seed;
   const scale = def.radius / 26;
   const base =
@@ -408,6 +408,159 @@ export function planetHeight(def, dir) {
   // Keep ridges mostly on land masses so oceans stay crisp
   const landMask = Math.max(0, Math.min(1, (base - def.water / scale + 0.35) / 1.4));
   return Math.max(-1.6 * scale, (base + ridge * landMask) * scale);
+}
+
+/**
+ * Registers or updates a graded construction site on `def` so the terrain smoothly
+ * levels a flat pad under a planetary base and cuts/fills a natural embankment ramp
+ * into surrounding slopes.
+ */
+export function setPlanetBaseSite(
+  def,
+  siteId,
+  localDir,
+  { innerRadius = 3.75, outerRadius = 7.9, height = null } = {}
+) {
+  if (!def || !siteId || !localDir) return null;
+  const len = Math.hypot(localDir.x, localDir.y, localDir.z) || 1;
+  const dir = { x: localDir.x / len, y: localDir.y / len, z: localDir.z / len };
+  const scale = def.radius / 26;
+
+  let targetH = height;
+  if (!Number.isFinite(targetH)) {
+    // Average the natural elevation at the center and a 6-point ring so cut & fill stay balanced
+    const centerH = computeNaturalPlanetHeight(def, dir);
+    const t1 = anyTangent(dir);
+    const t2 = {
+      x: dir.y * t1.z - dir.z * t1.y,
+      y: dir.z * t1.x - dir.x * t1.z,
+      z: dir.x * t1.y - dir.y * t1.x,
+    };
+    const ringStep = 2.6 / Math.max(1, def.radius);
+    let ringSum = 0;
+    for (let i = 0; i < 6; i += 1) {
+      const a = (i / 6) * Math.PI * 2;
+      const ca = Math.cos(a) * ringStep;
+      const sa = Math.sin(a) * ringStep;
+      const sx = dir.x + t1.x * ca + t2.x * sa;
+      const sy = dir.y + t1.y * ca + t2.y * sa;
+      const sz = dir.z + t1.z * ca + t2.z * sa;
+      const inv = 1 / (Math.hypot(sx, sy, sz) || 1);
+      ringSum += computeNaturalPlanetHeight(def, { x: sx * inv, y: sy * inv, z: sz * inv });
+    }
+    const blended = centerH * 0.55 + (ringSum / 6) * 0.45;
+    // Always grade dry ground cleanly above the ocean/magma waterline
+    targetH = Math.max(def.water + 0.42 * scale, blended);
+  }
+
+  const innerR = Math.max(1.5, Number(innerRadius) || 3.75);
+  const outerR = Math.max(innerR + 1.0, Number(outerRadius) || 7.9);
+  const site = {
+    id: String(siteId),
+    dir,
+    height: targetH,
+    innerRadius: innerR,
+    outerRadius: outerR,
+    cosOuter: Math.cos(Math.min(Math.PI * 0.5, outerR / Math.max(1, def.radius))),
+  };
+
+  if (!Array.isArray(def.baseSites)) {
+    def.baseSites = [];
+  }
+  const idx = def.baseSites.findIndex((s) => s.id === site.id);
+  if (idx >= 0) {
+    def.baseSites[idx] = site;
+  } else {
+    def.baseSites.push(site);
+  }
+  return site;
+}
+
+/** Removes a construction site from `def`, restoring natural terrain elevation. */
+export function removePlanetBaseSite(def, siteId) {
+  if (!def || !Array.isArray(def.baseSites) || !siteId) return false;
+  const key = String(siteId);
+  const idx = def.baseSites.findIndex((s) => s.id === key);
+  if (idx === -1) return false;
+  def.baseSites.splice(idx, 1);
+  return true;
+}
+
+/**
+ * Computes construction-site grading weights at planet-local unit vector `dir`:
+ * `padFactor` (1 on the flat compacted pad), `slopeFactor` (peaks along the
+ * cut-and-fill embankment berm), and `blend` (total height flattening weight).
+ */
+export function getPlanetBaseSiteBlend(def, dir) {
+  const sites = def?.baseSites;
+  if (!sites || sites.length === 0) {
+    return { padFactor: 0, slopeFactor: 0, blend: 0, site: null };
+  }
+  let maxPad = 0;
+  let maxSlope = 0;
+  let maxBlend = 0;
+  let bestSite = null;
+  const R = def.radius;
+
+  for (let i = 0; i < sites.length; i += 1) {
+    const s = sites[i];
+    const dot = dir.x * s.dir.x + dir.y * s.dir.y + dir.z * s.dir.z;
+    if (dot <= s.cosOuter) continue;
+    const clampedDot = dot > 1 ? 1 : dot < -1 ? -1 : dot;
+    const arcDist = Math.acos(clampedDot) * R;
+    if (arcDist >= s.outerRadius) continue;
+
+    let blend;
+    let pad = 0;
+    let slope = 0;
+    if (arcDist <= s.innerRadius) {
+      blend = 1;
+      pad = 1;
+    } else {
+      const t = (arcDist - s.innerRadius) / Math.max(0.001, s.outerRadius - s.innerRadius);
+      blend = 1 - smooth(t);
+      pad = Math.max(0, 1 - t * 3.5);
+      // Bell curve peaking across the graded cut-and-fill embankment ring
+      slope = Math.sin(t * Math.PI);
+    }
+
+    if (blend > maxBlend) {
+      maxBlend = blend;
+      bestSite = s;
+    }
+    if (pad > maxPad) maxPad = pad;
+    if (slope > maxSlope) maxSlope = slope;
+  }
+
+  return { padFactor: maxPad, slopeFactor: maxSlope, blend: maxBlend, site: bestSite };
+}
+
+/**
+ * Deterministic terrain elevation for a unit normal `dir` on `def`.
+ * Incorporates any active graded planetary base construction sites (`def.baseSites`)
+ * so visual terrain, walking, ship landing, and guards all share one exact surface.
+ */
+export function planetHeight(def, dir) {
+  let h = computeNaturalPlanetHeight(def, dir);
+  const sites = def?.baseSites;
+  if (!sites || sites.length === 0) return h;
+
+  const R = def.radius;
+  for (let i = 0; i < sites.length; i += 1) {
+    const s = sites[i];
+    const dot = dir.x * s.dir.x + dir.y * s.dir.y + dir.z * s.dir.z;
+    if (dot <= s.cosOuter) continue;
+    const clampedDot = dot > 1 ? 1 : dot < -1 ? -1 : dot;
+    const arcDist = Math.acos(clampedDot) * R;
+    if (arcDist >= s.outerRadius) continue;
+    if (arcDist <= s.innerRadius) {
+      h = s.height;
+    } else {
+      const t = (arcDist - s.innerRadius) / Math.max(0.001, s.outerRadius - s.innerRadius);
+      h = lerp(h, s.height, 1 - smooth(t));
+    }
+  }
+  return h;
 }
 
 /** Walking height: pilots wade across lakes instead of sinking to the ocean bed. */

@@ -1,7 +1,14 @@
 import * as THREE from 'three';
 import { TextSprite, TextTexture } from './TextSprite.js';
 import { BAYS, bayAngle, clampGarrison, fireInterval } from './base.js';
-import { anyTangent, glideOnSphere, planetGround, planetLocalToWorldDir } from './planets.js';
+import {
+  anyTangent,
+  glideOnSphere,
+  planetGround,
+  planetLocalToWorldDir,
+  removePlanetBaseSite,
+  setPlanetBaseSite,
+} from './planets.js';
 import { buildPlanetaryTrooper } from './AstronautModel.js';
 import {
   getMaterial,
@@ -11,7 +18,10 @@ import {
 } from './gfx/index.js';
 
 const TURRET_RING_RADIUS = 2.35;
-const SPAWN_OFFSET = 3.4;
+const SPAWN_OFFSET = 4.2;
+const SITE_INNER_RADIUS = 3.75;
+const SITE_OUTER_RADIUS = 7.9;
+const SHIP_COLLISION_RADIUS = 3.35;
 const GUARD_WILDLIFE_RANGE = 48;
 const GUARD_TROOPER_RANGE = 54;
 const GUARD_ENEMY_SHIP_RANGE = 130;
@@ -155,7 +165,17 @@ function buildOutpostTurret(level, { accentMat, hullMat, trimMat, steelMat, carb
  * 3D surface outpost renderer anchored to a planet's rotating local frame.
  */
 export class PlanetBaseView {
-  constructor({ pubkey, ownerName, planetDef, localDir, bays, garrison = 0, isOwn = false, isMobile = false }) {
+  constructor({
+    pubkey,
+    ownerName,
+    planetDef,
+    localDir,
+    bays,
+    garrison = 0,
+    isOwn = false,
+    isMobile = false,
+    moldTerrain = true,
+  }) {
     this.pubkey = pubkey;
     this.ownerName = ownerName || 'Pilot';
     this.planetDef = planetDef;
@@ -164,16 +184,30 @@ export class PlanetBaseView {
     this.bays = Array(BAYS).fill(0);
     this.garrisonCount = 0;
     this.guards = [];
+    this._surfaceColliders = [];
     this.isOwn = Boolean(isOwn);
     this.isMobile = Boolean(isMobile);
     this.lastShotAt = 0;
+    this._siteId = `base-${pubkey || 'local'}`;
+    this._moldTerrain = Boolean(moldTerrain);
+
+    // Register construction-site terrain flattening BEFORE sampling surface elevation so
+    // the pad, retaining curb, ramps, guards, and colliders seat flush on the graded terrace.
+    if (this._moldTerrain) {
+      this.site = setPlanetBaseSite(planetDef, this._siteId, this.localDir, {
+        innerRadius: SITE_INNER_RADIUS,
+        outerRadius: SITE_OUTER_RADIUS,
+      });
+    } else {
+      this.site = null;
+    }
 
     // Precompute planet-local orthonormal frame matching syncToPlanet()
     this._localUp = new THREE.Vector3(this.localDir.x, this.localDir.y, this.localDir.z).normalize();
     const tmpTan = new THREE.Vector3(this.localTangent.x, this.localTangent.y, this.localTangent.z).normalize();
     this._localRight = new THREE.Vector3().crossVectors(this._localUp, tmpTan).normalize();
     this._localFwd = new THREE.Vector3().crossVectors(this._localRight, this._localUp).normalize();
-    this._baseSurfaceR = planetDef.radius + planetGround(planetDef, this.localDir) + 0.12;
+    this._baseSurfaceR = planetDef.radius + planetGround(planetDef, this.localDir);
 
     const accentHex = this.isOwn ? 0x34d399 : 0xa78bfa;
     const labelColor = this.isOwn ? '#34d399' : '#a78bfa';
@@ -240,12 +274,13 @@ export class PlanetBaseView {
       return geo;
     };
 
-    // Multi-tiered octagonal chamfered foundation pad so outpost grounds cleanly on slopes
+    // Multi-tiered octagonal chamfered construction foundation embedded deeply into the graded
+    // site (absorbs spherical curvature sag cleanly so the base never floats at its perimeter)
     const padSkirt = new THREE.Mesh(
-      track(createBeveledPrism(3.38, 0.24, 8, 0.06)),
+      track(createBeveledPrism(3.52, 0.72, 8, 0.08)),
       this._carbonMat
     );
-    padSkirt.position.y = -0.14;
+    padSkirt.position.y = -0.34;
     this.group.add(padSkirt);
 
     const pad = new THREE.Mesh(
@@ -262,13 +297,24 @@ export class PlanetBaseView {
     upperDeck.position.y = 0.21;
     this.group.add(upperDeck);
 
-    // 8 radial bulkhead buttress ribs & crisp emissive perimeter telemetry strips
-    const buttressGeo = track(createBeveledSlab(0.28, 0.32, 0.92, 0.04));
+    // 4 beveled construction access ramps linking the graded earth terrace smoothly up onto the deck
+    const rampGeo = track(createBeveledSlab(1.16, 0.16, 1.08, 0.02));
+    for (let i = 0; i < 4; i += 1) {
+      const a = (i * Math.PI) / 2;
+      const ramp = new THREE.Mesh(rampGeo, this._padMat);
+      ramp.position.set(Math.sin(a) * 3.16, 0.04, Math.cos(a) * 3.16);
+      ramp.rotation.y = a;
+      ramp.rotation.x = 0.24;
+      this.group.add(ramp);
+    }
+
+    // 8 radial bulkhead buttress ribs (flush with upperDeck at y=0.28) & perimeter telemetry strips
+    const buttressGeo = track(createBeveledSlab(0.28, 0.24, 0.92, 0.03));
     const telemetryGeo = track(createBeveledSlab(1.1, 0.055, 0.09, 0.012));
     for (let i = 0; i < 8; i += 1) {
       const a = (i * Math.PI) / 4;
       const rib = new THREE.Mesh(buttressGeo, this._carbonMat);
-      rib.position.set(Math.sin(a) * 2.1, 0.24, Math.cos(a) * 2.1);
+      rib.position.set(Math.sin(a) * 2.1, 0.16, Math.cos(a) * 2.1);
       rib.rotation.y = a;
       this.group.add(rib);
 
@@ -731,6 +777,136 @@ export class PlanetBaseView {
       turret.rotation.y = angle;
       this.turretGroup.add(turret);
     }
+
+    this._rebuildSurfaceColliders();
+  }
+
+  _localOffsetToUnitDir(lx, lz) {
+    _spotDir
+      .copy(this._localUp)
+      .multiplyScalar(this._baseSurfaceR)
+      .addScaledVector(this._localRight, lx)
+      .addScaledVector(this._localFwd, lz)
+      .normalize();
+    return { x: _spotDir.x, y: _spotDir.y, z: _spotDir.z };
+  }
+
+  _rebuildSurfaceColliders() {
+    const baseH = this._baseSurfaceR;
+    const cols = [
+      // Solid central habitat command dome & cupola tower
+      {
+        id: `${this._siteId}-dome`,
+        dir: { x: this.localDir.x, y: this.localDir.y, z: this.localDir.z },
+        radius: 1.54,
+        height: 2.65,
+        baseH,
+        kind: 'base-dome',
+      },
+      // Reinforced front airlock bulkhead frame
+      {
+        id: `${this._siteId}-airlock`,
+        dir: this._localOffsetToUnitDir(0, 1.24),
+        radius: 0.56,
+        height: 1.35,
+        baseH,
+        kind: 'base-airlock',
+      },
+      // Rear cantilevered photovoltaic solar wing pylons
+      {
+        id: `${this._siteId}-solar-l`,
+        dir: this._localOffsetToUnitDir(-2.18, -1.72),
+        radius: 0.62,
+        height: 1.2,
+        baseH,
+        kind: 'base-solar',
+      },
+      {
+        id: `${this._siteId}-solar-r`,
+        dir: this._localOffsetToUnitDir(2.18, -1.72),
+        radius: 0.62,
+        height: 1.2,
+        baseH,
+        kind: 'base-solar',
+      },
+    ];
+
+    for (let i = 0; i < BAYS; i += 1) {
+      if ((this.bays[i] || 0) <= 0) continue;
+      const angle = bayAngle(i);
+      cols.push({
+        id: `${this._siteId}-turret-${i}`,
+        dir: this._localOffsetToUnitDir(
+          Math.sin(angle) * TURRET_RING_RADIUS,
+          Math.cos(angle) * TURRET_RING_RADIUS
+        ),
+        radius: 0.52,
+        height: 1.25,
+        baseH,
+        kind: 'base-turret',
+      });
+    }
+
+    this._surfaceColliders = cols;
+  }
+
+  /**
+   * Returns planet-local solid surface colliders compatible with `resolveSurfacePropCollisions`
+   * so astronauts, guards, and wildlife physically collide with the dome, airlock, turrets, and solar wings.
+   */
+  getSurfaceColliders() {
+    return this._surfaceColliders;
+  }
+
+  /**
+   * Returns the walkable deck floor elevation offset above `planetGround(def, localDir)` so
+   * astronauts step smoothly up the access ramps and stand flush on top of the metal landing deck
+   * (compensating for the Euclidean tangent plane rising `r^2 / (2R)` over the curved sphere).
+   */
+  getDeckHeightAt(localDir) {
+    if (!localDir) return 0;
+    const dot = THREE.MathUtils.clamp(
+      localDir.x * this.localDir.x +
+        localDir.y * this.localDir.y +
+        localDir.z * this.localDir.z,
+      -1,
+      1
+    );
+    const arcDist = Math.acos(dot) * this._baseSurfaceR;
+    if (arcDist >= 3.74) return 0;
+
+    // Exact tangent-plane radial lift at horizontal distance `r` over a sphere of radius `R`
+    const clampR = Math.min(arcDist, 3.16);
+    const sagLift = (clampR * clampR) / (2 * Math.max(1, this._baseSurfaceR));
+
+    if (arcDist <= 2.62) {
+      return 0.28 + sagLift;
+    }
+    if (arcDist <= 2.76) {
+      const t = (arcDist - 2.62) / (2.76 - 2.62);
+      const s = t * t * (3 - 2 * t);
+      return THREE.MathUtils.lerp(0.28, 0.2, s) + sagLift;
+    }
+    if (arcDist <= 3.16) {
+      return 0.2 + sagLift;
+    }
+    // Smooth beveled access ramp descending from the landing pad edge onto the graded earth terrace
+    const t = (arcDist - 3.16) / (3.74 - 3.16);
+    const s = t * t * (3 - 2 * t);
+    return (0.2 + sagLift) * (1 - s);
+  }
+
+  /**
+   * Returns the world-space solid collision sphere for starships colliding with this outpost.
+   */
+  getShipCollisionSphere(outCenter = new THREE.Vector3()) {
+    const wUp = planetLocalToWorldDir(this.planetDef, this.localDir);
+    outCenter.set(
+      this.group.position.x + wUp.x * 0.75,
+      this.group.position.y + wUp.y * 0.75,
+      this.group.position.z + wUp.z * 0.75
+    );
+    return { center: outCenter, radius: SHIP_COLLISION_RADIUS };
   }
 
   activeTurretCount() {
@@ -762,7 +938,8 @@ export class PlanetBaseView {
     const def = this.planetDef;
     const wUp = planetLocalToWorldDir(def, this.localDir);
     const wTan = planetLocalToWorldDir(def, this.localTangent);
-    const surfaceR = def.radius + planetGround(def, this.localDir) + 0.12;
+    const surfaceR = def.radius + planetGround(def, this.localDir);
+    this._baseSurfaceR = surfaceR;
 
     this.group.position.set(
       def.position.x + wUp.x * surfaceR,
@@ -809,6 +986,9 @@ export class PlanetBaseView {
   }
 
   dispose(scene) {
+    if (this._moldTerrain && this.planetDef) {
+      removePlanetBaseSite(this.planetDef, this._siteId);
+    }
     if (scene) scene.remove(this.group);
     const disposeMat = (m) => {
       if (!m || m.userData?.gfxRole || m.userData?.sharedMat) return;

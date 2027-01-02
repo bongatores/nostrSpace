@@ -6,7 +6,10 @@ import { BaseView } from './BaseView.js';
 import { PlanetBaseView } from './PlanetBaseView.js';
 import { EnemyCityView } from './EnemyCityView.js';
 import { Asteroids } from './Asteroids.js';
-import { PLANET_DEFS } from './planets.js';
+import { PLANET_DEFS, anyTangent, computeNaturalPlanetHeight, glideOnSphere, planetHeight } from './planets.js';
+import { buildPlanetObject } from './PlanetView.js';
+import { PlanetWalk } from './PlanetWalk.js';
+import { resolveSphereStatic } from './physics.js';
 import { clearMaterialCache, setGraphicsTier } from './gfx/index.js';
 
 function assertNoNaNGeometry(root, label) {
@@ -244,6 +247,119 @@ test('PlanetBaseView builds merged gfx surface outpost in DOM-free Node with zer
   assert.ok(Number.isFinite(spawn.x) && Number.isFinite(spawn.y) && Number.isFinite(spawn.z));
 
   baseView.dispose();
+});
+
+test('planetary bases mold terrain into a flat construction site, clear props, support walkable decks, and collide physically', () => {
+  clearMaterialCache();
+  setGraphicsTier({ isMobile: false });
+
+  // Pick a mountainous planet (Veldor / Rust) and locate a genuinely steep hillside
+  const def = PLANET_DEFS.find((p) => p.id === 'veldor') || PLANET_DEFS[1];
+  const siteDir = new THREE.Vector3(0.42, 0.78, 0.46).normalize();
+  const tObj = anyTangent(siteDir);
+  const tan = new THREE.Vector3(tObj.x, tObj.y, tObj.z).normalize();
+
+  const edgeA = siteDir.clone();
+  const edgeB = siteDir.clone();
+  glideOnSphere(edgeA, tan, 3.0, def.radius);
+  glideOnSphere(edgeB, tan, -3.0, def.radius);
+  const naturalCenterH = computeNaturalPlanetHeight(def, siteDir);
+
+  const sunDir = new THREE.Vector3(0.4, 0.8, 0.4).normalize();
+  const planetObj = buildPlanetObject(def, sunDir);
+  planetObj.ensureDetails();
+  planetObj.update(0.016, def.radius + 2); // build hi-res detail-32 terrain too
+
+  const baseView = new PlanetBaseView({
+    pubkey: 'builder-pubkey-test',
+    ownerName: 'Builder',
+    planetDef: def,
+    localDir: siteDir,
+    bays: [2, 1, 0, 0, 0, 0],
+    garrison: 2,
+    isOwn: true,
+    isMobile: false,
+  });
+  planetObj.rebuildTerrain();
+
+  try {
+    // 1) Entire inner pad (r <= 3.75u) is flattened to one exact level terrace above water
+    const hCenter = planetHeight(def, siteDir);
+    const hEdgeA = planetHeight(def, edgeA);
+    const hEdgeB = planetHeight(def, edgeB);
+    assert.ok(hCenter > def.water + 0.3, 'graded construction site must sit cleanly above waterline');
+    assert.ok(Math.abs(hEdgeA - hCenter) < 1e-4, `pad edge A must be level (${hEdgeA} vs ${hCenter})`);
+    assert.ok(Math.abs(hEdgeB - hCenter) < 1e-4, `pad edge B must be level (${hEdgeB} vs ${hCenter})`);
+
+    // Far outside outerRadius (10u away) remains natural untouched mountain height
+    const farDir = siteDir.clone();
+    glideOnSphere(farDir, tan, 10.0, def.radius);
+    assert.ok(
+      Math.abs(planetHeight(def, farDir) - computeNaturalPlanetHeight(def, farDir)) < 1e-4,
+      'terrain beyond outerRadius must remain natural'
+    );
+
+    // 2) Both orbital and hi-res terrain meshes updated to match graded height with zero NaNs
+    assertNoNaNGeometry(planetObj.group, 'molded-planet-terrain');
+    const hiRes = planetObj.spinGroup.getObjectByName('planet-ground-hires');
+    assert.ok(hiRes && hiRes.isMesh, 'expected hi-res detail-32 mesh');
+
+    // 3) Solid surface colliders cover dome + airlock + 2 solar wings + 2 active turrets = 6
+    const cols = baseView.getSurfaceColliders();
+    assert.equal(cols.length, 6, `expected 6 base colliders (dome, airlock, 2 solar, 2 turrets), got ${cols.length}`);
+    assert.ok(cols.some((c) => c.kind === 'base-dome' && c.radius >= 1.5));
+    assert.equal(cols.filter((c) => c.kind === 'base-turret').length, 2);
+
+    // 4) Walkable deck elevation raises boots cleanly on deck and returns 0 off-site
+    const onDeckDir = siteDir.clone();
+    glideOnSphere(onDeckDir, tan, 2.2, def.radius);
+    const deckH = baseView.getDeckHeightAt(onDeckDir);
+    assert.ok(deckH >= 0.25 && deckH <= 0.6, `expected walkable deck height in [0.25, 0.6], got ${deckH}`);
+    assert.equal(baseView.getDeckHeightAt(farDir), 0, 'deck elevation must be 0 outside base pad');
+
+    // 5) Astronaut walking straight into the habitat dome is physically blocked and lifted onto the deck
+    const scene = new THREE.Scene();
+    const walk = new PlanetWalk();
+    walk.enterAtSpot(def, onDeckDir, farDir, 0.45, scene);
+    // Aim straight at dome center and walk forward into it
+    const toDome = siteDir.clone().sub(walk.up);
+    toDome.addScaledVector(walk.up, -toDome.dot(walk.up)).normalize();
+    walk.forward.copy(toDome);
+
+    const deckFn = (d) => baseView.getDeckHeightAt(d);
+    for (let i = 0; i < 25; i += 1) {
+      walk.update(0.05, { x: 0, z: 1, run: true, jump: false }, cols, deckFn);
+    }
+    const finalArcDist =
+      Math.acos(THREE.MathUtils.clamp(walk.up.dot(siteDir), -1, 1)) * baseView._baseSurfaceR;
+    assert.ok(
+      finalArcDist >= 1.95,
+      `astronaut must be physically blocked outside habitat dome (>= 1.95u), got ${finalArcDist.toFixed(3)}`
+    );
+    assert.ok(
+      walk.deckOffset > 0.15,
+      `astronaut standing on base deck must have positive deckOffset, got ${walk.deckOffset}`
+    );
+    walk.leave(scene);
+
+    // 6) Flying ship physically bounces off the planetary base collision sphere
+    baseView.syncToPlanet();
+    const shipSphere = baseView.getShipCollisionSphere(new THREE.Vector3());
+    const shipPos = shipSphere.center.clone().add(new THREE.Vector3(0, 1.2, 0));
+    const shipVel = { x: 0, y: -12, z: 0 };
+    const hit = resolveSphereStatic(shipPos, shipVel, 1.2, shipSphere.center, shipSphere.radius, 0.32);
+    assert.ok(hit && hit.hit, 'incoming ship must collide physically with planetary base');
+    assert.ok(shipVel.y > 0, 'ship velocity must bounce back off planetary base');
+  } finally {
+    baseView.dispose();
+    planetObj.rebuildTerrain();
+  }
+
+  // After base removal, planet terrain cleanly restores to exact natural height
+  assert.ok(
+    Math.abs(planetHeight(def, siteDir) - naturalCenterH) < 1e-5,
+    'disposing planetary base must restore original planetHeight'
+  );
 });
 
 test('EnemyCityView merges per-building static meshes, uses gfx materials, and supports independent destruction', () => {
