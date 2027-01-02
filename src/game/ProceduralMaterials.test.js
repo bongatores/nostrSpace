@@ -158,9 +158,7 @@ test('applyFresnelRim and applySubsurfaceScattering chain cleanly with existing 
   assert.equal(mat.needsUpdate, true);
 
   const cacheKey = mat.customProgramCacheKey();
-  assert.ok(cacheKey.startsWith('baseKey_'), `expected baseKey preserved, got ${cacheKey}`);
-  assert.ok(cacheKey.includes('fresnelRim_93c5fd_0.48_3.2'));
-  assert.ok(cacheKey.includes('sss_7df9ff_0.7_2.6'));
+  assert.equal(cacheKey, 'baseKey|fresnelRim|sss', `expected structural program key, got ${cacheKey}`);
 
   const fakeShader = {
     uniforms: {},

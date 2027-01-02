@@ -75,6 +75,7 @@ import { PlanetWalk } from '../game/PlanetWalk';
 import { PlanetWildlifeManager } from '../game/PlanetWildlife';
 import { EnemyCityView } from '../game/EnemyCityView';
 import { initSpaceEnvironment } from '../game/ProceduralMaterials';
+import { LightingRig, setGraphicsTier } from '../game/gfx';
 import { getPlanetMiningProfile, hitMiningNode } from '../game/planetMining';
 import {
   ShipUpgrades,
@@ -1156,6 +1157,7 @@ export class MainScene {
     this.mainDirLight = lights?.directionalLight || null;
     this.hemiLight = lights?.hemisphereLight || null;
     this.ambientLight = lights?.ambientLight || null;
+    setGraphicsTier({ isMobile: isTouchDevice });
     // One-shot cosmic PMREM PBR environment map (works on BOTH mobile & desktop at zero per-frame cost!)
     if (this.third.renderer) {
       this._spaceEnvRT = initSpaceEnvironment(this.third.renderer, this.third.scene);
@@ -1230,10 +1232,23 @@ export class MainScene {
     }
 
     // Subtle rim light so spaceships pop against dark space without washing out planet night sides
-    const rimLight = new THREE.DirectionalLight(0x4cc9f0, 0.32);
+    const rimLight = new THREE.DirectionalLight(0x4cc9f0, 0.38);
     rimLight.position.set(-100, -40, -120);
     this.third.scene.add(rimLight);
     this.rimLight = rimLight;
+
+    // Centralized LightingRig manages deep space, planetary day/twilight/night, and base interior moods
+    this.lightingRig = new LightingRig({
+      directionalLight: this.mainDirLight,
+      hemisphereLight: this.hemiLight,
+      ambientLight: this.ambientLight,
+      rimLight: this.rimLight,
+      scene: this.third.scene,
+      renderer: this.third.renderer,
+      bloomPass: this._bloomGradePass || null,
+      fog: this._atmoFog,
+    });
+    this.lightingRig.applyImmediate({ insideAtmo: 0 });
 
     this.third.camera.far = Math.max(this.third.camera.far || 1000, isTouchDevice ? 5200 : 9600);
     this.third.camera.updateProjectionMatrix();
@@ -7349,11 +7364,13 @@ export class MainScene {
             sunPlanet.position.z + sunDir.z * 260
           );
 
-          // When on foot or inside a planet's atmosphere, dynamically dim ambient/sun lighting on the night side
+          // When on foot or inside a planet's atmosphere, drive centralized LightingRig mood
           const observerPos = this.planetWalk.active
             ? this.planetWalk.worldPos
             : this.player?.position;
           let insideAtmo = 0;
+          let dayAmt = 1;
+          let twilightAmt = 0;
           if (observerPos) {
             const oDx = observerPos.x - sunPlanet.position.x;
             const oDy = observerPos.y - sunPlanet.position.y;
@@ -7366,45 +7383,27 @@ export class MainScene {
                 1
               );
               const sunElev = (oDx * sunDir.x + oDy * sunDir.y + oDz * sunDir.z) / oDist;
-              const dayAmt = THREE.MathUtils.smoothstep(sunElev, -0.18, 0.25);
-              this.mainDirLight.intensity = THREE.MathUtils.lerp(2.0, THREE.MathUtils.lerp(0.1, 2.25, dayAmt), insideAtmo);
-              if (this.hemiLight) {
-                this.hemiLight.intensity = THREE.MathUtils.lerp(0.35, THREE.MathUtils.lerp(0.08, 0.42, dayAmt), insideAtmo);
-              }
-              if (this.ambientLight) {
-                this.ambientLight.intensity = THREE.MathUtils.lerp(0.22, THREE.MathUtils.lerp(0.06, 0.24, dayAmt), insideAtmo);
-              }
-              if (this.rimLight) {
-                this.rimLight.intensity = THREE.MathUtils.lerp(0.32, THREE.MathUtils.lerp(0.12, 0.28, dayAmt), insideAtmo);
-              }
-              // Horizon-matched planetary atmospheric fog (sky/stars/galaxies/rings have fog: false)
-              if (this._atmoFog && insideAtmo > 0.02) {
-                this._fogDayColor.setHex(sunPlanet.palette?.horizon || 0x38bdf8);
-                this._atmoFog.color.copy(this._fogNightColor).lerp(this._fogDayColor, dayAmt * 0.72);
-                this._atmoFog.density = 0.0022 * insideAtmo;
-                this.third.scene.fog = this._atmoFog;
-              }
+              dayAmt = THREE.MathUtils.smoothstep(sunElev, -0.18, 0.25);
+              const twX = (sunElev + 0.02) * 5.2;
+              twilightAmt = Math.exp(-(twX * twX));
             }
           }
-          if (insideAtmo <= 0.02 && this.third.scene.fog) {
-            this.third.scene.fog = null;
-          }
-          if (insideAtmo <= 0.001) {
-            this.mainDirLight.intensity = 2.0;
-            if (this.hemiLight) this.hemiLight.intensity = 0.35;
-            if (this.ambientLight) this.ambientLight.intensity = 0.22;
-            if (this.rimLight) this.rimLight.intensity = 0.32;
-          }
+          this.lightingRig?.update(dt, {
+            inBase: Boolean(this.walk?.active),
+            insideAtmo,
+            dayAmt,
+            twilightAmt,
+            horizonHex: sunPlanet.palette?.horizon || 0x38bdf8,
+          });
         }
       } else {
-        if (this.third.scene.fog) this.third.scene.fog = null;
         this.mainDirLight.target.position.set(0, 0, 0);
         this.mainDirLight.target.updateMatrixWorld();
         this.mainDirLight.position.set(120, 200, 100);
-        this.mainDirLight.intensity = 2.0;
-        if (this.hemiLight) this.hemiLight.intensity = 0.35;
-        if (this.ambientLight) this.ambientLight.intensity = 0.22;
-        if (this.rimLight) this.rimLight.intensity = 0.32;
+        this.lightingRig?.update(dt, {
+          inBase: Boolean(this.walk?.active),
+          insideAtmo: 0,
+        });
       }
     }
     this.asteroids?.update(

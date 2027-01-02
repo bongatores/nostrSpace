@@ -1,0 +1,11 @@
+export { chainShader, injectVaryingVec3, injectTurnBasis } from './shaderChain.js';
+export { applySurfaceDetail, SURFACE_DETAIL_PRESETS } from './surfaceDetail.js';
+export {
+  MATERIAL_ROLES,
+  getMaterial,
+  setGraphicsTier,
+  getGraphicsTier,
+  clearMaterialCache,
+  getMaterialStats,
+} from './materialFactory.js';
+export { LIGHTING_PRESETS, computeLightingState, LightingRig } from './lightingRig.js';

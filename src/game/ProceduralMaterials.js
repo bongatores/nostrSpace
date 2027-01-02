@@ -6,6 +6,8 @@
  * tests run cleanly in Node without browser globals.
  */
 
+import { chainShader } from './gfx/shaderChain.js';
+
 let _THREE = null;
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   try {
@@ -296,14 +298,6 @@ function toUniformColor(color) {
     return { r: Number(color.r) || 0, g: Number(color.g) || 0, b: Number(color.b) || 0, isColor: true };
   }
   return { r: 1, g: 1, b: 1, isColor: true };
-}
-
-function normalizeColorKey(color) {
-  if (typeof color === 'number') return color.toString(16);
-  if (typeof color === 'string') return color;
-  if (color && typeof color.getHexString === 'function') return color.getHexString();
-  if (color && typeof color === 'object') return `${color.r}_${color.g}_${color.b}`;
-  return 'default';
 }
 
 // ---------------------------------------------------------------------------
@@ -848,18 +842,7 @@ export function applyFresnelRim(
 ) {
   if (!material) return material;
 
-  const prevOnBeforeCompile = material.onBeforeCompile;
-  const prevCacheKey = material.customProgramCacheKey;
-  const colorKey = normalizeColorKey(color);
-
-  material.customProgramCacheKey = function () {
-    const base = prevCacheKey ? prevCacheKey.call(this) : '';
-    return `${base}_fresnelRim_${colorKey}_${intensity}_${power}`;
-  };
-
-  material.onBeforeCompile = function (shader, renderer) {
-    if (prevOnBeforeCompile) prevOnBeforeCompile.call(this, shader, renderer);
-
+  return chainShader(material, 'fresnelRim', (shader) => {
     shader.uniforms.uRimColor = { value: toUniformColor(color) };
     shader.uniforms.uRimIntensity = { value: intensity };
     shader.uniforms.uRimPower = { value: power };
@@ -884,10 +867,7 @@ export function applyFresnelRim(
         #include <opaque_fragment>`
       );
     }
-  };
-
-  material.needsUpdate = true;
-  return material;
+  });
 }
 
 /**
@@ -902,22 +882,12 @@ export function applySubsurfaceScattering(
 ) {
   if (!material) return material;
 
-  const prevOnBeforeCompile = material.onBeforeCompile;
-  const prevCacheKey = material.customProgramCacheKey;
-  const colorKey = normalizeColorKey(color);
   const resolvedSunUniform =
     sunUniform && typeof sunUniform === 'object' && 'value' in sunUniform
       ? sunUniform
       : { value: sunUniform || { x: 0.5, y: 0.7, z: 0.4 } };
 
-  material.customProgramCacheKey = function () {
-    const base = prevCacheKey ? prevCacheKey.call(this) : '';
-    return `${base}_sss_${colorKey}_${intensity}_${power}`;
-  };
-
-  material.onBeforeCompile = function (shader, renderer) {
-    if (prevOnBeforeCompile) prevOnBeforeCompile.call(this, shader, renderer);
-
+  return chainShader(material, 'sss', (shader) => {
     shader.uniforms.uSssColor = { value: toUniformColor(color) };
     shader.uniforms.uSssIntensity = { value: intensity };
     shader.uniforms.uSssPower = { value: power };
@@ -945,8 +915,5 @@ export function applySubsurfaceScattering(
         #include <opaque_fragment>`
       );
     }
-  };
-
-  material.needsUpdate = true;
-  return material;
+  });
 }
