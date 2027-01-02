@@ -19,6 +19,10 @@ import {
   createBeveledPrism,
   mergeStaticMeshesByMaterial,
   createCrystalClusterGeometry,
+  PostPipeline,
+  QUALITY_TIERS,
+  snapDirectionalShadow,
+  AdaptiveQuality,
 } from './index.js';
 
 function makeMockShader() {
@@ -185,4 +189,52 @@ test('geometryKit creates beveled slabs/prisms, crystal clusters, and merges sta
   cluster.dispose();
   matA.dispose();
   matB.dispose();
+});
+
+test('PostPipeline constructs HalfFloat + DepthTexture + near-field SSAO + multi-mip bloom cleanly', () => {
+  const fakeRenderer = { capabilities: { isWebGL2: true } };
+  const scene = new THREE.Scene();
+  const cam = new THREE.PerspectiveCamera(56, 16 / 9, 0.1, 9600);
+  const pipeline = new PostPipeline(fakeRenderer, scene, cam, { width: 1280, height: 720 });
+
+  assert.equal(pipeline.sceneTarget.samples, 4);
+  assert.ok(pipeline.sceneTarget.depthTexture instanceof THREE.DepthTexture);
+  assert.equal(pipeline.aoTarget.width, 640);
+  assert.equal(pipeline.aoTarget.height, 360);
+  assert.equal(pipeline.uniforms.uAoEnabled.value, 1.0);
+  assert.ok(pipeline.aoMaterial.fragmentShader.includes('uAoMaxDist'));
+  assert.ok(pipeline.compositeMaterial.fragmentShader.includes('textureLod(tColor, vUv, 2.4)'));
+
+  pipeline.setAoEnabled(false);
+  assert.equal(pipeline.uniforms.uAoEnabled.value, 0.0);
+  pipeline.setSize(800, 600);
+  assert.equal(pipeline.aoTarget.width, 400);
+  assert.equal(pipeline.aoTarget.height, 300);
+  pipeline.dispose();
+});
+
+test('snapDirectionalShadow snaps target to texel grid and AdaptiveQuality steps tiers cleanly', () => {
+  const dir = new THREE.DirectionalLight(0xffffff, 2.0);
+  const focus = new THREE.Vector3(12.34, 5.67, -8.91);
+  const sunDir = new THREE.Vector3(0.4, 0.8, 0.4).normalize();
+  snapDirectionalShadow(dir, focus, sunDir, { radius: 64, distance: 220, mapSize: 1024 });
+  assert.equal(dir.shadow.camera.right, 64);
+  assert.ok(dir.position.distanceTo(dir.target.position) > 219);
+
+  let aoState = true;
+  const fakePipeline = { setAoEnabled: (v) => { aoState = v; } };
+  const fakeRenderer = { shadowMap: { enabled: true, autoUpdate: true, needsUpdate: false } };
+  const aq = new AdaptiveQuality({ isMobile: false, locked: false, renderer: fakeRenderer, pipeline: fakePipeline });
+  assert.equal(aq.tier.name, QUALITY_TIERS.high.name);
+
+  // Sustained slow frames (~48ms) should step high -> medium -> low
+  for (let i = 0; i < 120; i += 1) aq.tick(48);
+  assert.equal(aq.tier.name, 'low');
+  assert.equal(aoState, false);
+  assert.equal(fakeRenderer.shadowMap.autoUpdate, false);
+
+  // Locked mode (demo/benchmark) never mutates tier
+  const lockedAq = new AdaptiveQuality({ isMobile: false, locked: true, renderer: fakeRenderer, pipeline: fakePipeline });
+  for (let i = 0; i < 120; i += 1) lockedAq.tick(60);
+  assert.equal(lockedAq.tier.name, 'high');
 });

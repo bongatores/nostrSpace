@@ -1,9 +1,6 @@
 import LNC from '@lightninglabs/lnc-web';
 import { Buffer } from 'buffer';
 import * as THREE from 'three';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import makeBlockie from 'ethereum-blockies-base64';
 import { SimplePool, nip19 } from 'nostr-tools';
 import { finalizeEvent } from 'nostr-tools/pure';
@@ -75,7 +72,13 @@ import { PlanetWalk } from '../game/PlanetWalk';
 import { PlanetWildlifeManager } from '../game/PlanetWildlife';
 import { EnemyCityView } from '../game/EnemyCityView';
 import { initSpaceEnvironment } from '../game/ProceduralMaterials';
-import { LightingRig, setGraphicsTier } from '../game/gfx';
+import {
+  AdaptiveQuality,
+  LightingRig,
+  PostPipeline,
+  setGraphicsTier,
+  snapDirectionalShadow,
+} from '../game/gfx';
 import { getPlanetMiningProfile, hitMiningNode } from '../game/planetMining';
 import {
   ShipUpgrades,
@@ -129,93 +132,7 @@ const isTouchDevice =
       !window.matchMedia?.('(pointer: fine)')?.matches
   );
 
-/**
- * Rio-inspired single-pass selective emissive bloom + ACES Filmic tone mapping + Cosmic Film color grade.
- * Desktop only (mobile runs direct ACESFilmicToneMapping + PMREM IBL for peak frame rate).
- */
-const COSMIC_BLOOM_ACES_GRADE_SHADER = {
-  uniforms: {
-    tDiffuse: { value: null },
-    uResolution: { value: new THREE.Vector2(1280, 720) },
-    uBloomStrength: { value: 0.32 },
-    uBloomThreshold: { value: 0.95 },
-    uExposure: { value: 1.05 },
-    uContrast: { value: 1.06 },
-    uSaturation: { value: 1.11 },
-  },
-  vertexShader: /* glsl */ `
-    varying vec2 vUv;
-    void main() {
-      vUv = uv;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }
-  `,
-  fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse;
-    uniform vec2 uResolution;
-    uniform float uBloomStrength;
-    uniform float uBloomThreshold;
-    uniform float uExposure;
-    uniform float uContrast;
-    uniform float uSaturation;
-    varying vec2 vUv;
-
-    vec3 extractBright(vec3 col) {
-      float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      float soft = smoothstep(uBloomThreshold - 0.14, uBloomThreshold + 0.34, lum);
-      return min(col * soft, vec3(4.2));
-    }
-
-    vec3 acesFilm(vec3 x) {
-      const float a = 2.51;
-      const float b = 0.03;
-      const float c = 2.43;
-      const float d = 0.59;
-      const float e = 0.14;
-      return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
-    }
-
-    void main() {
-      vec4 baseSample = texture2D(tDiffuse, vUv);
-      vec3 baseCol = baseSample.rgb;
-      vec2 texel = 1.0 / max(uResolution, vec2(1.0));
-
-      vec3 bloom = extractBright(baseCol) * 0.22;
-      vec2 r1 = texel * 2.2;
-      vec2 r2 = texel * 5.2;
-
-      bloom += extractBright(texture2D(tDiffuse, vUv + vec2( r1.x,  0.0)).rgb) * 0.095;
-      bloom += extractBright(texture2D(tDiffuse, vUv + vec2(-r1.x,  0.0)).rgb) * 0.095;
-      bloom += extractBright(texture2D(tDiffuse, vUv + vec2( 0.0,  r1.y)).rgb) * 0.095;
-      bloom += extractBright(texture2D(tDiffuse, vUv + vec2( 0.0, -r1.y)).rgb) * 0.095;
-
-      bloom += extractBright(texture2D(tDiffuse, vUv + vec2( r2.x,  r2.y)).rgb) * 0.065;
-      bloom += extractBright(texture2D(tDiffuse, vUv + vec2(-r2.x,  r2.y)).rgb) * 0.065;
-      bloom += extractBright(texture2D(tDiffuse, vUv + vec2( r2.x, -r2.y)).rgb) * 0.065;
-      bloom += extractBright(texture2D(tDiffuse, vUv + vec2(-r2.x, -r2.y)).rgb) * 0.065;
-
-      bloom += extractBright(texture2D(tDiffuse, vUv + vec2( r2.x * 1.5, 0.0)).rgb) * 0.035;
-      bloom += extractBright(texture2D(tDiffuse, vUv + vec2(-r2.x * 1.5, 0.0)).rgb) * 0.035;
-      bloom += extractBright(texture2D(tDiffuse, vUv + vec2( 0.0,  r2.y * 1.5)).rgb) * 0.035;
-      bloom += extractBright(texture2D(tDiffuse, vUv + vec2( 0.0, -r2.y * 1.5)).rgb) * 0.035;
-
-      // Tone map ONCE (ACES Filmic)
-      vec3 hdr = (baseCol + bloom * uBloomStrength) * uExposure;
-      vec3 mapped = acesFilm(hdr);
-
-      // Display-space sRGB + subtle Cosmic Film color grade (cool shadows, warm highlights)
-      vec3 col = pow(mapped, vec3(1.0 / 2.2));
-      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(vec3(luma), col, uSaturation);
-      col = (col - 0.5) * uContrast + 0.5;
-      // Gentle cool deep-space lift + warm sunlit highlight tilt
-      col += vec3(0.008, 0.014, 0.028) * (1.0 - smoothstep(0.0, 0.45, luma));
-      col *= mix(vec3(1.0), vec3(1.035, 1.005, 0.965), smoothstep(0.45, 0.95, luma));
-
-      gl_FragColor = vec4(clamp(col, 0.0, 1.0), baseSample.a);
-    }
-  `,
-};
+const _defaultSunDir = new THREE.Vector3(120, 200, 100).normalize();
 const delay = (ms) => new Promise((res) => setTimeout(res, ms));
 const pool = new SimplePool({ enablePing: true, enableReconnect: true });
 const NOSTR_ASSETS_PUBKEY = NOSTR_CONSTANTS.NOSTR_ASSETS_PUBKEY;
@@ -367,6 +284,7 @@ export class MainScene {
       this._rafId = window.requestAnimationFrame(tick);
       const delta = Math.min(Math.max(now - this._lastFrameTime, 0), 100);
       this._lastFrameTime = now;
+      this.adaptiveQuality?.tick(delta);
       this.update(now, delta);
       if (
         this.player &&
@@ -1175,22 +1093,22 @@ export class MainScene {
         lights.directionalLight.castShadow = false;
       }
     } else if (this.third.renderer) {
-      // Desktop GPU tier: soft PCF shadows + HalfFloat selective emissive bloom + ACES Filmic + Cosmic Film grade
+      // Desktop GPU tier: texel-snapped PCF shadows + MSAA HalfFloat PostPipeline (near-field SSAO + multi-mip bloom + ACES + Cosmic Film grade)
       this.third.renderer.shadowMap.enabled = true;
       this.third.renderer.shadowMap.type = THREE.PCFShadowMap;
       if (lights?.directionalLight) {
         lights.directionalLight.castShadow = true;
         lights.directionalLight.shadow.mapSize.set(1024, 1024);
-        lights.directionalLight.shadow.radius = 3;
+        lights.directionalLight.shadow.radius = 2.5;
         lights.directionalLight.shadow.bias = -0.0005;
         lights.directionalLight.shadow.normalBias = 0.04;
         const sc = lights.directionalLight.shadow.camera;
         sc.near = 20;
-        sc.far = 520;
-        sc.left = -95;
-        sc.right = 95;
-        sc.top = 95;
-        sc.bottom = -95;
+        sc.far = 420;
+        sc.left = -64;
+        sc.right = 64;
+        sc.top = 64;
+        sc.bottom = -64;
         sc.updateProjectionMatrix();
       }
       try {
@@ -1198,29 +1116,36 @@ export class MainScene {
         this.third.renderer.getDrawingBufferSize(size);
         const w = Math.max(1, Math.floor(size.x));
         const h = Math.max(1, Math.floor(size.y));
-        // Tone map ONCE inside the final composite shader
+        // Tone map ONCE inside the final PostPipeline composite shader
         this.third.renderer.toneMapping = THREE.NoToneMapping;
-        const rt = new THREE.WebGLRenderTarget(w, h, {
-          type: THREE.HalfFloatType,
-          minFilter: THREE.LinearFilter,
-          magFilter: THREE.LinearFilter,
+        const pipeline = new PostPipeline(this.third.renderer, this.third.scene, this.third.camera, {
+          width: w,
+          height: h,
+          samples: 4,
+          aoEnabled: true,
+          aoMaxDist: 85.0,
+          aoStrength: 0.65,
+          bloomStrength: 0.34,
+          bloomThreshold: 0.95,
+          exposure: 1.05,
         });
-        const composer = new EffectComposer(this.third.renderer, rt);
-        composer.addPass(new RenderPass(this.third.scene, this.third.camera));
-        const bloomGradePass = new ShaderPass(COSMIC_BLOOM_ACES_GRADE_SHADER);
-        bloomGradePass.uniforms.uResolution.value.set(w, h);
-        composer.addPass(bloomGradePass);
-        this._bloomComposer = composer;
-        this.third.composer = composer;
-        this._bloomGradePass = bloomGradePass;
+        this._bloomComposer = pipeline;
+        this.third.composer = pipeline;
+        this._bloomGradePass = pipeline;
       } catch (err) {
-        console.warn('Falling back to direct ACES renderer without bloom composer:', err);
+        console.warn('Falling back to direct ACES renderer without PostPipeline:', err);
         this._bloomComposer = null;
         this.third.composer = null;
         this.third.renderer.toneMapping = THREE.ACESFilmicToneMapping;
         this.third.renderer.toneMappingExposure = 1.04;
       }
     }
+    this.adaptiveQuality = new AdaptiveQuality({
+      isMobile: isTouchDevice,
+      locked: this.isDemoMode,
+      renderer: this.third.renderer,
+      pipeline: this._bloomComposer,
+    });
     this._atmoFog = new THREE.FogExp2(0x0b1730, 0);
     this._fogDayColor = new THREE.Color();
     this._fogNightColor = new THREE.Color(0x070d1f);
@@ -1280,6 +1205,7 @@ export class MainScene {
           step: (dt) => this.demoDirector.step(dt),
           // Benchmark hook (tools/bench.mjs): renderer.info and the composer's pixel size
           renderer: this.third.renderer,
+          postPipeline: this._bloomComposer,
         };
       }
     } else {
@@ -7352,17 +7278,16 @@ export class MainScene {
         );
         if (sunDir.lengthSq() > 0.0001) {
           sunDir.normalize();
-          this.mainDirLight.target.position.set(
-            sunPlanet.position.x,
-            sunPlanet.position.y,
-            sunPlanet.position.z
-          );
-          this.mainDirLight.target.updateMatrixWorld();
-          this.mainDirLight.position.set(
-            sunPlanet.position.x + sunDir.x * 260,
-            sunPlanet.position.y + sunDir.y * 260,
-            sunPlanet.position.z + sunDir.z * 260
-          );
+          const shadowFocus = this.planetWalk.active
+            ? this.planetWalk.worldPos
+            : this.walk?.active && this.walk.base
+            ? this.walk.base.position
+            : this.player?.position || this._tmpVecA.set(sunPlanet.position.x, sunPlanet.position.y, sunPlanet.position.z);
+          snapDirectionalShadow(this.mainDirLight, shadowFocus, sunDir, {
+            radius: this.planetWalk.active ? 44 : 64,
+            distance: 220,
+            mapSize: 1024,
+          });
 
           // When on foot or inside a planet's atmosphere, drive centralized LightingRig mood
           const observerPos = this.planetWalk.active
@@ -7397,9 +7322,14 @@ export class MainScene {
           });
         }
       } else {
-        this.mainDirLight.target.position.set(0, 0, 0);
-        this.mainDirLight.target.updateMatrixWorld();
-        this.mainDirLight.position.set(120, 200, 100);
+        const shadowFocus = this.walk?.active && this.walk.base
+          ? this.walk.base.position
+          : this.player?.position || this._tmpVecA.set(0, 0, 0);
+        snapDirectionalShadow(this.mainDirLight, shadowFocus, _defaultSunDir, {
+          radius: 64,
+          distance: 220,
+          mapSize: 1024,
+        });
         this.lightingRig?.update(dt, {
           inBase: Boolean(this.walk?.active),
           insideAtmo: 0,

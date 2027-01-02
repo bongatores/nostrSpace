@@ -18,3 +18,5 @@ export {
   mergeStaticMeshesByMaterial,
   createCrystalClusterGeometry,
 } from './geometryKit.js';
+export { PostPipeline } from './PostPipeline.js';
+export { QUALITY_TIERS, snapDirectionalShadow, AdaptiveQuality } from './adaptiveQuality.js';
