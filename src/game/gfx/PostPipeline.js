@@ -120,17 +120,18 @@ const SSAO_FRAG = /* glsl */ `
     mat2 rot = mat2(-0.73736888, 0.67549029, -0.67549029, -0.73736888);
 
     float occ = 0.0;
+    float bias = 0.24 + z * 0.0045;
     for (int i = 0; i < 6; i++) {
       float f = (float(i) + 0.5) / 6.0;
       dir = rot * dir;
       vec3 v = viewPosAt(vUv + dir * k * f) - p;
       float d = length(v);
       float nd = dot(v, n) / max(d, 0.001);
-      occ += max(0.0, nd - 0.14 - z * 0.0016) * smoothstep(radius * 1.45, radius * 0.18, d);
+      occ += smoothstep(bias, bias + 0.42, nd) * smoothstep(radius * 1.45, radius * 0.22, d);
     }
 
-    float fade = 1.0 - smoothstep(uAoMaxDist * 0.45, uAoMaxDist, z);
-    float ao = clamp(1.0 - (occ / 6.0) * 1.8 * fade, 0.2, 1.0);
+    float fade = 1.0 - smoothstep(uAoMaxDist * 0.42, uAoMaxDist, z);
+    float ao = clamp(1.0 - (occ / 6.0) * 1.35 * fade, 0.32, 1.0);
     gl_FragColor = vec4(ao, z, 0.0, 1.0);
   }
 `;

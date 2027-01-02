@@ -16,13 +16,13 @@ export const QUALITY_TIERS = Object.freeze({
   high: Object.freeze({
     name: 'high',
     shadowEvery: 1,
-    aoEnabled: true,
+    aoEnabled: false,
     dprCap: 1.5,
   }),
   medium: Object.freeze({
     name: 'medium',
     shadowEvery: 2,
-    aoEnabled: true,
+    aoEnabled: false,
     dprCap: 1.25,
   }),
   low: Object.freeze({

@@ -1,0 +1,97 @@
+{
+  "label": "after",
+  "url": "http://localhost:5188/?demo=1",
+  "errors": [],
+  "results": {
+    "galaxy": {
+      "frameMsAvg": 333.46,
+      "frameMsP95": 366.7,
+      "frameMsMax": 383.3,
+      "drawCalls": 362,
+      "triangles": 426452,
+      "geometries": 112,
+      "textures": 17,
+      "programs": 56
+    },
+    "starship": {
+      "frameMsAvg": 589,
+      "frameMsP95": 749.9,
+      "frameMsMax": 750.1,
+      "drawCalls": 928,
+      "triangles": 781179,
+      "geometries": 314,
+      "textures": 23,
+      "programs": 84
+    },
+    "combat": {
+      "frameMsAvg": 396.51,
+      "frameMsP95": 549.9,
+      "frameMsMax": 583.4,
+      "drawCalls": 335,
+      "triangles": 442173,
+      "geometries": 333,
+      "textures": 24,
+      "programs": 96
+    },
+    "reentry": {
+      "frameMsAvg": 505.26,
+      "frameMsP95": 799.9,
+      "frameMsMax": 1049.9,
+      "drawCalls": 233,
+      "triangles": 473827,
+      "geometries": 345,
+      "textures": 24,
+      "programs": 102
+    },
+    "planet": {
+      "frameMsAvg": 604.7,
+      "frameMsP95": 733.3,
+      "frameMsMax": 733.4,
+      "drawCalls": 273,
+      "triangles": 301202,
+      "geometries": 436,
+      "textures": 24,
+      "programs": 102
+    },
+    "turret": {
+      "frameMsAvg": 404.71,
+      "frameMsP95": 450.1,
+      "frameMsMax": 466.7,
+      "drawCalls": 306,
+      "triangles": 394396,
+      "geometries": 467,
+      "textures": 24,
+      "programs": 102
+    },
+    "apoc_volcanic": {
+      "frameMsAvg": 222.07,
+      "frameMsP95": 350,
+      "frameMsMax": 383.4,
+      "drawCalls": 135,
+      "triangles": 318534,
+      "geometries": 445,
+      "textures": 24,
+      "programs": 102
+    },
+    "apoc_glacier_night": {
+      "frameMsAvg": 596.5,
+      "frameMsP95": 716.6,
+      "frameMsMax": 733.3,
+      "drawCalls": 277,
+      "triangles": 286431,
+      "geometries": 540,
+      "textures": 25,
+      "programs": 102
+    },
+    "apoc_station_siege": {
+      "frameMsAvg": 412.76,
+      "frameMsP95": 466.6,
+      "frameMsMax": 483.4,
+      "drawCalls": 890,
+      "triangles": 592371,
+      "geometries": 573,
+      "textures": 25,
+      "programs": 102
+    }
+  }
+}

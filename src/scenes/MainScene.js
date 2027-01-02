@@ -1122,7 +1122,7 @@ export class MainScene {
           width: w,
           height: h,
           samples: 0,
-          aoEnabled: true,
+          aoEnabled: false,
           aoMaxDist: 68.0,
           aoStrength: 0.62,
           bloomStrength: 0.38,
